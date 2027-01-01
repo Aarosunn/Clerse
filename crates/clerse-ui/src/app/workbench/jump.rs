@@ -114,9 +114,13 @@ impl Workbench {
             l.dirty = true;
             return true;
         }
+        self.go_to_card(v, cx);
+        true
+    }
+
+    pub(crate) fn go_to_card(&mut self, v: ViewId, cx: &mut Context<Self>) {
         let at = FlashAt::Window(crate::viewer::view_win(v));
         self.flash_with(at, FLASH_MS, true, cx);
-        true
     }
 
     fn pan_to_window(&mut self, win: WinId, cx: &mut Context<Self>) {

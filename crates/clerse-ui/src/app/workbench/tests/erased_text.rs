@@ -101,7 +101,12 @@ fn types_in_both(wb: &Entity<Workbench>, cx: &mut VisualTestContext) {
     select(wb, cx, 2);
     cx.simulate_input("of the other chat");
     draw(cx);
-    on_model(wb, cx, |m| m.apply(reply_is(21, NodeStatus::Done)));
+    wb.update(cx, |t, _| {
+        let l = t.live_mut().unwrap();
+        l.model.apply(reply_is(21, NodeStatus::Done));
+        l.dirty = true;
+    });
+    draw(cx);
 }
 
 fn wiped(undone: bool) -> Event {

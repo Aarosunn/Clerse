@@ -1,15 +1,38 @@
 use std::path::Path;
 
-use clerse_protocol::NodeId;
+use clerse_protocol::{NodeId, ViewId, ViewState};
 use gpui::Context;
 
 use super::window;
 use crate::app::workbench::Workbench;
+use crate::canvas::placement::hardly_seen;
 use crate::canvas::scene::WinId;
 use crate::chat::live::Live;
 use crate::viewer::copy_folder::branch_of_main_folder;
+use crate::viewer::{state_call, view_win};
+
+struct CardToShow {
+    view: ViewId,
+    is_here: bool,
+    is_open: bool,
+    is_loose: bool,
+}
 
 impl Live {
+    fn card_to_show(&self, from: WinId, path: &str) -> Option<CardToShow> {
+        let here = self.section_of(from as NodeId);
+        let cards = self.model.cards_of_copies().filter(|(of, _)| *of == path);
+        let on_canvas = cards.filter_map(|(_, v)| {
+            Some(CardToShow {
+                view: v.id,
+                is_here: *self.section_of_copy_card.get(&v.id)? == here,
+                is_open: v.state == ViewState::Open,
+                is_loose: v.place.is_some(),
+            })
+        });
+        on_canvas.max_by_key(|card| (card.is_here, card.is_open))
+    }
+
     pub(crate) fn ask_for_copies(&mut self) {
         if !self.model.open_copy_cards().is_empty() {
             self.model.look_at_copies_again();
@@ -27,17 +50,29 @@ impl Workbench {
         let Some(l) = self.live_mut() else {
             return;
         };
-        let chat = l.line_in(from) as NodeId;
-        let (held, calls) = l.model.open_copy(chat, path);
-        l.send_all(calls);
-        if let Some(v) = held {
-            window::reveal(l, v);
-        }
         l.dirty = true;
-        if let Some(v) = held {
-            self.show_abroad(v, from, cx);
-        }
         cx.notify();
+        let Some(card) = l.card_to_show(from, path) else {
+            let chat = l.line_in(from) as NodeId;
+            let calls = l.model.new_copy_card(chat, path);
+            return l.send_all(calls);
+        };
+        if !card.is_open {
+            l.send_all(vec![state_call(card.view, ViewState::Open)]);
+        }
+        window::reveal(l, card.view);
+        let out_of_sight = || self.is_out_of_sight(card.view).unwrap_or(card.is_loose);
+        if !card.is_here || out_of_sight() {
+            self.go_to_card(card.view, cx);
+        }
+    }
+
+    fn is_out_of_sight(&self, drawn: ViewId) -> Option<bool> {
+        let canvas = self.last_canvas?;
+        let win = (self.scene.windows.iter()).find(|w| w.id == view_win(drawn))?;
+        let camera = self.target_camera();
+        let at = ((camera.pan.x, camera.pan.y), camera.zoom);
+        Some(hardly_seen(self.at_rest(win.section, win.rect), at, canvas))
     }
 
     pub(crate) fn read_open_copies(&mut self, cx: &mut Context<Self>) {

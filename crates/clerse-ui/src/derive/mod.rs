@@ -235,6 +235,7 @@ pub struct Derived {
     pub hidden: std::collections::HashSet<NodeId>,
     pub sections: Vec<Drawn>,
     pub view_owners: HashMap<clerse_protocol::ViewId, ViewOwner>,
+    pub section_of_copy_card: HashMap<clerse_protocol::ViewId, NodeId>,
     pub docks: Vec<Dock>,
     pub counters_of: HashMap<(WinId, usize), Vec<NodeId>>,
     pub in_place: HashMap<NodeId, NodeId>,
@@ -324,6 +325,7 @@ fn derive_scene(model: &Model, ui: &UiState, now_ms: i64, scope: &Scope) -> Deri
         hidden: Default::default(),
         sections: vec![],
         view_owners: HashMap::new(),
+        section_of_copy_card: HashMap::new(),
         docks: vec![],
         counters_of: HashMap::new(),
         in_place: HashMap::new(),
@@ -456,6 +458,10 @@ fn derive_scene(model: &Model, ui: &UiState, now_ms: i64, scope: &Scope) -> Deri
             resting.entry(chat).or_default().push(v.id);
         }
     }
+
+    d.section_of_copy_card = (model.cards_of_copies())
+        .filter_map(|(_, v)| Some((v.id, owner(v)?)))
+        .collect();
 
     let empty = threads.is_empty();
     let selected_win = model

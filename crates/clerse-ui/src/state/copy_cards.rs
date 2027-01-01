@@ -1,7 +1,7 @@
 use super::*;
 use crate::canvas::changes::ChangedFiles;
 use crate::derive::changed_files;
-use crate::viewer::{create_call, cut, state_call};
+use crate::viewer::{create_call, cut};
 use clerse_protocol::{
     CopyChat, CopyDiff, CopyDoing, CopyMerged, FolderCopy, View, ViewItem, ViewKind, ViewState,
 };
@@ -34,10 +34,19 @@ pub(crate) struct CopyCard {
 enum Press {
     #[default]
     No,
-    Looks,
-    Looked,
-    LooksWhereItGoes,
+    Looks(ViewId),
+    Looked(ViewId),
+    LooksWhereItGoes(ViewId),
     Merges,
+}
+
+impl Press {
+    fn can_be_taken_back_in(self) -> Option<ViewId> {
+        match self {
+            Self::Looks(card) | Self::Looked(card) | Self::LooksWhereItGoes(card) => Some(card),
+            Self::No | Self::Merges => None,
+        }
+    }
 }
 
 struct Merged {
@@ -233,7 +242,7 @@ impl CopyCard {
             return;
         }
         self.read = Reading::Done;
-        let was_pressed = self.press == Press::Looks;
+        let was_pressed = matches!(self.press, Press::Looks(_));
         match result {
             Err(e) if was_pressed && e.code != ErrorCode::NotFound => {
                 self.lets_go(Note::NotRead(e.message.clone()));
@@ -263,11 +272,11 @@ impl CopyCard {
         if self.is_settled() {
             self.starts_afresh();
         }
-        if self.press == Press::Looks {
+        if let Press::Looks(card) = self.press {
             let shown = self.shown.as_ref();
             let is_same = shown.is_some_and(|shown| shown.deletes_the_same_as(&diff));
             match diff.uncommitted {
-                Some(false) if is_same => self.press = Press::Looked,
+                Some(false) if is_same => self.press = Press::Looked(card),
                 None if is_same => self.lets_go(Note::UnknownIfCommitted),
                 _ => self.lets_go(Note::Changed),
             }
@@ -361,7 +370,7 @@ fn copy_item(branch: &str, path: &str) -> ViewItem {
 }
 
 impl Model {
-    fn cards_of_copies(&self) -> impl Iterator<Item = (&str, &View)> {
+    pub(crate) fn cards_of_copies(&self) -> impl Iterator<Item = (&str, &View)> {
         (self.views.iter()).filter_map(|v| Some((copy_shown_in(&v.item)?, v)))
     }
 
@@ -375,26 +384,18 @@ impl Model {
         cards.map(|(path, _)| path.to_owned()).collect()
     }
 
-    pub(crate) fn open_copy(&mut self, chat: NodeId, path: &str) -> (Option<ViewId>, Vec<Call>) {
-        let held = self.cards_of_copies().find(|(of, _)| *of == path);
-        if let Some((_, v)) = held {
-            let calls = match v.state {
-                ViewState::Open => vec![],
-                _ => vec![state_call(v.id, ViewState::Open)],
-            };
-            return (Some(v.id), calls);
-        }
+    pub(crate) fn new_copy_card(&mut self, chat: NodeId, path: &str) -> Vec<Call> {
         let copy = self.copies().find(|copy| copy.path == path);
         let branch = copy.map(crate::derive::branch_of);
         let (Some(project_id), Some(branch), true) = (self.project, branch, self.connected) else {
-            return (None, vec![]);
+            return vec![];
         };
         let card = self.copy_cards.0.entry(path.to_owned()).or_default();
         if std::mem::replace(&mut card.coming, true) {
-            return (None, vec![]);
+            return vec![];
         }
         let item = copy_item(&branch, path);
-        (None, vec![create_call(project_id, chat, None, item)])
+        vec![create_call(project_id, chat, None, item)]
     }
 
     pub(crate) fn copies_to_read(&mut self) -> Vec<Call> {
@@ -405,6 +406,7 @@ impl Model {
             .filter(|(_, v)| v.state != ViewState::Closed)
             .map(|(path, _)| path.to_owned())
             .collect();
+        self.take_back_what_was_closed();
         self.copy_cards.keep(|path| kept.contains(path));
         if kept.is_empty() {
             return vec![];
@@ -435,6 +437,19 @@ impl Model {
         calls
     }
 
+    fn take_back_what_was_closed(&mut self) {
+        let closed = |card: &ViewId| {
+            let view = self.views.iter().find(|v| v.id == *card);
+            view.is_none_or(|v| v.state == ViewState::Closed)
+        };
+        for card in self.copy_cards.0.values_mut() {
+            if card.press.can_be_taken_back_in().filter(closed).is_some() {
+                card.press = Press::No;
+                card.looks_again();
+            }
+        }
+    }
+
     pub(crate) fn look_at_copies_again(&mut self) {
         for path in self.open_copy_cards() {
             if let Some(card) = self.copy_cards.0.get_mut(&path)
@@ -448,8 +463,8 @@ impl Model {
     pub(crate) fn copies_going_in(&mut self) -> Vec<String> {
         let mut going = vec![];
         for (path, card) in &mut self.copy_cards.0 {
-            if card.press == Press::Looked {
-                card.press = Press::LooksWhereItGoes;
+            if let Press::Looked(view) = card.press {
+                card.press = Press::LooksWhereItGoes(view);
                 going.push(path.clone());
             }
         }
@@ -468,7 +483,7 @@ impl Model {
         let Some(card) = self.copy_cards.0.get_mut(path) else {
             return vec![];
         };
-        if card.press != Press::LooksWhereItGoes {
+        if !matches!(card.press, Press::LooksWhereItGoes(_)) {
             return vec![];
         }
         let is_ready = is_free && is_listed && !card.chat_worked && !card.is_empty();
@@ -560,7 +575,7 @@ impl Model {
         let Some(card) = self.copy_cards.0.get_mut(&path) else {
             return vec![];
         };
-        card.press = Press::Looks;
+        card.press = Press::Looks(view);
         card.read = Reading::Asked;
         card.note = None;
         vec![Call::CopyDiff { project_id, path }]
