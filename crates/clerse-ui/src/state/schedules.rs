@@ -560,6 +560,10 @@ impl Model {
             for r in of.removed.iter_mut().filter(|r| r.undone_by(call)) {
                 r.undo = Undo::No;
             }
+            if let Call::ScheduleSend { schedule_id } = call {
+                of.sending.remove(schedule_id);
+                of.late.remove(schedule_id);
+            }
         }
         if (of.asked.as_ref()).is_none_or(|a| !a.wanted.is_of(call)) {
             return false;
