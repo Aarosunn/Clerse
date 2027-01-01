@@ -36,6 +36,7 @@ pub struct Live {
     pub node_of_item: IdMap<(crate::canvas::scene::WinId, usize), NodeId>,
     pub win_of_node: IdMap<NodeId, crate::canvas::scene::WinId>,
     pub request_of_item: std::collections::HashMap<(crate::canvas::scene::WinId, usize), String>,
+    pub helper_cards: std::collections::HashSet<(crate::canvas::scene::WinId, usize)>,
     cards_since: HashMap<WinId, (Vec<(String, usize)>, u64)>,
     pub title_key: std::collections::HashMap<crate::canvas::scene::WinId, crate::derive::TitleKey>,
     pub daemon_window:
@@ -108,6 +109,7 @@ impl Live {
             node_of_item: Default::default(),
             win_of_node: Default::default(),
             request_of_item: Default::default(),
+            helper_cards: Default::default(),
             cards_since: Default::default(),
             title_key: Default::default(),
             daemon_window: Default::default(),
@@ -453,7 +455,8 @@ impl Live {
 
     pub fn turn_times(&self) -> HashMap<WinId, Vec<TurnTime>> {
         let mut last: IdMap<(WinId, NodeId), (usize, bool)> = IdMap::default();
-        for (at, &node) in &self.node_of_item {
+        let rows = self.node_of_item.iter();
+        for (at, &node) in rows.filter(|(at, _)| !self.helper_cards.contains(at)) {
             let (item, only_cards) = last.entry((at.0, node)).or_insert((at.1, true));
             *item = (*item).max(at.1);
             *only_cards &= self.request_of_item.contains_key(at);

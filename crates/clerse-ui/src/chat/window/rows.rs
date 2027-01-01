@@ -41,6 +41,8 @@ pub(super) fn element_id(row: RowId) -> gpui::ElementId {
     gpui::ElementId::NamedInteger("msg".into(), name)
 }
 
+const NO_MESSAGE: i64 = 0;
+
 pub(crate) fn row_ids(items: &[Item], nodes: &[Option<clerse_protocol::NodeId>]) -> Vec<RowId> {
     let mut seen: IdMap<(i64, RowKind), usize> = IdMap::default();
     items
@@ -59,7 +61,10 @@ pub(crate) fn row_ids(items: &[Item], nodes: &[Option<clerse_protocol::NodeId>])
                     Stoppable::Shell(id) => RowId::new(id, RowKind::Command, 0),
                 };
             }
-            let node = nodes.get(i).copied().flatten().unwrap_or(-(i as i64) - 1);
+            let node = nodes.get(i).copied().flatten().unwrap_or(match it {
+                Item::Permission(_) | Item::Folder { .. } => NO_MESSAGE,
+                _ => -(i as i64) - 1,
+            });
             let kind = match it {
                 Item::User { .. } => RowKind::User,
                 Item::Assistant { .. } => RowKind::Reply,
@@ -255,6 +260,36 @@ mod tests {
         let window = [vec![Item::user(vec![])], both()].concat();
         let moved = row_ids(&window, &[Some(1), None, None]);
         assert_eq!(before[..], moved[1..]);
+    }
+
+    #[test]
+    fn a_card_of_no_message_keeps_its_id_when_rows_come_above_it() {
+        let folder = || Item::Folder {
+            card: std::sync::Arc::new(crate::canvas::scene::FolderCard {
+                driver: clerse_protocol::Driver::Claude,
+                path: "/w".into(),
+                title: "".into(),
+                shown_path: "".into(),
+                parts: vec![],
+                question: "".into(),
+                seen: "".into(),
+            }),
+            note: String::new(),
+            can_wait: false,
+        };
+        let cards = || {
+            vec![
+                folder(),
+                crate::fixtures::perm_card(),
+                crate::fixtures::perm_card(),
+            ]
+        };
+        let alone = row_ids(&cards(), &[None, None, None]);
+        assert_eq!(alone.iter().collect::<HashSet<_>>().len(), 3);
+        let grown = [vec![Item::user(vec![]), Item::Stopped(None)], cards()].concat();
+        let below = row_ids(&grown, &[Some(1), None, None, None, None]);
+        assert_eq!(alone[..], below[2..]);
+        assert_eq!(below.iter().collect::<HashSet<_>>().len(), 5);
     }
 
     #[test]
