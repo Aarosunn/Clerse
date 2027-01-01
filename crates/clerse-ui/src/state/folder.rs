@@ -463,10 +463,12 @@ impl Model {
         self.give_back(back.into_iter().map(|k| k.call).collect());
     }
 
-    pub(super) fn folder_asks_again(&self) -> Vec<Call> {
-        (self.folder_asks.iter())
-            .filter(|(_, ask)| ask.card.is_some())
-            .map(|(about, ask)| ask.get(about.clone()))
+    pub(super) fn folder_asks_again(&mut self) -> Vec<Call> {
+        (self.folder_asks.iter_mut())
+            .map(|(about, ask)| {
+                ask.reading = true;
+                ask.get(about.clone())
+            })
             .collect()
     }
 

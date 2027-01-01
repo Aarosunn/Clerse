@@ -210,9 +210,12 @@ impl Model {
     }
 
     pub(super) fn canvas_full(&mut self, call: &Call, why: &str) {
-        let opened = self.canvas.opened.take();
-        if let (Call::ChatCanvas { node_id, .. }, Some((chat, from))) = (call, opened)
-            && *node_id == chat
+        let refused = match call {
+            Call::ChatCanvas { node_id, .. } => Some(*node_id),
+            _ => None,
+        };
+        let opened = (self.canvas.opened).take_if(|(chat, _)| Some(*chat) == refused);
+        if let Some((chat, from)) = opened
             && self
                 .selected
                 .is_some_and(|at| self.chat_of(at) == Some(chat))
@@ -226,7 +229,6 @@ impl Model {
                 }
             }
         }
-        self.on_send_failed(call);
         self.canvas.no_room = sentence(why);
         self.status.clone_from(&self.canvas.no_room);
         if self.view == View::Menu {

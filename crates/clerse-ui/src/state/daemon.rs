@@ -1004,6 +1004,7 @@ impl Model {
                 return look;
             }
             Err(e) if e.code == ErrorCode::CanvasFull => {
+                self.call_failed(call, turn);
                 self.canvas_full(call, &e.message);
                 return vec![];
             }
