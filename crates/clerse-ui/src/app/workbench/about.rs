@@ -8,6 +8,7 @@ pub(crate) struct AboutEdit {
     win: WinId,
     of: Option<(Made, Made)>,
     was: String,
+    typed_on: Option<String>,
     pub(crate) editor: Entity<NoteEditor>,
     _sub: gpui::Subscription,
 }
@@ -31,7 +32,10 @@ impl AboutEdit {
         Some(Unsent {
             project: Some(project),
             node: Some(chat),
-            what: What::About { text },
+            what: What::About {
+                text,
+                typed_on: self.typed_on.clone(),
+            },
             wiped: None,
         })
     }
@@ -64,10 +68,12 @@ impl Workbench {
         else {
             return;
         };
-        let of = (self.live_ref()).and_then(|l| match l.title_key.get(&win)? {
-            TitleKey::Chat(chat) => l.model.made(*chat),
+        let Some(l) = self.live_ref() else { return };
+        let of = match l.title_key.get(&win) {
+            Some(TitleKey::Chat(head) | TitleKey::Branch(head)) => l.model.made(*head),
             _ => None,
-        });
+        };
+        let typed_on = of.and_then(|(_, head)| l.model.description_confirmed(head.id));
         let editor = cx.new(|cx| NoteEditor::field(&text, about_field(), window, cx));
         let _sub = cx.subscribe_in(&editor, window, |t, _, ev: &NoteEvent, w, cx| match ev {
             NoteEvent::Submitted | NoteEvent::Blurred => t.finish_about_edit(AboutEnd::Save, w, cx),
@@ -79,6 +85,7 @@ impl Workbench {
             win,
             of,
             was: text,
+            typed_on,
             editor,
             _sub,
         });
@@ -117,14 +124,16 @@ impl Workbench {
             self.about_edit = Some(edit);
             return self.sync(cx);
         }
-        if let (Some(root), Some(l)) = (edit.chat(), self.live_mut()) {
-            let calls = match end {
-                AboutEnd::Save if !changed => vec![],
-                AboutEnd::Save => l.model.save_description(root, edit.editor.read(cx).text()),
-                AboutEnd::Hand => l.model.describe(root),
-                AboutEnd::Cancel => vec![],
-            };
-            l.send_all(calls);
+        if end == AboutEnd::Save {
+            self.place_about(&edit, cx);
+        }
+        if let Some(l) = self.live_mut() {
+            if let Some(root) = edit.chat().filter(|_| end == AboutEnd::Hand)
+                && l.model.heads_chat(root)
+            {
+                let calls = l.model.describe(root);
+                l.send_all(calls);
+            }
             l.dirty = true;
         }
         self.restore_focus(window, cx);

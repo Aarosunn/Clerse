@@ -296,7 +296,17 @@ fn a_closed_btw_panel_opens_with_the_question_that_was_not_asked(cx: &mut TestAp
 fn a_description_that_was_being_typed_is_saved(cx: &mut TestAppContext) {
     let (wb, cx) = app(cx, chat(NodeStatus::Done));
     let text = "what this is".to_string();
-    finds(&wb, cx, vec![at(1, What::About { text })]);
+    finds(
+        &wb,
+        cx,
+        vec![at(
+            1,
+            What::About {
+                text,
+                typed_on: None,
+            },
+        )],
+    );
     let calls = sent(&wb, cx);
     let saved = |c: &Call| matches!(c, Call::ChatUpdate { node_id: 1, description: Some(d), .. } if d == "what this is");
     let call = calls.iter().find(|c| saved(c)).expect("it is saved");
@@ -738,6 +748,7 @@ fn a_description_the_daemon_did_not_get_is_saved_when_its_workspace_is_back(
                 1,
                 What::About {
                     text: (*text).into(),
+                    typed_on: Some(String::new()),
                 },
             )
         };
@@ -803,6 +814,23 @@ fn a_description_left_in_its_field_does_not_go_over_a_newer_one(cx: &mut TestApp
     turn_ends(&wb, cx, Event::NodeUpdated { node });
     wb.update_in(cx, |t, w, cx| t.finish_about_edit(AboutEnd::Save, w, cx));
     newer_one_stays(&wb, cx);
+}
+
+#[gpui::test]
+fn a_description_goes_over_the_one_this_window_saved_just_before(cx: &mut TestAppContext) {
+    let (wb, cx) = app(cx, chat(NodeStatus::Done));
+    for (typed, first_comes_back) in [("newer", false), ("about this", true)] {
+        wb.update_in(cx, |t, w, cx| t.start_about_edit(1, w, cx));
+        draw(cx);
+        cx.simulate_input(typed);
+        if first_comes_back {
+            let node = described_by(Author::Owner).remove(0);
+            tell(&wb, cx, Event::NodeUpdated { node });
+        }
+        cx.simulate_keystrokes("enter");
+        let saved = [(1, typed.to_string())];
+        assert_eq!(descriptions(&sent(&wb, cx)), saved);
+    }
 }
 
 #[gpui::test]

@@ -8,6 +8,7 @@ use clerse_theme::components::EditMode;
 use futures::StreamExt;
 use futures::channel::mpsc::UnboundedReceiver;
 
+use super::about::AboutEdit;
 use super::rename::save_typed;
 use super::*;
 use crate::app::unsent::{Keeper, Said};
@@ -23,6 +24,8 @@ use crate::state::unsent::{Made, Of, Unsent, What};
 const QUEUE_IS_BACK: &str = "a queued message is back in its text box: the reply it waited for ended while Clerse was closed";
 const EDIT_IS_KEPT: &str =
     "the text you changed is kept: its editor opens again when the message is back";
+const NEWER_STAYS: &str =
+    "the description was changed in another window too: that stays, Enter saves yours";
 
 const LAST_CALLS: Duration = Duration::from_secs(2);
 
@@ -460,6 +463,7 @@ impl Workbench {
                 root,
                 What::About {
                     text: text.to_string(),
+                    typed_on: None,
                 },
                 &mut all,
             );
@@ -767,7 +771,12 @@ impl Workbench {
             What::Question { text, open, .. } => {
                 self.question_back(AskOn::Chat(line), &text, open);
             }
-            What::About { text } => {
+            What::About { .. } if !m.heads_chat(node.id) => {}
+            What::About {
+                text,
+                typed_on: Some(typed_on),
+            } if m.owner_described_since(node.id, &typed_on, &text) => self.kept.abouts.push(u),
+            What::About { text, .. } => {
                 let calls = m.save_description(node.id, &text);
                 l.send_all(calls);
             }
@@ -938,27 +947,38 @@ impl Workbench {
     }
 
     fn about_in_box_again(&mut self, window: &mut Window, cx: &mut Context<Self>) {
-        let Some(u) = self.kept.abouts.first() else {
-            return;
-        };
-        let (Some(node), What::AboutInBox { text }) = (u.node, u.what.clone()) else {
-            return;
-        };
         let Some(m) = self.live_ref().map(|l| &l.model) else {
             return;
         };
-        let line = m.own_line(node.id);
-        let free = m.mode == Mode::Normal
-            && self.renaming.is_none()
-            && !self.describing.half_typed().contains_key(&node.id);
-        let (true, true, Some(line)) = (free, m.has(node), line) else {
+        if m.mode != Mode::Normal || self.renaming.is_some() {
+            return;
+        }
+        let half_typed = self.describing.half_typed();
+        let tip = |u: &Unsent| {
+            let node = u
+                .node
+                .filter(|n| m.has(*n) && !half_typed.contains_key(&n.id))?;
+            let line = m.own_line(node.id)?;
+            let drawn = (self.scene.windows.iter()).any(|w| w.id == line.head as WinId);
+            drawn.then_some(line.tip)
+        };
+        let Some((at, tip)) =
+            (self.kept.abouts.iter().enumerate()).find_map(|(at, u)| tip(u).map(|tip| (at, tip)))
+        else {
             return;
         };
-        self.kept.abouts.remove(0);
+        let what = self.kept.abouts.remove(at).what;
+        let beside_newer = matches!(what, What::About { .. });
+        let (What::About { text, .. } | What::AboutInBox { text }) = what else {
+            return;
+        };
         self.with_live(window, cx, |l| {
-            l.model.select(Some(line.tip));
+            l.model.select(Some(tip));
             l.model.arm_description();
             l.model.prompt.set(&text);
+            if beside_newer {
+                l.model.status = NEWER_STAYS.into();
+            }
         });
     }
 
@@ -1039,7 +1059,13 @@ impl Workbench {
     }
 
     pub(super) fn put_about_away(&mut self, cx: &mut Context<Self>) {
-        let typed = self.about_edit.take().and_then(|edit| edit.unsent(cx));
+        if let Some(edit) = self.about_edit.take() {
+            self.place_about(&edit, cx);
+        }
+    }
+
+    pub(super) fn place_about(&mut self, edit: &AboutEdit, cx: &mut Context<Self>) {
+        let typed = edit.unsent(cx);
         if typed.is_some() {
             self.kept.waiting.extend(typed);
             self.kept.changed = true;
