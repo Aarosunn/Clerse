@@ -1527,3 +1527,40 @@ fn the_modes_are_read_again_when_a_branch_comes_back() {
     });
     assert!(m.mode_request(4).is_some());
 }
+
+#[test]
+fn a_card_made_for_another_workspace_is_undone_there() {
+    use clerse_protocol::ViewKind::{Figure, Note};
+    let empty = view(7);
+    let mut figure = view(8);
+    figure.item.kind = Figure;
+    figure.item.text = Some("tree".into());
+    let mut note = view(9);
+    note.item.kind = Note;
+    note.item.text = Some("a reply".into());
+    for made in [empty, figure, note] {
+        for to_hub in [false, true] {
+            let mut m = model();
+            m.reply_notes.push((2, "a reply".into()));
+            let call = Call::ViewCreate {
+                project_id: 1,
+                node_id: made.node_id,
+                linked_id: None,
+                state: made.state,
+                item: made.item.clone(),
+            };
+            match to_hub {
+                true => m.view = View::Menu,
+                false => drop(m.open_project(2)),
+            }
+            m.on_response(&call, Ok(json!(made)));
+            assert!(m.undo().is_empty(), "nothing was done here: {to_hub}");
+            match to_hub {
+                true => m.view = View::Canvas,
+                false => drop(m.open_project(1)),
+            }
+            let delete = Call::ViewDelete { view_id: made.id };
+            assert!(m.undo().contains(&delete), "{to_hub} {:?}", made.item);
+        }
+    }
+}
