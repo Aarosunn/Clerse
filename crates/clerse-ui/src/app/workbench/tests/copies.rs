@@ -478,3 +478,159 @@ fn when_its_chat_goes_or_folds_the_list_closes(cx: &mut TestAppContext) {
         assert!(!drawn(cx, POPUP));
     }
 }
+
+fn goes_by_number(wb: &Entity<Workbench>, cx: &mut VisualTestContext, number: u8) -> Camera {
+    click_on(cx, sel(format!("rail-chat-{number}")));
+    advance_chats(cx, 1.);
+    wb.read_with(cx, |t, _| t.target_camera())
+}
+
+fn goes_by(wb: &Entity<Workbench>, cx: &mut VisualTestContext, name: &'static str) -> Camera {
+    click_on(cx, name);
+    advance_chats(cx, 1.);
+    wb.read_with(cx, |t, _| t.target_camera())
+}
+
+#[gpui::test]
+fn the_list_and_the_line_put_a_chat_where_its_number_does(cx: &mut TestAppContext) {
+    for size in [(1600., 1000.), (896., 561.)] {
+        let (wb, cx) = canvas(two_chats(), cx);
+        cx.simulate_resize(gpui::size(px(size.0), px(size.1)));
+        super::plus::stand(&wb, cx, &[(1, 0), (20, 1)]);
+        hears(&wb, cx, 1, same_file());
+        let second = goes_by_number(&wb, cx, 2);
+        let first = goes_by_number(&wb, cx, 1);
+        assert_ne!(first, second);
+
+        click_on(cx, "copy-pill: fix-timeout");
+        assert_eq!(goes_by(&wb, cx, "copy-chat: Settings page"), second);
+        let line = "same-file-chat: Permission timeouts";
+        assert_eq!(goes_by(&wb, cx, line), first, "{size:?}");
+        let line = "same-file-chat: Settings page";
+        assert_eq!(goes_by(&wb, cx, line), second, "{size:?}");
+    }
+}
+
+#[gpui::test]
+fn from_full_screen_the_line_puts_a_chat_where_its_number_does(cx: &mut TestAppContext) {
+    let (wb, cx) = canvas(two_chats(), cx);
+    super::plus::stand(&wb, cx, &[(1, 0), (20, 1)]);
+    hears(&wb, cx, 1, same_file());
+    let second = goes_by_number(&wb, cx, 2);
+    goes_by_number(&wb, cx, 1);
+    wb.update_in(cx, |t, w, cx| t.toggle_expand(1, w, cx));
+    advance_chats(cx, 1.);
+    let line = "same-file-chat: Settings page";
+    assert_eq!(goes_by(&wb, cx, line), second);
+    assert!(!wb.read_with(cx, |t, _| t.scene.is_expanded()));
+}
+
+#[gpui::test]
+fn a_file_also_edited_in_another_chat_puts_it_where_its_number_does(cx: &mut TestAppContext) {
+    let ours = "/fix-timeout/src/timeout.rs";
+    let nodes = vec![
+        titled(1, "Settings page"),
+        replied(2, &[ours]),
+        titled(20, "Permission timeouts"),
+        replied(21, &[ours]),
+    ];
+    let (wb, cx) = canvas(nodes, cx);
+    super::plus::stand(&wb, cx, &[(1, 0), (20, 1)]);
+    let second = goes_by_number(&wb, cx, 2);
+    goes_by_number(&wb, cx, 1);
+    let row = wb.read_with(cx, |t, _| {
+        let chat = t.scene.windows.iter().find(|w| w.id == 1).unwrap();
+        let Body::Thread { items, .. } = &chat.body else {
+            panic!("a chat")
+        };
+        items.iter().position(|it| matches!(it, Item::Tool(_)))
+    });
+    let also = sel(format!("also-1-{}-0", row.unwrap()));
+    assert_eq!(goes_by(&wb, cx, also), second);
+}
+
+#[gpui::test]
+fn from_all_chats_the_list_goes_to_a_branch_of_the_same_chat_and_stays_there(
+    cx: &mut TestAppContext,
+) {
+    let mut nodes = two_chats();
+    nodes.extend([branch(3, 2), replied(4, &["/third/src/timeout.rs"])]);
+    let (wb, cx) = canvas(nodes, cx);
+    super::plus::stand(&wb, cx, &[(1, 0), (20, 1)]);
+    hears(
+        &wb,
+        cx,
+        1,
+        vec![copy("fix-timeout", &[1]), copy("third", &[3])],
+    );
+    goes_by_number(&wb, cx, 1);
+    click_on(cx, "minimap-open");
+    let all = goes_by(&wb, cx, "see-all");
+    assert!(wb.read_with(cx, |t, _| t.sees_all()));
+    wb.update(cx, |t, cx| t.go_to_worker(3, cx));
+    advance_chats(cx, 1.);
+    let (seen, holds) = wb.read_with(cx, |t, _| (t.target_camera(), t.sees_all()));
+    assert!(!holds && seen != all, "{seen:?} {all:?}");
+    assert_eq!(wb.read_with(cx, |t, _| t.scene.selected), Some(3));
+}
+
+#[gpui::test]
+fn a_chat_of_another_workspace_comes_to_the_middle_when_it_is_loaded(cx: &mut TestAppContext) {
+    let (wb, cx) = canvas(two_chats(), cx);
+    let theirs: Vec<Node> = [titled(30, "Settings page"), replied(31, &[])]
+        .into_iter()
+        .map(|node| Node {
+            project_id: 2,
+            ..node
+        })
+        .collect();
+    let answer = |cx: &mut VisualTestContext, call: Call, with: serde_json::Value| {
+        wb.update_in(cx, |t, w, cx| {
+            t.with_live(w, cx, |l| {
+                l.model.on_response(&call, Ok(with));
+            });
+        });
+        draw(cx);
+    };
+    wb.update(cx, |t, _| {
+        let projects = &mut t.live_mut().unwrap().model.projects;
+        projects.push(Project {
+            id: 2,
+            ..projects[0].clone()
+        });
+    });
+    let nodes = Call::NodeList { project_id: 2 };
+    answer(cx, nodes.clone(), json!(theirs));
+    let mut there = copy("settings-field", &[30]);
+    there.chats[0].project_id = 2;
+    hears(&wb, cx, 1, vec![copy("fix-timeout", &[1]), there]);
+    click_on(cx, "copy-pill: fix-timeout");
+    click_on(cx, "copy-chat: Settings page");
+    draw(cx);
+    let chats = clerse_protocol::CanvasChats {
+        project_id: 2,
+        chats: vec![clerse_protocol::CanvasChat {
+            chat_id: 30,
+            folder_id: 2,
+            pinned: false,
+            used_at: 0,
+            number: Some(1),
+            place: Some(0),
+        }],
+    };
+    answer(cx, Call::CanvasChats { project_id: 2 }, json!(chats));
+    answer(cx, nodes, json!(theirs));
+    let layout = clerse_protocol::CanvasLayout {
+        camera: Some(clerse_protocol::Camera {
+            x: -500.,
+            y: -700.,
+            zoom: 0.8,
+        }),
+        ..Default::default()
+    };
+    answer(cx, Call::CanvasGet { project_id: 2 }, json!(layout));
+    advance_chats(cx, 1.);
+    let came = wb.read_with(cx, |t, _| t.target_camera());
+
+    assert_eq!(goes_by_number(&wb, cx, 1), came);
+}
