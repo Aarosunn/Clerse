@@ -1107,6 +1107,104 @@ async fn a_copy_where_somebody_still_works_is_not_merged() {
 }
 
 #[tokio::test]
+async fn a_chat_of_the_copy_whose_reply_names_no_folder_yet_keeps_it_from_the_merge() {
+    let later = tempfile::NamedTempFile::new().unwrap();
+    std::fs::write(&later, init_line() + "\n").unwrap();
+    let extra = format!(
+        "{HOLD} FAKE_CLAUDE_LATER_FIXTURE='{}'",
+        later.path().display()
+    );
+    let mut f = Finished::new(&extra).await;
+    let last = f.c.nodes(f.pid).await.iter().map(|node| node.id).max();
+    let started = f.c.start(last.unwrap(), "go on").await.unwrap();
+    let reply = started["assistant_node"]["id"].as_i64().unwrap();
+    let one = f.one.clone();
+    let why = ("busy", "still at work");
+    f.is_refused(&one, &head(&one), why, "no tool call").await;
+    f.c.call("turn.cancel", json!({"node_id": reply})).await;
+    f.c.finished(reply).await;
+    f.merge(&head(&one)).await.unwrap();
+}
+
+#[tokio::test]
+async fn a_folder_that_became_a_file_or_a_link_is_merged() {
+    for (case, own) in [("a file", false), ("a link", false), ("a file", true)] {
+        let mut f = Finished::new("").await;
+        let (repo, one) = (f.copies.repo.clone(), f.one.clone());
+        write(&repo, ".git/info/exclude", "*.log\n");
+        std::fs::create_dir_all(repo.join("dir/in")).unwrap();
+        commit(&repo, "dir/a", "one\n");
+        commit(&repo, "dir/in/b", "one\n");
+        std::os::unix::fs::symlink("dir", repo.join("link")).unwrap();
+        git(&repo, &["add", "link"]);
+        git(&repo, &["commit", "-q", "-m", "link"]);
+        git(&one, &["merge", "-q", "--no-edit", "main"]);
+        git(&one, &["rm", "-r", "-q", "dir", "link"]);
+        std::fs::create_dir(one.join("link")).unwrap();
+        write(&one, "link/a", "in a folder\n");
+        match case {
+            "a file" => write(&one, "dir", "a file\n"),
+            _ => std::os::unix::fs::symlink("a.rs", one.join("dir")).unwrap(),
+        }
+        git(&one, &["add", "."]);
+        git(&one, &["commit", "-q", "-m", case]);
+        if own {
+            write(&repo, "dir/in/own.log", "mine\n");
+            let why = (
+                "bad_request",
+                "would overwrite dir/in/own.log, not committed",
+            );
+            f.is_refused(&one, &head(&one), why, case).await;
+            continue;
+        }
+        let merged = f.merge(&head(&one)).await.unwrap();
+        assert_eq!(merged, json!({"commit": head(&repo)}), "{case}");
+        assert!(!repo.join("dir").symlink_metadata().unwrap().is_dir());
+        assert_eq!(read(&repo, "link/a"), "in a folder\n");
+        assert_eq!(git(&repo, &["status", "--porcelain"]), "");
+    }
+}
+
+#[tokio::test]
+async fn an_ignored_file_where_the_merge_needs_a_folder_is_refused_before_git_is_asked() {
+    let mut f = Finished::new("").await;
+    let one = f.one.clone();
+    write(&f.copies.repo, ".git/info/exclude", "out\n");
+    write(&f.copies.repo, "out", "mine\n");
+    std::fs::create_dir(one.join("out")).unwrap();
+    write(&one, "out/a", "theirs\n");
+    git(&one, &["add", "-f", "out/a"]);
+    git(&one, &["commit", "-q", "-m", "out"]);
+    let why = ("bad_request", "would overwrite out, not committed");
+    f.is_refused(&one, &head(&one), why, "ignored").await;
+}
+
+#[tokio::test]
+async fn a_copy_with_a_folder_that_cannot_be_emptied_stays_whole() {
+    let mut f = Finished::new("").await;
+    let one = f.one.clone();
+    write(&f.copies.repo, ".git/info/exclude", "cache/\n");
+    let closed = one.join("cache/mod");
+    std::fs::create_dir_all(&closed).unwrap();
+    write(&closed, "a.go", "package a\n");
+    let mode = |mode| std::fs::Permissions::from_mode(mode);
+    std::fs::set_permissions(&closed, mode(0o555)).unwrap();
+    let mut before = BTreeMap::new();
+    add_state(&one, &mut before);
+    let merged = f.merge(&head(&one)).await.unwrap();
+    let mut after = BTreeMap::new();
+    add_state(&one, &mut after);
+    std::fs::set_permissions(&closed, mode(0o755)).unwrap();
+    assert!(before == after, "{merged}");
+    let kept = merged["kept"].as_str().unwrap();
+    assert!(kept.contains(closed.to_str().unwrap()), "{kept}");
+    assert_eq!(told(&mut f.c).await["copies"][0]["path"], json!(one));
+    let again = f.merge(&head(&one)).await.unwrap();
+    assert_eq!(again, json!({"commit": merged["commit"]}));
+    assert!(!one.exists());
+}
+
+#[tokio::test]
 async fn a_copy_that_cannot_be_deleted_stays_and_is_told() {
     let mut f = Finished::new("").await;
     let sub = f.copies.at("sub");
