@@ -699,6 +699,12 @@ impl Workbench {
         }
         let open = self.controls.open;
         let unseen = open.is_some_and(|(m, line)| m == Menu::Copies && !self.shows_copies(line));
+        if unseen
+            && self.refocus_input
+            && let Some(l) = self.live_mut()
+        {
+            l.model.keys_to_box = true;
+        }
         if unseen || open.is_some_and(|(_, line)| self.composer_win != Some(line)) {
             self.controls.apply(UiAction::Close);
         }

@@ -425,6 +425,11 @@ fn when_its_own_copy_goes_the_list_closes_and_the_chat_takes_clicks_and_keys(
 ) {
     let (wb, cx) = canvas(two_chats(), cx);
     hears(&wb, cx, 1, two_copies());
+    cx.simulate_keystrokes("i");
+    opened(cx);
+    assert_eq!(wb.read_with(cx, |t, _| t.scene.selected), Some(1));
+    cx.simulate_input("go");
+    assert_eq!(box_text(&wb, cx), "go");
     click_on(cx, "copy-pill: fix-timeout");
     opened(cx);
     assert_eq!(open_menu(&wb, cx), Some(Menu::Copies));
@@ -435,9 +440,8 @@ fn when_its_own_copy_goes_the_list_closes_and_the_chat_takes_clicks_and_keys(
         "the other copy stays"
     );
 
-    cx.simulate_input("go on");
-    let typed = wb.read_with(cx, |t, cx| t.input.read(cx).text().to_string());
-    assert_eq!(typed, "go on");
+    cx.simulate_input(" on");
+    assert_eq!(box_text(&wb, cx), "go on");
     let ask = Event::ControlRequest(permission("r", 1));
     incoming(&wb, cx, Incoming::msg(ServerMsg::event(ask)));
     super::cards::pause(&wb, cx);
