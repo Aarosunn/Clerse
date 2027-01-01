@@ -295,6 +295,49 @@ async fn a_draft_does_not_decide_the_folder() {
 }
 
 #[tokio::test]
+async fn what_the_user_cleared_is_not_read() {
+    let (mut empty, mut went_on) = (0, 0);
+    let mut reader = Reader::new(async |env, c, project| {
+        let chat = Said { env, project };
+        let mut cleared = async || {
+            let [root, reply] = chat.turn(None, text("cleared"), text("cleared"));
+            let [_, reply] = chat.turn(Some(reply), text("cleared"), text("cleared"));
+            c.call("chat.clear", json!({"node_id": reply})).await;
+            [root, reply]
+        };
+        [empty, _] = cleared().await;
+        let [root, reply] = cleared().await;
+        c.turn(reply, "anew").await;
+        went_on = root;
+        vec![
+            list(),
+            read(empty),
+            read_before(empty, empty + 2),
+            read(went_on),
+            read_before(went_on, went_on + 4),
+            read_before(went_on, went_on + 2),
+        ]
+    })
+    .await;
+    let listed = reader.call(list()).await.unwrap();
+    assert_eq!(listed["of"], 3, "a cleared chat is still a chat");
+    for ask in [read(empty), read_before(empty, empty + 2)] {
+        let why = reader.call(ask).await;
+        assert_eq!(why, Err(format!("nothing was said in chat {empty} yet")));
+    }
+    let messages = [
+        said(went_on + 4, "user", "anew"),
+        said(went_on + 5, "its agent", "done"),
+    ];
+    let page = reader.call(read(went_on)).await.unwrap();
+    assert_eq!(page, json!({"chat": went_on, "messages": messages}));
+    for before in [went_on + 4, went_on + 2] {
+        let page = reader.call(read_before(went_on, before)).await.unwrap();
+        assert_eq!(page, json!({"chat": went_on, "messages": []}));
+    }
+}
+
+#[tokio::test]
 async fn a_deleted_chat_does_not_exist() {
     let (mut gone, mut stays, mut empty) = ([0; 6], 0, 0);
     let mut reader = Reader::new(async |env, c, project| {
