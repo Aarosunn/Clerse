@@ -17,10 +17,13 @@ pub(in crate::canvas) fn home() -> Home {
 fn first() -> SectionLayout {
     home().layout(ROOT, (368., 112.))
 }
+pub(in crate::canvas) fn views<const N: usize>(ids: [i64; N]) -> [Card; N] {
+    ids.map(Card::View)
+}
 pub(in crate::canvas) fn open(branches: &[i64], views: &[i64]) -> Open {
     Open {
         branches: branches.to_vec(),
-        views: views.to_vec(),
+        views: views.iter().copied().map(Card::View).collect(),
         ..Default::default()
     }
 }
@@ -95,8 +98,8 @@ fn the_section_is_laid_out_as_on_the_page() {
             .to_vec();
         let mut o = open(&[], &[]);
         if views {
-            s.windows[0].cards.push(11);
-            o.views.push(11);
+            s.windows[0].cards.push(Card::View(11));
+            o.views.push(Card::View(11));
         }
         for (i, step) in run["steps"].as_array().unwrap().iter().enumerate() {
             let at = format!("run {n} step {i} {step}\n{s:?}");
@@ -130,7 +133,7 @@ fn the_section_is_laid_out_as_on_the_page() {
                         o.branches.sort_unstable();
                     }
                     SectionTile::Views(w) => {
-                        let first = w * 10 + 1;
+                        let first = Card::View(w * 10 + 1);
                         if o.views.contains(&first) {
                             let on = !views_window::find(&s, w).unwrap().minimised;
                             views_window::minimise(&mut s, w, on);
@@ -143,8 +146,8 @@ fn the_section_is_laid_out_as_on_the_page() {
                 },
                 "card" => {
                     let v = card("card");
-                    s.windows[v as usize / 10 - 1].cards.push(v);
-                    o.views.push(v);
+                    s.windows[v as usize / 10 - 1].cards.push(Card::View(v));
+                    o.views.push(Card::View(v));
                 }
                 "edge" => s = drag_edges(&s, by()),
                 "gutter" => {
@@ -157,8 +160,9 @@ fn the_section_is_laid_out_as_on_the_page() {
                 }
                 "moveCard" => {
                     let (v, on) = (card("card"), card("on"));
-                    let target = Target::CardBeside(v / 10, on, side_named(&step["side"]));
-                    s = place(&s, Dragged::Card(v), target);
+                    let target =
+                        Target::CardBeside(v / 10, Card::View(on), side_named(&step["side"]));
+                    s = place(&s, Dragged::Card(Card::View(v)), target);
                 }
                 _ => {}
             }
@@ -174,7 +178,7 @@ fn the_section_is_laid_out_as_on_the_page() {
                 assert!(same(got, v), "{k}: {got:?}, page {v}\n{at}");
             }
             for (k, v) in step["cards"].as_object().unwrap() {
-                let got = r.card(k.parse().unwrap()).unwrap();
+                let got = r.card(Card::View(k.parse().unwrap())).unwrap();
                 assert!(same(got, v), "card {k}: {got:?}, page {v}\n{at}");
             }
         }
@@ -405,7 +409,7 @@ fn a_layout_with_unknown_ids_still_loads() {
 #[derive(Debug, Clone)]
 enum Step {
     Branch(i64),
-    Card(i64),
+    Card(Card),
     Minimise(usize),
     Window,
     Gutter(usize, (f64, f64)),
@@ -416,11 +420,15 @@ enum Step {
 }
 
 fn step() -> impl Strategy<Value = Step> {
+    step_with((1..8i64).prop_map(Card::View))
+}
+
+fn step_with(card: impl Strategy<Value = Card>) -> impl Strategy<Value = Step> {
     let by = || (-900..900i32, -900..900i32).prop_map(|(x, y)| (f64::from(x), f64::from(y)));
     let at = || (0f32..1., 0f32..1.);
     prop_oneof![
         3 => (2..6i64).prop_map(Step::Branch),
-        3 => (1..8i64).prop_map(Step::Card),
+        3 => card.prop_map(Step::Card),
         2 => (0..4usize).prop_map(Step::Minimise),
         1 => Just(Step::Window),
         3 => (0..8usize, by()).prop_map(|(i, by)| Step::Gutter(i, by)),
@@ -431,12 +439,15 @@ fn step() -> impl Strategy<Value = Step> {
     ]
 }
 
-fn take(d: &Drawn, step: &Step) -> Drawn {
-    let (mut s, mut o) = (d.layout.clone(), d.open.clone());
-    let toggle = |all: &mut Vec<i64>, id: i64| match all.iter().position(|x| *x == id) {
+fn toggle<T: PartialEq>(all: &mut Vec<T>, id: T) {
+    match all.iter().position(|x| *x == id) {
         Some(i) => drop(all.remove(i)),
         None => all.push(id),
-    };
+    }
+}
+
+fn take(d: &Drawn, step: &Step) -> Drawn {
+    let (mut s, mut o) = (d.layout.clone(), d.open.clone());
     let f = d.frame();
     let point = |at: (f32, f32)| (f.x + at.0 * f.w, f.y + at.1 * f.h);
     let dropped = |held: Option<Dragged>, at| {
@@ -459,7 +470,7 @@ fn take(d: &Drawn, step: &Step) -> Drawn {
     };
     match *step {
         Step::Branch(b) => toggle(&mut o.branches, b),
-        Step::Card(v) => toggle(&mut o.views, v),
+        Step::Card(c) => toggle(&mut o.views, c),
         Step::Minimise(i) => {
             if let Some(w) = s.windows.get(i).cloned() {
                 views_window::minimise(&mut s, w.id, !w.minimised);
@@ -712,12 +723,12 @@ fn a_stored_section_takes_its_cards_out_of_the_others() {
     let with = |root, cards: &[i64], x| SectionLayout {
         windows: vec![clerse_protocol::ViewsWindow {
             id: 1,
-            cards: cards.to_vec(),
+            cards: cards.iter().copied().map(Card::View).collect(),
             ..Default::default()
         }],
         ..home().layout(root, (x, 0.))
     };
-    let cards = |l: &CanvasLayout| -> Vec<Vec<i64>> {
+    let cards = |l: &CanvasLayout| -> Vec<Vec<Card>> {
         let of = |s: &SectionLayout| s.windows.iter().flat_map(|w| w.cards.clone()).collect();
         l.sections.iter().map(of).collect()
     };
@@ -725,15 +736,18 @@ fn a_stored_section_takes_its_cards_out_of_the_others() {
     let two = store(&one, &[with(2, &[7, 8], 2000.)]);
     let step = crate::undo::Placements::between(1, &one, &two);
     let over = store(&two, &[with(1, &[7], 0.)]);
-    assert_eq!(cards(&over), [vec![7], vec![8]]);
-    assert_eq!(cards(&step.applied(&over, false)), [vec![], vec![7, 8]]);
+    assert_eq!(cards(&over), [views([7]), views([8])]);
+    assert_eq!(
+        cards(&step.applied(&over, false)),
+        [vec![], views([7, 8]).to_vec()]
+    );
 
     let mut old = CanvasLayout {
         sections: vec![with(1, &[7], 0.), with(2, &[7, 8], 2000.)],
         ..Default::default()
     };
     old.one_place(&[]);
-    assert_eq!(cards(&old), [vec![7], vec![8]]);
+    assert_eq!(cards(&old), [views([7]), views([8])]);
 }
 
 fn chat_at(i: usize, root: NodeId, x: f64, y: f64) -> Drawn {

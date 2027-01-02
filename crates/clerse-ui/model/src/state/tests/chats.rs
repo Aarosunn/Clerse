@@ -106,12 +106,12 @@ fn views_and_the_canvas_layout_load_and_follow_events() {
     m.on_response(&Call::ViewList { project_id: 1 }, Ok(json!([view(5)])));
     let layout = CanvasLayout {
         selected: None,
-        sections: vec![],
         camera: Some(clerse_protocol::Camera {
             x: 1.,
             y: 2.,
             zoom: 1.,
         }),
+        ..Default::default()
     };
     m.on_response(&Call::CanvasGet { project_id: 1 }, Ok(json!(layout)));
     assert_eq!(m.layout, Some(layout));
@@ -322,9 +322,8 @@ fn placed(root: NodeId, x: f64) -> clerse_protocol::SectionLayout {
 fn a_labelled_layout_save_is_undoable_and_shows_at_once() {
     let mut m = model();
     let at = |x: f64| CanvasLayout {
-        selected: None,
         sections: vec![placed(1, x)],
-        camera: None,
+        ..Default::default()
     };
     m.on_response(&Call::CanvasGet { project_id: 1 }, Ok(json!(at(0.))));
     let calls = m.set_layout(at(50.), Some("move chat"));
@@ -511,7 +510,7 @@ fn a_labelled_layout_save_offline_changes_nothing() {
     m.on_disconnected("test");
     let moved = CanvasLayout {
         sections: vec![placed(1, 50.)],
-        ..at
+        ..at.clone()
     };
     assert_eq!(m.set_layout(moved, Some("move chat")), vec![]);
     assert_eq!((m.layout, m.status.as_str()), (Some(at), "not connected"));
@@ -1303,9 +1302,8 @@ fn a_move_waits_for_the_layout_before_it_is_undone() {
     let get = Call::CanvasGet { project_id: 1 };
     m.on_response(&get, Ok(json!(CanvasLayout::default())));
     let moved = CanvasLayout {
-        selected: None,
         sections: vec![placed(1, 70.)],
-        camera: None,
+        ..Default::default()
     };
     m.set_layout(moved.clone(), Some("move chat"));
     m.layout = None;
@@ -1383,11 +1381,7 @@ fn two_chats() -> Model {
         node(11, Some(10), Role::Assistant),
     ];
     m.on_response(&Call::NodeList { project_id: 1 }, Ok(json!(nodes)));
-    m.layout = Some(CanvasLayout {
-        selected: None,
-        camera: None,
-        sections: vec![],
-    });
+    m.layout = Some(CanvasLayout::default());
     m
 }
 

@@ -1,6 +1,7 @@
 use super::*;
 use crate::canvas::scene::Rect;
 use crate::viewer::view_win;
+use clerse_protocol::Card;
 
 pub(super) fn open_two(
     over: bool,
@@ -24,11 +25,11 @@ pub(super) fn open_two(
         (all[1].x, all[1].y) = (all[0].x, all[0].y + 2000.);
         if over {
             for w in &mut all[0].windows {
-                w.cards.retain(|c| *c != 1);
+                w.cards.retain(|c| *c != Card::View(1));
             }
             all[1].windows = vec![clerse_protocol::ViewsWindow {
                 id: 1,
-                cards: vec![1],
+                cards: vec![Card::View(1)],
                 ..Default::default()
             }];
         }
@@ -94,7 +95,9 @@ fn cards_in(wb: &Entity<Workbench>, cx: &mut VisualTestContext) -> Vec<(i64, Vec
     wb.read_with(cx, |t, _| {
         let l = t.live_ref().unwrap().model.layout.clone().unwrap();
         let of = |s: &clerse_protocol::SectionLayout| {
-            s.windows.iter().flat_map(|w| w.cards.clone()).collect()
+            (s.windows.iter().flat_map(|w| &w.cards))
+                .filter_map(|c| c.view())
+                .collect()
         };
         l.sections.iter().map(|s| (s.root, of(s))).collect()
     })

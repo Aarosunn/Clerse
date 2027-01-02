@@ -1,7 +1,9 @@
 use clerse_protocol::SectionTile;
 
 use super::*;
-use crate::canvas::section::tests::{B2, B3, CHAT, W1, column, drawn, leaf, open, row, with};
+use crate::canvas::section::tests::{
+    B2, B3, CHAT, W1, column, drawn, leaf, open, row, views, with,
+};
 use crate::canvas::section::{TAB, solve};
 
 fn rect(d: &Drawn, t: SectionTile) -> Rect {
@@ -94,7 +96,7 @@ fn two_windows() -> Drawn {
     let one = with(&open(&[], &[7]));
     let mut s = one.layout;
     let id = windows::make(&mut s);
-    s.windows[1].cards.push(8);
+    s.windows[1].cards.push(Card::View(8));
     let d = drawn(&s, &open(&[], &[7, 8]));
     assert_eq!((id, solve(&d.layout).tiles.len()), (2, 2));
     d
@@ -130,29 +132,35 @@ fn a_window_stacks_on_another_and_leaves_by_its_tab() {
 #[test]
 fn a_card_moves_within_and_between_windows() {
     let d = with(&open(&[], &[7, 8]));
-    let card = |d: &Drawn, v| solve(&d.layout).card(v).unwrap();
+    let card = |d: &Drawn, v| solve(&d.layout).card(Card::View(v)).unwrap();
     let (r7, r8) = (card(&d, 7), card(&d, 8));
-    let into = |d: &Drawn, v, at| drop_at(d, Held::Card(v), at);
+    let into = |d: &Drawn, v, at| drop_at(d, Held::Card(Card::View(v)), at);
     assert_eq!(into(&d, 8, (r8.x + r8.w / 2., r8.y + r8.h / 2.)), None);
     let (s, mark) = into(&d, 8, (r7.x + 3., r7.y + r7.h / 2.)).unwrap();
-    assert_eq!(s.windows[0].tree, Some(row(leaf(8), leaf(7))));
-    assert_eq!(mark, solve(&s).card(8));
+    assert_eq!(
+        s.windows[0].tree,
+        Some(row(leaf(Card::View(8)), leaf(Card::View(7))))
+    );
+    assert_eq!(mark, solve(&s).card(Card::View(8)));
 
     let d = two_windows();
     let r7 = card(&d, 7);
     let (s, mark) = into(&d, 8, (r7.x + r7.w / 2., r7.y + r7.h - 3.)).unwrap();
-    assert_eq!(s.windows[0].tree, Some(column(leaf(7), leaf(8))));
+    assert_eq!(
+        s.windows[0].tree,
+        Some(column(leaf(Card::View(7)), leaf(Card::View(8))))
+    );
     assert_eq!(s.tree, Some(leaf(W1)));
-    assert_eq!(mark, solve(&s).card(8));
+    assert_eq!(mark, solve(&s).card(Card::View(8)));
 }
 
 #[test]
 fn a_loose_card_makes_a_window_where_there_is_none() {
     let d = with(&open(&[2], &[]));
-    let (s, mark) = drop_at(&d, Held::Card(7), on(&d, B2, (0.5, 0.5))).unwrap();
-    assert_eq!(s.windows[0].cards, [7]);
+    let (s, mark) = drop_at(&d, Held::Card(Card::View(7)), on(&d, B2, (0.5, 0.5))).unwrap();
+    assert_eq!(s.windows[0].cards, views([7]));
     let after = drawn(&s, &open(&[2], &[7]));
-    assert_eq!(mark, solve(&after.layout).card(7));
+    assert_eq!(mark, solve(&after.layout).card(Card::View(7)));
 }
 
 #[test]
@@ -185,7 +193,7 @@ fn stacked() -> Drawn {
     let mut s = with(&open(&[], &[])).layout;
     for i in 1..=3 {
         windows::add(&mut s, &o);
-        s.windows[i - 1].cards.push(10 * i as i64);
+        s.windows[i - 1].cards.push(Card::View(10 * i as i64));
     }
     drawn(&s, &o)
 }
@@ -232,29 +240,29 @@ fn a_tab_takes_its_place_in_the_row_by_the_middles_of_the_others() {
 #[test]
 fn a_symbol_takes_a_card() {
     let mut s = two_windows().layout;
-    s.windows[1].cards.push(9);
+    s.windows[1].cards.push(Card::View(9));
     windows::minimise(&mut s, 2, true);
     let d = drawn(&s, &open(&[], &[7, 8, 9]));
     let now = solve(&d.layout);
     let symbol = windows::symbol_rect(d.frame(), 0, 1);
     let at = (symbol.x + 12., symbol.y + 12.);
-    let over = |d: &Drawn, v| target(d, &now, Held::Card(v), &[], at);
+    let over = |d: &Drawn, v| target(d, &now, Held::Card(Card::View(v)), &[], at);
     assert_eq!(over(&d, 7), Some(Target::Symbol(2)));
     assert_eq!(over(&d, 8), None, "its own window");
     let mut loose = d.clone();
-    loose.open.views.retain(|v| *v != 8);
+    loose.open.views.retain(|v| *v != Card::View(8));
     assert_eq!(over(&loose, 8), Some(Target::Symbol(2)));
-    let back = preview(&loose, Held::Card(8), Target::Symbol(2), &[]);
+    let back = preview(&loose, Held::Card(Card::View(8)), Target::Symbol(2), &[]);
     assert_eq!(back.unwrap().1, Some(symbol), "the window still listed it");
     let mut under = now.clone();
     under.tiles[0].1.y -= 100.;
     under.tiles[0].1.h += 100.;
     assert_eq!(
-        target(&d, &under, Held::Card(7), &[], at),
+        target(&d, &under, Held::Card(Card::View(7)), &[], at),
         Some(Target::Symbol(2))
     );
 
-    let (s, mark) = preview(&d, Held::Card(7), Target::Symbol(2), &[]).unwrap();
+    let (s, mark) = preview(&d, Held::Card(Card::View(7)), Target::Symbol(2), &[]).unwrap();
     assert_eq!(mark, Some(symbol));
     let after = drawn(&s, &d.open);
     assert_eq!(windows::minimised(&after.layout, &after.open), [(2, 3)]);
@@ -267,17 +275,20 @@ fn a_symbol_takes_a_card() {
 #[test]
 fn a_stack_keeps_an_opened_tab_only_with_the_card_in_it() {
     let mut d = stacked();
-    d.open.views.push(31);
-    d.layout.windows[2].cards.push(31);
+    d.open.views.push(Card::View(31));
+    d.layout.windows[2].cards.push(Card::View(31));
     let d = drawn(&d.layout, &d.open);
     let mut opened = d.clone();
     opened.layout = tab_back(&d.layout, 1, &d.home, &d.open);
     assert_eq!(solve(&opened.layout).tiles[0].0, W1);
     let left = |t| {
-        let (s, _) = preview(&opened, Held::Card(31), t, &[]).unwrap();
-        left_stack(s, 3, 31, &d.home, &d.open).stacks[0].shown
+        let (s, _) = preview(&opened, Held::Card(Card::View(31)), t, &[]).unwrap();
+        left_stack(s, 3, Card::View(31), &d.home, &d.open).stacks[0].shown
     };
-    assert_eq!(left(Target::CardBeside(1, 10, TileSide::Right)), 1);
+    assert_eq!(
+        left(Target::CardBeside(1, Card::View(10), TileSide::Right)),
+        1
+    );
     assert_eq!(left(Target::NewWindow), 3);
 }
 
@@ -305,19 +316,22 @@ fn a_hidden_tab_is_found_under_the_pointer() {
 
 #[test]
 fn a_card_that_crosses_is_in_the_other_section_only() {
-    let cards = |s: &SectionLayout| -> Vec<ViewId> {
+    let cards = |s: &SectionLayout| -> Vec<Card> {
         s.windows.iter().flat_map(|w| w.cards.clone()).collect()
     };
     let from = with(&open(&[], &[10]));
     let to = with(&open(&[3], &[]));
     let at = (to.frame().x + 40., to.frame().y + 40.);
     let now = solve(&to.layout);
-    let t = target(&to, &now, Held::Card(10), &[], at);
+    let t = target(&to, &now, Held::Card(Card::View(10)), &[], at);
     assert_eq!(t, Some(Target::NewWindow));
-    let (there, rect) = preview(&to, Held::Card(10), Target::NewWindow, &[]).unwrap();
+    let (there, rect) = preview(&to, Held::Card(Card::View(10)), Target::NewWindow, &[]).unwrap();
     assert!(rect.is_some_and(|r| r.w > 0.));
-    let left = without(&from, &from.layout, 10);
-    assert_eq!((cards(&left), cards(&there)), (vec![], vec![10]));
+    let left = without(&from, &from.layout, Card::View(10));
+    assert_eq!(
+        (cards(&left), cards(&there)),
+        (vec![], views([10]).to_vec())
+    );
     assert!(section::has(&from.layout, W1) && !section::has(&left, W1));
     assert!(left.w < from.layout.w, "only the chat is left");
 

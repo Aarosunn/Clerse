@@ -1364,7 +1364,7 @@ fn a_card_that_was_dragged_here_is_used_when_its_first_chat_has_left(cx: &mut Te
             if s.root == IN_B {
                 s.windows.push(clerse_protocol::ViewsWindow {
                     id: 1,
-                    cards: vec![CARD],
+                    cards: vec![clerse_protocol::Card::View(CARD)],
                     ..Default::default()
                 });
             }

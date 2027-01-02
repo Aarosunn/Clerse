@@ -3,7 +3,8 @@
 //! amendment on the client's steps. Pure: the model sends what `undo` / `redo` hand back.
 
 use clerse_protocol::{
-    AsideId, Call, CanvasLayout, CollectionId, NodeId, ProjectId, SectionLayout, ViewId, ViewItem,
+    AsideId, Call, CanvasLayout, Card, CollectionId, NodeId, ProjectId, SectionLayout, ViewId,
+    ViewItem,
 };
 use std::collections::{HashMap, HashSet, VecDeque};
 use std::sync::Arc;
@@ -265,7 +266,7 @@ fn merge_section(n: &SectionLayout, f: &SectionLayout, t: &SectionLayout) -> Sec
         let known = |id| [f, t].iter().any(|s| s.windows.iter().any(|w| w.id == id));
         out.windows
             .extend(n.windows.iter().filter(|w| !known(w.id)).cloned());
-        let cards = |s: &SectionLayout| -> Vec<ViewId> {
+        let cards = |s: &SectionLayout| -> Vec<Card> {
             s.windows.iter().flat_map(|w| w.cards.clone()).collect()
         };
         let (placed, had) = (cards(t), cards(f));
@@ -279,7 +280,7 @@ fn merge_section(n: &SectionLayout, f: &SectionLayout, t: &SectionLayout) -> Sec
                 if used(f) == used(t) {
                     w.used = o.used;
                 }
-                let new = |c: &&ViewId| !placed.contains(c) && !had.contains(c);
+                let new = |c: &&Card| !placed.contains(c) && !had.contains(c);
                 w.cards.extend(o.cards.iter().filter(new));
             }
         }

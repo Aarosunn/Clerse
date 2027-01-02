@@ -2,8 +2,8 @@ use crate::state::IdMap;
 use std::collections::HashMap;
 
 use clerse_protocol::{
-    AttachmentRef, Call, FilePatch, Node, NodeId, NodeStatus, PatchCut, ToolCall, ToolOutput, View,
-    ViewId, ViewItem, ViewKind, ViewState,
+    AttachmentRef, Call, Card, FilePatch, Node, NodeId, NodeStatus, PatchCut, ToolCall, ToolOutput,
+    View, ViewId, ViewItem, ViewKind, ViewState,
 };
 
 mod bodies;
@@ -30,10 +30,18 @@ use crate::state::root_of;
 use crate::terminal_text::shown;
 
 const VIEW_TAG: u64 = 1 << 60;
+const TERMINAL_TAG: u64 = 1 << 61;
 const LOW: u64 = u32::MAX as u64;
 
 pub fn view_win(id: ViewId) -> WinId {
     VIEW_TAG | (id as u64 & LOW)
+}
+
+pub fn card_win(card: Card) -> WinId {
+    match card {
+        Card::View(id) => view_win(id),
+        Card::Terminal { terminal } => TERMINAL_TAG | (terminal as u64 & LOW),
+    }
 }
 
 pub fn view_of_win(w: WinId) -> Option<ViewId> {
@@ -645,7 +653,8 @@ pub fn abroad(model: &Model, sections: &[Drawn], v: ViewId, owner: WinId) -> Opt
     let home = (sections.iter())
         .find(|s| s.layout.root == win || s.open.branches.contains(&win))
         .map(|s| s.layout.root)?;
-    let drawn = (sections.iter()).find(|s| views_window::of_card(&s.layout, v).is_some());
+    let drawn =
+        (sections.iter()).find(|s| views_window::of_card(&s.layout, Card::View(v)).is_some());
     let stored = || {
         let chat = kept_in(model.layout.as_ref(), v)?;
         model.closed_roots().contains(&chat).then_some(chat)
@@ -670,7 +679,8 @@ pub fn collection(
         let Some(node) = v.node_id else {
             return false;
         };
-        let here = section.is_some_and(|s| views_window::of_card(&s.layout, v.id).is_some());
+        let here =
+            section.is_some_and(|s| views_window::of_card(&s.layout, Card::View(v.id)).is_some());
         let made = |win: &WinId| {
             let root = model.root_of(node);
             let chat = root.and_then(|r| win_of_node.get(&r));
@@ -682,7 +692,7 @@ pub fn collection(
     let window = |v: &View| {
         let (s, w) = sections
             .iter()
-            .find_map(|s| Some((s, views_window::of_card(&s.layout, v.id)?)))?;
+            .find_map(|s| Some((s, views_window::of_card(&s.layout, Card::View(v.id))?)))?;
         views_window::live(w, &s.open).then_some((s, w))
     };
     (model.views.iter().filter(|v| mine(v)))

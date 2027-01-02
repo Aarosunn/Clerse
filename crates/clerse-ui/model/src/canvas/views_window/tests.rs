@@ -1,14 +1,14 @@
 use super::*;
 use crate::canvas::section::Drawn;
 use crate::canvas::section::solve;
-use crate::canvas::section::tests::{W1, drawn, open, with};
+use crate::canvas::section::tests::{W1, drawn, open, views, with};
 
 fn stacked(n: i64) -> Drawn {
     let o = open(&[], &(1..=n).map(|i| 10 * i).collect::<Vec<_>>());
     let mut s = with(&open(&[], &[])).layout;
     for i in 1..=n {
         let id = add(&mut s, &o);
-        find_mut(&mut s, id).unwrap().cards.push(10 * i);
+        find_mut(&mut s, id).unwrap().cards.push(Card::View(10 * i));
     }
     drawn(&s, &o)
 }
@@ -29,7 +29,7 @@ fn a_window_opened_by_hand_lives_until_its_cards_go() {
     let used = drawn(&empty.layout, &open(&[], &[7]));
     assert_eq!(
         find(&used.layout, id).map(|w| (w.empty, w.cards.clone())),
-        Some((false, vec![7]))
+        Some((false, views([7]).to_vec()))
     );
     assert_eq!(tiles(&drawn(&used.layout, &open(&[], &[]))), []);
 }
@@ -100,12 +100,12 @@ fn a_new_view_goes_to_the_window_used_last() {
     touch(&mut s, 1);
     minimise(&mut s, 1, true);
     let now = drawn(&s, &open(&[], &[10, 20, 70]));
-    assert_eq!(find(&now.layout, 1).unwrap().cards, [10, 70]);
+    assert_eq!(find(&now.layout, 1).unwrap().cards, views([10, 70]));
     assert_eq!(tiles(&now), [W1]);
     let mut o = open(&[], &[10, 20]);
-    o.resting = vec![70];
+    o.resting = views([70]).to_vec();
     assert_eq!(tiles(&drawn(&s, &o)), [SectionTile::Views(2)]);
-    (o.views, o.resting) = (vec![10], vec![20, 70]);
+    (o.views, o.resting) = (views([10]).to_vec(), views([20, 70]).to_vec());
     minimise(&mut s, 1, false);
     let now = drawn(&s, &o).layout;
     assert_eq!(minimised(&now, &o), [(2, 1)], "its only card is minimised");

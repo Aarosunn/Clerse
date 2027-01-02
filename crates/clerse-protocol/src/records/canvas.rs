@@ -89,6 +89,29 @@ pub struct CanvasLayout {
     /// One per chat whose section was arranged or moved; a chat without one gets the default.
     #[serde(skip_serializing_if = "Vec::is_empty")]
     pub sections: Vec<SectionLayout>,
+    #[serde(skip)]
+    pub free: Vec<FreeWindow>,
+    #[serde(skip)]
+    pub free_cards: Vec<FreeCard>,
+}
+
+/// Terminal windows that stand free on the canvas, in one place as tabs. Views are never in one.
+#[derive(Serialize, Deserialize, Debug, Clone, PartialEq)]
+pub struct FreeWindow {
+    /// The client gives it, as it does those of `tabs`: each once among all free windows.
+    pub id: ViewsWindowId,
+    pub place: ViewPlace,
+    #[serde(default)]
+    pub minimised: bool,
+    pub shown: ViewsWindowId,
+    pub tabs: Vec<ViewsWindow>,
+}
+
+/// A terminal that stands on the canvas alone, in no window.
+#[derive(Serialize, Deserialize, Debug, Clone, Copy, PartialEq)]
+pub struct FreeCard {
+    pub terminal: TerminalId,
+    pub place: ViewPlace,
 }
 
 impl CanvasLayout {
@@ -111,6 +134,8 @@ impl CanvasLayout {
             camera: _,
             selected,
             sections,
+            free: _,
+            free_cards: _,
         } = self;
         if let Some(id) = selected {
             swap_id(id, a, b);
@@ -235,11 +260,30 @@ pub struct ViewsWindow {
     /// The higher, the later it was used: a new View goes to the window used last.
     pub used: u64,
     #[serde(skip_serializing_if = "Vec::is_empty")]
-    pub cards: Vec<ViewId>,
+    pub cards: Vec<Card>,
     #[serde(skip_serializing_if = "Option::is_none")]
-    pub tree: Option<TileTree<ViewId>>,
+    pub tree: Option<TileTree<Card>>,
     #[serde(skip_serializing_if = "Vec::is_empty")]
-    pub away: Vec<AwayTile<ViewId>>,
+    pub away: Vec<AwayTile<Card>>,
+}
+
+/// View 3 and terminal 3 are two things: compare and key cards, never their numbers.
+#[derive(Serialize, Deserialize, Debug, Clone, Copy, PartialEq, Eq, Hash, PartialOrd, Ord)]
+#[serde(untagged)]
+pub enum Card {
+    /// Its bare number, as before there were terminals.
+    View(ViewId),
+    #[serde(skip)]
+    Terminal { terminal: TerminalId },
+}
+
+impl Card {
+    pub fn view(self) -> Option<ViewId> {
+        match self {
+            Card::View(id) => Some(id),
+            Card::Terminal { .. } => None,
+        }
+    }
 }
 
 #[derive(Serialize, Deserialize, Debug, Clone, PartialEq)]

@@ -2,7 +2,7 @@
 //! unseen, so an undo finds it again.
 
 use clerse_protocol::{
-    NodeId, SectionLayout, SectionTile, ViewId, ViewsStack, ViewsWindow, ViewsWindowId,
+    Card, NodeId, SectionLayout, SectionTile, ViewsStack, ViewsWindow, ViewsWindowId,
 };
 
 use crate::canvas::scene::{Rect, WinId};
@@ -37,7 +37,7 @@ pub fn name(w: &ViewsWindow) -> String {
     }
 }
 
-pub fn open_cards(w: &ViewsWindow, open: &Open) -> Vec<ViewId> {
+pub fn open_cards(w: &ViewsWindow, open: &Open) -> Vec<Card> {
     (open.views.iter())
         .filter(|v| w.cards.contains(v))
         .copied()
@@ -164,8 +164,8 @@ pub fn close(s: &mut SectionLayout, id: ViewsWindowId) {
     }
 }
 
-pub fn of_card(s: &SectionLayout, view: ViewId) -> Option<&ViewsWindow> {
-    s.windows.iter().find(|w| w.cards.contains(&view))
+pub fn of_card(s: &SectionLayout, card: Card) -> Option<&ViewsWindow> {
+    s.windows.iter().find(|w| w.cards.contains(&card))
 }
 
 pub fn show(s: &mut SectionLayout, id: ViewsWindowId) {
@@ -375,7 +375,7 @@ fn label(name: &str, cards: usize) -> String {
 }
 
 impl ViewsWin {
-    pub fn at(chat: NodeId, w: &ViewsWindow, cards: Vec<ViewId>, tile: Rect) -> Self {
+    pub fn at(chat: NodeId, w: &ViewsWindow, cards: Vec<Card>, tile: Rect) -> Self {
         let tab = section::TAB as f32;
         ViewsWin {
             chat,
@@ -386,7 +386,7 @@ impl ViewsWin {
                 ..tile
             },
             name: name(w),
-            cards: cards.into_iter().map(crate::viewer::view_win).collect(),
+            cards: cards.into_iter().map(crate::viewer::card_win).collect(),
             tabs: vec![],
             sel: false,
         }

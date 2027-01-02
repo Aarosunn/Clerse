@@ -430,11 +430,11 @@ fn a_batch_pairs_handed_out_calls_in_order_and_leaves_the_rest() {
 
 #[test]
 fn a_card_opened_since_stays_in_its_window() {
-    use clerse_protocol::{SectionLayout, TileTree, ViewsWindow};
+    use clerse_protocol::{Card, SectionLayout, TileTree, ViewsWindow};
     let window = |id, cards: &[i64]| ViewsWindow {
         id,
-        cards: cards.to_vec(),
-        tree: cards.first().map(|c| TileTree::Leaf(*c)),
+        cards: cards.iter().copied().map(Card::View).collect(),
+        tree: cards.first().map(|c| TileTree::Leaf(Card::View(*c))),
         ..Default::default()
     };
     let section = |chat_w: f64, windows: Vec<ViewsWindow>| {
@@ -451,7 +451,7 @@ fn a_card_opened_since_stays_in_its_window() {
     };
     let cards = |l: &CanvasLayout| -> Vec<(i64, Vec<i64>)> {
         (l.sections[0].windows.iter())
-            .map(|w| (w.id, w.cards.clone()))
+            .map(|w| (w.id, w.cards.iter().filter_map(|c| c.view()).collect()))
             .collect()
     };
     let before = canvas(section(400., vec![window(1, &[1]), window(2, &[2])]));
