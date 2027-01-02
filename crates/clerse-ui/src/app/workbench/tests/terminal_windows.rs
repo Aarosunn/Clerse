@@ -748,11 +748,11 @@ fn an_undo_leaves_a_shell_opened_since_in_a_window(cx: &mut TestAppContext) {
 }
 
 fn cards_sent(wb: &Entity<Workbench>, cx: &mut VisualTestContext) -> Vec<(NodeId, Vec<Card>)> {
-    let layouts = sent(wb, cx).into_iter().filter_map(|c| match c {
+    let last = sent(wb, cx).into_iter().rev().find_map(|c| match c {
         Call::CanvasSet { layout, .. } => Some(layout),
         _ => None,
     });
-    let last = layouts.last().expect("the layout is sent");
+    let last = last.expect("the layout is sent");
     let of_shells = |w: &ViewsWindow| w.kind() == Some(CardKind::Terminal);
     (last.sections.iter())
         .flat_map(|s| s.windows.iter().map(|w| (s.root, w)))
