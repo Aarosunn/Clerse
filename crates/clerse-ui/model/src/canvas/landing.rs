@@ -2,14 +2,14 @@
 //! the same [`preview`], so they cannot differ.
 
 use clerse_protocol::{
-    Card, SectionLayout, SectionTile, SplitDir, TileSide, TileTree, ViewsWindowId,
+    Card, CardKind, SectionLayout, SectionTile, SplitDir, TileSide, TileTree, ViewsStack,
+    ViewsWindow, ViewsWindowId,
 };
 
 use crate::canvas::scene::Rect;
 use crate::canvas::section::{self, Drawn, Home, Open, Solved, chat_own, settle_from, solve};
 use crate::canvas::split_tree::{self, drop_side, insert_at, same, split};
 use crate::canvas::views_window as windows;
-use clerse_theme::tokens::VIEWS_WIN_TAB_KEEP;
 
 const NEAR: f32 = 160.;
 const RIM: f32 = 0.2;
@@ -244,7 +244,8 @@ pub fn hidden_tab(
 ) -> Option<ViewsWindowId> {
     let in_row = |id| {
         let tile = now.tile(SectionTile::Views(windows::top(&d.layout, &d.open, id)));
-        tile.is_some_and(|t| t.x <= at.0 && at.0 < t.x + t.w - VIEWS_WIN_TAB_KEEP)
+        let kind = windows::find(&d.layout, id).map_or(CardKind::View, windows::kind);
+        tile.is_some_and(|t| t.x <= at.0 && at.0 < t.x + t.w - windows::tab_keep(kind))
     };
     (places.filter(|(_, r)| r.contains(at)).map(|(id, _)| id))
         .find(|&id| !windows::shown(&d.layout, &d.open, id) && in_row(id))
@@ -401,6 +402,65 @@ pub fn without(d: &Drawn, s: &SectionLayout, v: Card) -> SectionLayout {
     open.views.retain(|o| *o != v);
     open.resting.retain(|o| *o != v);
     take_card(&mut s, v, None);
+    settle_from(s, had, &d.home, &open)
+}
+
+pub fn windows_that_cross(from: &Drawn, held: Held) -> Vec<ViewsWindowId> {
+    let (shown, all) = match held {
+        Held::Tile(SectionTile::Views(w)) => (w, windows::tabs(&from.layout, &from.open, w)),
+        Held::Tab(w) => (w, vec![w]),
+        Held::Tile(_) | Held::Card(_) => return vec![],
+    };
+    let kind = windows::find(&from.layout, shown).map(windows::kind);
+    match kind.is_some_and(windows::may_cross) {
+        true => all,
+        false => vec![],
+    }
+}
+
+/// The section `into` as it would know the held windows of `from`: under new ids, in no place yet.
+pub fn guest(from: &Drawn, held: Held, into: &Drawn) -> Option<(Drawn, Held)> {
+    let (Held::Tile(SectionTile::Views(held_id)) | Held::Tab(held_id)) = held else {
+        return None;
+    };
+    let mut d = into.clone();
+    let ids: Vec<_> = (windows::next_id(&d.layout)..)
+        .zip(windows_that_cross(from, held))
+        .collect();
+    for &(id, was) in &ids {
+        let w = windows::find(&from.layout, was)?;
+        d.open.views.extend(windows::open_cards(w, &from.open));
+        d.layout.windows.push(ViewsWindow {
+            id,
+            number: 0,
+            used: 0,
+            ..w.clone()
+        });
+    }
+    let shown = ids.iter().find(|(_, was)| *was == held_id)?.0;
+    windows::touch(&mut d.layout, shown);
+    if ids.len() > 1 {
+        let tabs = ids.iter().map(|(id, _)| *id).collect();
+        d.layout.stacks.push(ViewsStack { tabs, shown });
+    }
+    let tile = SectionTile::Views(shown);
+    let width = match held {
+        Held::Tile(t) => section::own(&from.layout.widths, t),
+        Held::Tab(_) | Held::Card(_) => d.home.views_w,
+    };
+    section::set_own(&mut d.layout, tile, width);
+    Some((d, Held::Tile(tile)))
+}
+
+pub fn without_windows(d: &Drawn, held: Held) -> SectionLayout {
+    let (mut s, mut open) = (d.layout.clone(), d.open.clone());
+    let had = s.tree.is_some();
+    for id in windows_that_cross(d, held) {
+        leave_stack(&mut s, &open, id);
+        let cards = windows::find(&s, id).map_or(vec![], |w| w.cards.clone());
+        open.views.retain(|c| !cards.contains(c));
+        s.windows.retain(|w| w.id != id);
+    }
     settle_from(s, had, &d.home, &open)
 }
 

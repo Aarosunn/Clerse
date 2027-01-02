@@ -48,6 +48,10 @@ pub fn view_of_win(w: WinId) -> Option<ViewId> {
     (w & !LOW == VIEW_TAG).then_some((w & LOW) as ViewId)
 }
 
+pub fn is_card(w: WinId) -> bool {
+    [VIEW_TAG, TERMINAL_TAG].contains(&(w & !LOW))
+}
+
 pub fn drawn(v: &View) -> bool {
     v.state == ViewState::Open
 }

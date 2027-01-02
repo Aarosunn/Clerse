@@ -60,6 +60,7 @@ pub struct TerminalCard {
     size: (f32, f32),
     screen: AnyElement,
     agent: AgentLook,
+    fills: bool,
     running: bool,
     keys: bool,
     text: Option<TerminalText>,
@@ -82,6 +83,7 @@ pub fn terminal_card(
         size,
         screen: screen.into_any_element(),
         agent: AgentLook::Claude,
+        fills: false,
         running: false,
         keys: false,
         text: None,
@@ -95,6 +97,10 @@ pub fn terminal_card(
 impl TerminalCard {
     pub fn agent(mut self, agent: AgentLook) -> Self {
         self.agent = agent;
+        self
+    }
+    pub fn fills(mut self, its_place: bool) -> Self {
+        self.fills = its_place;
         self
     }
     pub fn running(mut self, on: bool) -> Self {
@@ -373,8 +379,10 @@ impl RenderOnce for TerminalCard {
         div()
             .id(id)
             .debug_selector(move || card.to_string())
-            .w(u(w))
-            .h(u(h))
+            .map(|d| match self.fills {
+                true => d.size_full(),
+                false => d.w(u(w)).h(u(h)),
+            })
             .flex()
             .flex_col()
             .child(head)

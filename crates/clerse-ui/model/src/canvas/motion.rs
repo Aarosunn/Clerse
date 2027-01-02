@@ -427,7 +427,7 @@ impl Motion {
                 continue;
             }
             let fade = (came.iter())
-                .filter(|id| crate::viewer::view_of_win(**id).is_some())
+                .filter(|id| crate::viewer::is_card(**id))
                 .filter(|_| tiles_changed && frame.h == s.rect.h)
                 .copied()
                 .collect();

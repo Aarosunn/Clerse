@@ -284,6 +284,14 @@ fn merge_section(n: &SectionLayout, f: &SectionLayout, t: &SectionLayout) -> Sec
             s.windows.iter().flat_map(|w| w.cards.clone()).collect()
         };
         let (placed, had) = (cards(t), cards(f));
+        for w in n.windows.iter().filter(|w| known(w.id) && !other_kind(w)) {
+            let since = |c: &&Card| !placed.contains(c) && !had.contains(c);
+            let shells = w.cards.iter().filter(|c| c.kind() == CardKind::Terminal);
+            let cards: Vec<Card> = shells.filter(since).copied().collect();
+            if !cards.is_empty() && t.windows.iter().all(|o| o.id != w.id) {
+                out.windows.push(ViewsWindow { cards, ..w.clone() });
+            }
+        }
         for w in &mut out.windows {
             if !known(w.id) {
                 w.cards.retain(|c| !placed.contains(c));

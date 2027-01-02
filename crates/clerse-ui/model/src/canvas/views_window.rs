@@ -8,7 +8,9 @@ use clerse_protocol::{
 use crate::canvas::scene::{Rect, WinId};
 use crate::canvas::section::{self, Open, Solved};
 use crate::canvas::split_tree;
-use clerse_theme::tokens::{SYMBOL, SYMBOL_ABOVE, SYMBOL_GAP, SYMBOL_RIGHT};
+use clerse_theme::tokens::{
+    SYMBOL, SYMBOL_ABOVE, SYMBOL_GAP, SYMBOL_RIGHT, TERMINALS_WIN_TAB_KEEP, VIEWS_WIN_TAB_KEEP,
+};
 
 const WINDOW_TAG: u64 = 1 << 59;
 const WINDOW_BITS: u32 = 16;
@@ -32,6 +34,18 @@ fn find_mut(s: &mut SectionLayout, id: ViewsWindowId) -> Option<&mut ViewsWindow
 
 pub fn kind(w: &ViewsWindow) -> CardKind {
     w.kind().unwrap_or(CardKind::View)
+}
+
+/// A View belongs to its chat; a shell to none.
+pub fn may_cross(of: CardKind) -> bool {
+    of == CardKind::Terminal
+}
+
+pub fn tab_keep(of: CardKind) -> f32 {
+    match of {
+        CardKind::View => VIEWS_WIN_TAB_KEEP,
+        CardKind::Terminal => TERMINALS_WIN_TAB_KEEP,
+    }
 }
 
 pub fn name(w: &ViewsWindow) -> String {
