@@ -140,6 +140,7 @@ fn what_went_out_in_a_docked_branch_has_its_small_clock(cx: &mut TestAppContext)
             receives: true,
             paused: None,
             error: None,
+            asks_about: None,
             in_row: 0,
             waiting,
         };

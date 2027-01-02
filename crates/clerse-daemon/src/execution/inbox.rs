@@ -2,7 +2,8 @@ mod queue;
 use crate::App;
 use crate::data::store::{About, Taken};
 use crate::errors::internal;
-use crate::execution::start::start_message_turn;
+use crate::execution::start::{folder_question, start_message_turn};
+use crate::features::inbox::AskedFor;
 use crate::features::shells::USER_FIRST;
 use crate::features::{canvas_chats, chat, inbox};
 use crate::in_time::in_place;
@@ -37,48 +38,73 @@ impl UserFirst {
 }
 
 pub(crate) async fn run(app: Arc<App>) {
+    let mut was_answered = false;
     loop {
+        let mut answered = std::pin::pin!(app.folder_answered.notified());
         let mut ended = std::pin::pin!(app.turn_ended.notified());
         let mut changed = std::pin::pin!(app.inbox_changed.notified());
+        answered.as_mut().enable();
         ended.as_mut().enable();
         changed.as_mut().enable();
         let heads = app.store.windows_with_messages().unwrap_or_else(|e| {
             eprintln!("clerse-daemon: waiting messages cannot be read: {e}");
             vec![]
         });
+        inbox::only_these_ask(&app, &heads);
         let of_the_user = heads.iter().filter_map(|&h| app.user_first.until_in(h));
         let of_the_user = of_the_user.min();
-        in_place(|| heads.into_iter().for_each(|head| try_next(&app, head)));
-        tokio::select! {
-            () = ended => {}
-            () = changed => {}
+        in_place(|| {
+            heads
+                .into_iter()
+                .for_each(|head| try_next(&app, head, was_answered));
+        });
+        was_answered = tokio::select! {
+            biased;
+            () = answered => true,
+            () = ended => false,
+            () = changed => false,
             () = tokio::time::sleep_until(of_the_user.unwrap_or_else(Instant::now)),
-                if of_the_user.is_some() => {}
-        }
+                if of_the_user.is_some() => false,
+        };
     }
 }
 
-fn try_next(app: &Arc<App>, head: NodeId) {
+fn try_next(app: &Arc<App>, head: NodeId, was_answered: bool) {
     let done = look(app, head).and_then(|next| match next {
-        Next::Nothing | Next::Pause(..) => Ok(()),
-        Next::Take { .. } if !canvas_chats::may_come(app, head)? => Ok(()),
-        Next::Take { id, along, counts } => {
+        Next::Take { id, along, counts } if canvas_chats::may_come(app, head)? => {
             let taken = Taken {
                 head,
                 id,
                 along,
                 counts,
             };
-            match start_message_turn(app, taken) {
-                Ok(_) => Ok(()),
-                Err(e) if goes_later(e.code) => Ok(()),
-                Err(e) => failed(app, head, &e),
+            match ask_or_start(app, taken, was_answered) {
+                Err(e) if !goes_later(e.code) => failed(app, head, &e),
+                _ => Ok(()),
             }
+        }
+        Next::Nothing | Next::Pause(..) | Next::Take { .. } => {
+            inbox::asks_folder(app, head, None, false)
         }
     });
     if let Err(e) = done {
         eprintln!("clerse-daemon: the inbox of chat {head}: {}", e.message);
     }
+}
+
+fn ask_or_start(app: &Arc<App>, taken: Taken, was_answered: bool) -> Result<(), RpcError> {
+    let (head, message) = (taken.head, taken.id);
+    let asked = match app.is_window_busy(head)? {
+        true => None,
+        false => folder_question(app, head, message)?,
+    };
+    let asked = asked.map(|folder| AskedFor { message, folder });
+    let goes = asked.is_none();
+    inbox::asks_folder(app, head, asked, was_answered)?;
+    if goes {
+        start_message_turn(app, taken)?;
+    }
+    Ok(())
 }
 
 fn failed(app: &App, head: NodeId, why: &RpcError) -> Result<(), RpcError> {
@@ -92,7 +118,7 @@ fn failed(app: &App, head: NodeId, why: &RpcError) -> Result<(), RpcError> {
 fn goes_later(code: ErrorCode) -> bool {
     matches!(
         code,
-        ErrorCode::Busy | ErrorCode::WentOn | ErrorCode::CanvasFull
+        ErrorCode::Busy | ErrorCode::WentOn | ErrorCode::CanvasFull | ErrorCode::FolderQuestion
     )
 }
 

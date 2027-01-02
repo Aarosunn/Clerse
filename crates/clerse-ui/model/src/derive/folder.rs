@@ -25,6 +25,8 @@ const HOME_SKILLS: &str = " The project's own skills in Clerse are off in this c
 const ASKED_AGAIN: &str = " After a yes it is asked again only when one of these files is new or \
     changed. The answer can be changed in Settings.";
 
+const INBOX_WAITS: &str = "The message that waits here goes out after the answer. ";
+
 pub(super) fn folder_note(driver: Driver, waits: FolderWait, has_home: bool) -> String {
     match driver {
         Driver::Antigravity => {
@@ -34,6 +36,7 @@ pub(super) fn folder_note(driver: Driver, waits: FolderWait, has_home: bool) -> 
                      its text box. "
                 }
                 FolderWait::Agent => "The agent waits for the answer. ",
+                FolderWait::Inbox => INBOX_WAITS,
                 FolderWait::Nothing => "",
             };
             format!(
@@ -46,6 +49,7 @@ pub(super) fn folder_note(driver: Driver, waits: FolderWait, has_home: bool) -> 
                 FolderWait::Message | FolderWait::Agent => {
                     "What you sent, or the agent, waits for the answer. "
                 }
+                FolderWait::Inbox => INBOX_WAITS,
                 FolderWait::Nothing => "",
             };
             let skills = if has_home { HOME_SKILLS } else { "" };
@@ -386,6 +390,14 @@ mod tests {
             let agy = folder_note(Driver::Antigravity, waits_for, true);
             assert_eq!(agy.contains("waits"), starts, "{agy}");
             assert!(!agy.contains("Clerse"), "{agy}");
+        }
+    }
+
+    #[test]
+    fn the_note_says_that_a_waiting_message_goes_out_after_the_answer() {
+        for driver in [Driver::Claude, Driver::Antigravity] {
+            let note = folder_note(driver, FolderWait::Inbox, false);
+            assert!(note.starts_with(INBOX_WAITS), "{note}");
         }
     }
 

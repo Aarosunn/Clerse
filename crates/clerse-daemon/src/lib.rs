@@ -89,6 +89,7 @@ pub(crate) struct App {
     turn_ended: Notify,
     pub(crate) inbox_changed: Notify,
     user_first: execution::inbox::UserFirst,
+    pub(crate) inbox_asks: features::inbox::FolderAsks,
     pub(crate) asides: Mutex<std::collections::HashMap<clerse_protocol::AsideId, Arc<Notify>>>,
     pub(crate) describing: Mutex<std::collections::HashSet<NodeId>>,
     pub(crate) stop: Notify,
@@ -732,6 +733,7 @@ impl App {
             turn_ended: Notify::new(),
             inbox_changed: Notify::new(),
             user_first: Default::default(),
+            inbox_asks: Default::default(),
             asides: Mutex::new(Default::default()),
             describing: Mutex::new(Default::default()),
             stop: Notify::new(),
@@ -1003,9 +1005,10 @@ pub async fn run(config: Config) -> io::Result<()> {
     Ok(())
 }
 
-const STORED_ELSEWHERE: [(&str, &str); 15] = [
+const STORED_ELSEWHERE: [(&str, &str); 16] = [
     ("/chat", "repos"),
     ("/inbox", "waiting"),
+    ("/inbox", "asks_about"),
     ("/node", "content"),
     ("/aside", "content"),
     ("/view", "item"),
