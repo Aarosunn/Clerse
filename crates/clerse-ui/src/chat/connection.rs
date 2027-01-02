@@ -117,9 +117,7 @@ pub fn run_connection(window: &Window, cx: &mut Context<Workbench>) -> Task<()> 
                     let since = Instant::now();
                     let ok = this.update_in(cx, |v, window, cx| {
                         v.with_live(window, cx, |l| {
-                            l.conn = Some(conn);
-                            let calls = l.model.on_connected();
-                            l.send_all(calls);
+                            l.connected(conn);
                         });
                     });
                     if ok.is_err() {

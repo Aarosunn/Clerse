@@ -1,6 +1,7 @@
 //! The socket to the daemon. Which daemon it goes on with: ADR 0027; one that stands still: ADR
 //! 0036.
 
+pub mod updates;
 mod writer;
 
 use self::writer::{Limits, Writer};
@@ -51,6 +52,7 @@ pub struct Conn {
     pending: HashMap<u64, Call>,
     lists: Lists,
     socket: PathBuf,
+    pub told: updates::Told,
 }
 
 pub struct Open {
@@ -433,6 +435,7 @@ struct Link {
     next_id: u64,
     put_aside: Option<String>,
     started_at: i64,
+    told: updates::Told,
 }
 
 impl Link {
@@ -449,6 +452,7 @@ impl Link {
             next_id: first_id(),
             put_aside: None,
             started_at: 0,
+            told: Default::default(),
         })
     }
 
@@ -496,6 +500,7 @@ impl Link {
                 locked = version.locked.then_some(version.pid);
                 self.put_aside = version.put_aside.take();
                 self.started_at = version.started_at;
+                self.told = updates::Told::by(&version);
                 Ok(version)
             }
             Err(e) if e.code == ErrorCode::NotAllowed => {
@@ -563,6 +568,7 @@ impl Link {
             pending: HashMap::new(),
             lists,
             socket: self.socket,
+            told: self.told,
         };
         Ok((conn, rx))
     }
@@ -683,6 +689,7 @@ pub fn pair() -> (Connection, UnixStream) {
         next_id: 0,
         put_aside: None,
         started_at: 0,
+        told: Default::default(),
     };
     (link.run().unwrap(), daemon)
 }

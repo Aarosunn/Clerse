@@ -301,6 +301,12 @@ impl Live {
         }
     }
 
+    pub fn connected(&mut self, conn: Conn) {
+        self.conn = Some(conn);
+        let calls = self.model.on_connected();
+        self.send_all(calls);
+    }
+
     pub fn send_all(&mut self, calls: Vec<Call>) {
         if calls.is_empty() {
             return;
