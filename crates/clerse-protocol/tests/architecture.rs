@@ -24,7 +24,7 @@ fn dependencies(manifest: &str) -> Vec<Dependency> {
     let mut found = vec![];
     let mut dev = None;
     let mut add = |name: &str, dev: bool| {
-        let name = name.trim().trim_matches('"').to_owned();
+        let name = name.trim().trim_matches(['"', '\'']).to_owned();
         found.push(Dependency { name, dev });
     };
     for line in manifest.lines().map(str::trim) {
@@ -48,7 +48,7 @@ fn dependencies(manifest: &str) -> Vec<Dependency> {
                 let package = package.trim_start().strip_prefix('=');
                 add(
                     package
-                        .and_then(|p| p.split('"').nth(1))
+                        .and_then(|p| p.split(['"', '\'']).nth(1))
                         .unwrap_or_default(),
                     dev,
                 );
