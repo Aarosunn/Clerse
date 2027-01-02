@@ -7,12 +7,12 @@
 4. Chats you have seen open at once and can be read offline. One that was wiped elsewhere stays readable on the laptop until it connects.
 5. After a restart of the server nothing runs there, scheduled messages included, until you connect.
 6. Risky: an agent on your laptop that may use your `ssh` can control Clerse on the server, its permissions too.
-7. You decide: are those chats stored unencrypted on the laptop? Our pick: yes, the laptop's own chats are too.
-8. You decide: you write offline and close the app. Is it sent at the next start? Our pick: no, it is back in its box, for the chat may have moved on.
-9. You decide: no laptop is connected and an agent asks for permission. Does it wait? Our pick: no, it is denied after 60 s as today, and the agent goes on.
-10. You decide: a server's canvas has no terminals until their missing part is built. Build it now? Our pick: yes. Not yet: the phone, one waiting list for all machines, moving a chat; whether chats of laptop and server may share a canvas stays open.
+7. Those chats are stored unencrypted on the laptop, as the laptop's own chats are.
+8. You write offline and close the app: the message is not sent at the next start, it is back in its box, for the chat may have moved on.
+9. No laptop is connected and an agent asks for permission: it is denied after 60 s as today, and the agent goes on. A question waits.
+10. A server's canvas has no terminals until their missing part is built, which is done now, in v0.2.7. Not yet: the phone, one waiting list for all machines, moving a chat; whether chats of laptop and server may share a canvas stays open.
 
-Design of 2027-01-02. The decision is ADR 0052. Nothing here is built, and nothing is built from it before the owner has approved it. **[C]** marks a choice by Claude; the owner decided: `ssh` carries it, Tailscale at most as a network below (Clerse neither needs nor installs it), Clerse installs and updates its daemon there, small now on a base that stays.
+Design of 2027-01-02, approved by the owner that day. The decision is ADR 0052. Nothing here is built yet. **[C]** marks a choice by Claude; the owner decided: `ssh` carries it, Tailscale at most as a network below (Clerse neither needs nor installs it), Clerse installs and updates its daemon there, small now on a base that stays.
 
 Where code of today is named, paths are short: `app/`, `state/`, `viewer/`, `chat/` and `hub/` lie in `crates/clerse-ui/src`, `communication/`, `execution/`, `features/`, `data/`, `lib.rs`, `lock.rs`, `program.rs` and `main.rs` in `crates/clerse-daemon/src`, `key.rs`, `paths.rs`, `events.rs`, `messages.rs` and `records.rs` in `crates/clerse-protocol/src`.
 
@@ -249,7 +249,7 @@ Rows of things that are gone are dropped after 30 days **[C]**, and the floor go
 
 - `unsure`: nothing is sent again. A message goes back into its box with "Clerse can't tell whether this arrived. Look before you send it again." Other things are read anew.
 - `used_id`: a new id, once.
-- **Kept over the end of the app** with the unsent text of ADR 0036: `id`, `since` and the call. At the next start it goes out with `drop`: `again` means it had arrived; `dropped` puts the text into its box. So the rule stands that a start sends nothing by itself **[C]**.
+- **Kept over the end of the app** with the unsent text of ADR 0036: `id`, `since` and the call. At the next start it goes out with `drop`: `again` means it had arrived; `dropped` puts the text into its box. So the rule stands that a start sends nothing by itself.
 - Without `once` in `can`, the app does as today (`send_id`, `state/lost.rs`) and sends nothing else again.
 
 ## 5. Offline, and the copy here
@@ -274,7 +274,7 @@ Not kept: permission requests and questions, the own chats of agents, terminal o
 - **Writing:** a new file `.new-<pid>-<n>` beside it, synced, renamed over it. Chats first, `index.json` last. A chat whose place is older than the index says was not written in time and is thrown away. At the start leftovers of ended processes are removed. Written at most every 5 s and at the end.
 - **Two windows:** each write and removal holds the lock `far/<id>.lock`, and looks first: a file with a newer place in the same run is not replaced.
 - **Size:** 500 MB for each machine **[C]**. Above it the chat unread for longest goes, never one that is open. A canvas without a place (§3) has none in the index; its chats can still be shown until the lists are there.
-- **Rights and crypt:** readable for the user only, and not encrypted **[C]**: any program of this user can read it, agents here too, just as the local database `canvas.db`. Encrypting with a key beside it would only look safe.
+- **Rights and crypt:** readable for the user only, and not encrypted: any program of this user can read it, agents here too, just as the local database `canvas.db`. Encrypting with a key beside it would only look safe.
 - **The server wins.** The copy is shown until the daemon answers, then what it says replaces it. Nothing is ever sent from the copy, except `unsent/`. Cards of permissions are not in it, so none can be pressed.
 - **Forget a machine:** its folder and its entry go; if something is unsent, the app says what, and asks.
 
@@ -423,10 +423,11 @@ After a restart of the server nothing starts Clerse there until somebody connect
 ## Open, for the owner
 
 - **May chats of the laptop and of a server stand on one canvas?** Not decided, and not ruled out: a canvas belongs to one daemon today, but in the app every chat and card is named by machine and id.
-- **The copy here** is not encrypted **[C]** (line 7 at the top).
-- **A message written offline, then the app is closed:** back in its box at the next start, not sent by itself **[C]** (line 8).
-- **A request for permission while no laptop is connected** is denied after the time in Settings, 60 s, as today **[C]** (line 9). A question of an agent waits without an end, as today (ADR 0037), and the agent with it.
-- **The missing part of the terminals** (§7) now or later: now **[C]** (line 10).
+**Decided by the owner on 2027-01-02:**
+- The copy here is not encrypted.
+- A message written offline goes back into its box when the app was closed before it was sent; it is not sent by itself.
+- A request for permission while no laptop is connected is denied after the time in Settings, 60 s, as today. A question of an agent waits without an end, as today (ADR 0037), and the agent with it.
+- The missing part of the terminals (§7) is built now, in v0.2.7.
 
 ## What was tried
 
