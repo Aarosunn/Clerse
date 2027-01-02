@@ -342,8 +342,8 @@ pub(crate) fn settle(
     canvas: ProjectId,
     middle: Middle,
 ) -> Result<CanvasChats, RpcError> {
-    give_places(app, canvas, middle)?;
-    announce(app, canvas)
+    let settled = give_places(app, canvas, middle).and_then(|()| announce(app, canvas));
+    settled.inspect_err(|_| app.lose_places())
 }
 
 pub(crate) fn settle_with_one_back(

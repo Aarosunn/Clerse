@@ -341,13 +341,14 @@ pub(crate) fn announce_plan(app: &App, project_id: ProjectId, node: NodeId) {
     }
 }
 
-pub(crate) fn note_rewritten(app: &App, views: &[ViewId]) -> Result<(), RpcError> {
+pub(crate) fn note_rewritten(app: &App, views: &[ViewId]) {
     for &id in views {
-        if let Some(view) = app.store.get_view(id).map_err(internal)? {
-            app.note(Thing::of(Kind::Item, id), view.project_id);
+        match app.store.get_view(id) {
+            Ok(Some(view)) => app.note(Thing::of(Kind::Item, id), view.project_id),
+            Ok(None) => {}
+            Err(_) => app.lose_places(),
         }
     }
-    Ok(())
 }
 
 pub(crate) fn announce(app: &App, views: impl IntoIterator<Item = ViewId>) {

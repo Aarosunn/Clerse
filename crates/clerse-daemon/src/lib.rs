@@ -248,6 +248,10 @@ impl App {
         in_time::in_order(LockOrder::Numbers, || in_time::lock(&self.numbers))
     }
 
+    pub(crate) fn lose_places(&self) {
+        self.numbers().lose_places();
+    }
+
     pub(crate) fn note(&self, thing: Thing, project: ProjectId) {
         let change = Change::Stored(vec![(thing, project)]);
         self.numbers().give(&self.store, change);

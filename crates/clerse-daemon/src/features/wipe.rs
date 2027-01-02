@@ -111,13 +111,14 @@ fn put_away(
     remote::refuse_on(app, head)?;
     let stood_on = canvases_around(app, head)?;
     let moved = store(head)?.ok_or_else(|| internal("the chat to wipe is gone"))?;
-    raise(app, &mut revisions, &moved)?;
+    raise(app, &mut revisions, &moved);
     chat::end_put_away(app);
     let canvases = match moved.wipe.leaves {
         Leaves::Heir => canvases_around(app, moved.wipe.heir),
         Leaves::Nothing => Ok(stood_on),
     };
     let told = canvases.and_then(|on| announce(app, order, &moved, Way::Wiped, &on));
+    let told = told.inspect_err(|_| app.lose_places());
     let wiped = Wiped {
         wipe_id: moved.wipe.id,
         heir_id: moved.wipe.heir,
@@ -126,16 +127,12 @@ fn put_away(
     Ok((wiped, told.map(|_| ())))
 }
 
-fn raise(
-    app: &App,
-    revisions: &mut HashMap<ProjectId, u64>,
-    moved: &Moved,
-) -> Result<(), RpcError> {
+fn raise(app: &App, revisions: &mut HashMap<ProjectId, u64>, moved: &Moved) {
     for project in &moved.layouts {
         *revisions.entry(*project).or_default() += 1;
         app.note(Thing::of(Kind::Layout, *project), *project);
     }
-    views::note_rewritten(app, &moved.new_items)
+    views::note_rewritten(app, &moved.new_items);
 }
 
 fn refuse_work(app: &App, head: NodeId) -> Result<(), RpcError> {
@@ -185,10 +182,11 @@ pub(crate) fn unwipe(app: &App, id: WipeId) -> Result<(), RpcError> {
     let moved = app.store.unwipe(id).map_err(internal)?;
     let moved = moved.ok_or_else(unknown)?;
     let moved = moved.map_err(|used| bad_request(used.to_string()))?;
-    raise(app, &mut revisions, &moved)?;
-    let back = announce(app, order, &moved, Way::Undone, &canvases)?;
+    raise(app, &mut revisions, &moved);
+    let back = announce(app, order, &moved, Way::Undone, &canvases);
+    let back = back.inspect_err(|_| app.lose_places())?;
     let _order = app.clear_changes();
-    inbox::announce(app, back.id)?;
+    inbox::announce(app, back.id).inspect_err(|_| app.lose_places())?;
     saved_prompts::announce_restored(app, back.project_id, &HashSet::from([back.id]));
     app.inbox_changed.notify_waiters();
     Ok(())
@@ -295,12 +293,7 @@ fn erase_wiped_by(app: &App, wiped_by: i64) -> DbResult<()> {
         match app.store.erase_wipe(wipe.id, wiped_by) {
             Ok(None) => {}
             Ok(Some(erased)) => {
-                if let Err(e) = views::note_rewritten(app, &erased.rewritten_cards) {
-                    eprintln!(
-                        "clerse-daemon: a rewritten card is not noted: {}",
-                        e.message
-                    );
-                }
+                views::note_rewritten(app, &erased.rewritten_cards);
                 views::announce(app, erased.rewritten_cards);
                 inbox::lost_notes(app, &erased.inboxes);
             }

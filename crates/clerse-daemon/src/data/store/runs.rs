@@ -87,6 +87,10 @@ impl Numbers {
         given
     }
 
+    pub(crate) fn lose_places(&mut self) {
+        self.floor = self.at.n;
+    }
+
     fn note(&mut self, store: &Store, change: Change, n: u64) -> DbResult<()> {
         match change {
             Change::Nothing => {}
