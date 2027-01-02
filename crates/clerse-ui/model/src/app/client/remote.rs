@@ -5,6 +5,7 @@ mod words;
 use self::first_line::{First, Skipped};
 pub(super) use self::ssh::Line;
 use self::ssh::Running;
+use super::updates::Told;
 use super::{Connection, Link};
 use crate::app::machines::{self, Machine};
 use crate::state::no_daemon::{FarState, NoDaemon};
@@ -201,7 +202,10 @@ impl Finder {
             Ok(Ok(version)) => serde_json::from_value::<DaemonVersion>(version),
         };
         let met = match version {
-            Ok(version) => self.meet(version, here),
+            Ok(version) => {
+                link.told = Told::by(&version);
+                self.meet(version, here)
+            }
             Err(_) => Err(words::no_clerse_answered(self.name())),
         };
         let met = met.inspect_err(|_| line.end())?;
