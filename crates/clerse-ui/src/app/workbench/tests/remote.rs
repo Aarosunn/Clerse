@@ -349,6 +349,34 @@ fn after_codex_the_command_still_opens_the_popup_of_a_chat_that_is_on(cx: &mut T
 }
 
 #[gpui::test]
+fn the_code_goes_in_the_same_moment_as_the_closed_popup(cx: &mut TestAppContext) {
+    clerse_theme::motion::force_on();
+    let (wb, cx) = open_chat(cx);
+    told(&wb, cx, 1, connected());
+    type_and_enter(cx, "/remote-control");
+    draw(cx);
+    let now = |t: &Workbench| (t.remote.is_drawn(), t.remote.has_code());
+    assert_eq!(wb.read_with(cx, |t, _| now(t)), (true, true));
+    wb.update(cx, Workbench::close_remote);
+    draw(cx);
+    assert_eq!(wb.read_with(cx, |t, _| now(t)), (true, true), "closing");
+    let seen = std::rc::Rc::new(std::cell::RefCell::new(vec![]));
+    let log = seen.clone();
+    let _watch =
+        cx.update(|_, cx| cx.observe(&wb, move |wb, cx| log.borrow_mut().push(now(wb.read(cx)))));
+    let wipe = std::time::Duration::from_millis(clerse_theme::motion::LEFT_POPUP_OUT.ms);
+    cx.executor().advance_clock(wipe);
+    cx.run_until_parked();
+    let seen = seen.borrow();
+    let gone = seen.iter().find(|(drawn, _)| !drawn);
+    assert_eq!(
+        gone,
+        Some(&(false, false)),
+        "before the next frame: {seen:?}"
+    );
+}
+
+#[gpui::test]
 fn the_whole_link_is_copied_and_the_button_says_so_for_a_while(cx: &mut TestAppContext) {
     let (wb, cx) = open_chat(cx);
     told(&wb, cx, 1, connected());
