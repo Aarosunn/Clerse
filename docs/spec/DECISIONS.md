@@ -841,3 +841,38 @@ Before, every new process copied the session. So the terminal listed old copies,
 - **The QR code is made in the app** with `qrcodegen` (MIT, 15 KB, no dependencies), so the link goes to no service. The link is only in the app's memory, and in the clipboard once the user copies it. A test reads the drawn code back with `rqrr` (MIT or Apache-2.0, a part under ISC, 51 KB, tests only).
 - **A message from the phone is the user's own** (2026-12-31, job 635): it and its answer are stored like a message typed here, also after the switch is off if it was queued before. Only the CLI's own announcement makes a turn one (DRIVERS.md, §8); the guard against turns nobody asked for stays for all others. Its permission mode is the chat's, and what it asks goes through the bridge. If it cannot be stored in its chat (wiped, deleted, no right to the folder), its turn is ended and a notice says so, without its words. `/wipe` and `/clear` wait while one is being taken.
 - Rejected: `--remote-control` at the start (it would be on for a whole process from its first word, and changes how chats start); a setting that switches it on (the user would not see that the chat leaves the computer).
+
+## ADR 0052: Working on another machine, over the user's own `ssh`
+2027-01-02 · accepted by the owner (he decided: `ssh`, with Tailscale at most as a network below; Clerse installs and updates its daemon there; small now, on a base that stays. What he did not decide is marked **[C]** in the page). Changes SPEC §4.6 ("local-only"). Adds to ADR 0003, 0021, 0027, 0036, 0040, 0049 and 0050. The whole design: `REMOTE.md`. Not built.
+
+**Why.** The owner wants to work on a server as on his laptop, with agents that go on when the laptop is closed. One round trip to a server took 119 to 220 ms, and lines drop, so nothing on screen may wait for one, and nothing may be lost in silence or done twice because of one.
+
+- **The daemon runs there in full; the app is a window into it.** Each machine has its own daemon, database, CLIs and logins. Nothing is synced between machines, and no login is copied.
+- **The way is the system's `ssh`.** It runs `clerse-daemon connect` there, which opens the socket and passes bytes on. No open port, no pairing, no encryption of ours, no account at a service. `ssh` can ask nothing, forwards no login agent, and never goes on with an unknown or changed host key of that machine, also where the user's settings would allow it (for a jump host those settings count).
+- **ADR 0040 holds there for the agents of that machine.** The bridge hangs below `sshd` and is let in; an agent of that daemon that starts it hangs below the daemon and is refused.
+- **Exception: an agent on the laptop that can use the user's `ssh`** gets in by the same bridge, with the window's key and all its rights, permissions included. It could do everything else there already. The design does not stop it; a login key that asks at each use makes it visible.
+- **A machine has a lasting random id,** kept by its daemon. The app names all by machine and id. The ids in SQLite and on the wire stay as they are.
+- **Updates are numbered; kept is which thing changed last when, never the words.** A client that comes back gets each changed thing once, as it is now. Each start of the daemon is a run of its own; after a crash, a migration, or with a restored database, the client is told to read anew. What a start alters is numbered too. So ADR 0021 and 0049 hold: no kept update has a word.
+- **A request that changes something is done once.** Its `id`, which the daemon stores as `send_id` with messages today, is noted together with the change, without the user's text. Where nobody can know, the answer is `unsure`, and the app asks the user instead of sending again. This goes as far as the database knows: after a power cut or with a restored copy, work on the disk can happen a second time. "Clicks are never sent again" in ADR 0036 then becomes: they are asked about, and never carried out late. Until that is built ADR 0036 holds as it stands.
+- **The laptop keeps a copy to read,** one file for each chat, for the user only, not encrypted, thrown away when the app's release changes. The server always wins. /wipe and deleting reach it at the next connection.
+- **Large things go in small pieces that the app asks for,** so approvals and messages pass between them.
+- **Clerse puts its daemon there itself,** into the user's home, after one question, compares checksums before anything runs, tries the new one on a copy of the data, and never updates while an agent works. Far, the same protocol number is enough to go on (ADR 0027 asks for the same version); never back to an older one.
+- **Only additions to the protocol.** `daemon.version` names what the daemon can do (`can`); the app uses nothing else.
+- Limits: until a laptop connects, its copy has what was wiped elsewhere. After a restart of the server nothing runs there, scheduled messages included, until somebody connects. Linux on x86-64 for now.
+- Open, for the owner: whether chats of two machines may stand on one canvas.
+- Rejected: a port of our own with pairing tokens (study 111): a second door and encryption to keep right, where `ssh` is there and trusted. `ssh -L` to the socket: a socket here for every program of the user, and a right that servers switch off. Keeping the last events and sending them again: too many, and words that a /wipe must hunt. Syncing databases: two truths. The copy in SQLite: erased words stay in its pages.
+
+## ADR 0053: A sprig is an extension, and the core never names one
+2027-01-02 · accepted (owner's job; what the owner did not decide is marked **[C]** in the page). Replaces the line "Plugin host" in SPEC §9; changes no decision of SPEC §4. The whole design: `SPRIGS.md`. Not built.
+
+**Why.** Formulas are spread over the message box, the chat, the side questions, the titles, the protocol and a saved field. Not everyone needs them. The next such feature would be woven in the same way, and each makes the core harder to read and to trust.
+
+- **Core** is what others build on, what must be trusted, or what almost everyone needs on day one. The rest can be a sprig; only LaTeX is decided.
+- **A sprig depends on the core, never the other way.** It does what a point offers. It never approves a permission, reads a login or changes core.
+- **Two halves:** one runs on the machine of the chat, in the daemon, one in the app. They meet only over the socket.
+- **The points come from LaTeX,** seven of them, found in today's code. No point is made for a sprig that does not exist.
+- **Bundled sprigs are our own code, built in.** So the rules hold by what the points offer and by review, not by a wall.
+- **Saved data stays:** `formula` in a side question and in `aside.ask` keep their names until the owner says otherwise.
+- Actions, events, panels, agent tools and storage of its own are a direction only.
+- Open, for the owner: sprigs of other people, and new UI from them. The page lists what that would need.
+- Rejected for now: a sandbox, an installer and a library of sprigs. They serve only sprigs of other people.
