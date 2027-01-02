@@ -396,6 +396,7 @@ pub struct Model {
     lost_clicks: Vec<lost::LostClick>,
     /// Those that were not done, and whether that is sure.
     lost_said: Vec<(&'static str, bool)>,
+    not_arrived: Vec<&'static str>,
     /// Refused names, for their fields; whether it was the one in the tab.
     pub names_back: Vec<(NodeId, bool, String)>,
     /// Descriptions the daemon has not confirmed; whether each has to go again.
@@ -624,6 +625,7 @@ impl Model {
             again: vec![],
             lost_clicks: vec![],
             lost_said: vec![],
+            not_arrived: vec![],
             names_back: vec![],
             resume: Default::default(),
             files_answer: None,
@@ -1098,7 +1100,9 @@ mod inbox;
 mod keys;
 pub mod looks;
 mod lost;
+pub(crate) use lost::sets_a_value;
 mod lost_answers;
+pub(crate) use lost_answers::same_request;
 mod nav;
 pub mod no_daemon;
 mod notes;

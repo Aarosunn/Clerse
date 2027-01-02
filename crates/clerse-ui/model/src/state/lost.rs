@@ -1,6 +1,6 @@
 //! What the user did while the connection broke, or without a daemon (ADR 0036). A value that was
-//! set ([`sets`]) shows at once and goes out again. Anything else ([`Model::once`]) is never sent
-//! again: the daemon's next list tells whether it was done.
+//! set ([`sets`]) shows at once and goes out again. Anything else ([`Model::once`]) is asked
+//! about (`client/again.rs`), or the next list tells whether it was done.
 
 use super::*;
 use crate::chat::agents::AgentTalk;
@@ -67,6 +67,10 @@ fn name(text: &str, by: Author) -> Value {
         "" => json!([null, null]),
         t => json!([t, by]),
     }
+}
+
+pub(crate) fn sets_a_value(call: &Call) -> bool {
+    !sets(call).is_empty()
 }
 
 fn sets(call: &Call) -> Vec<(Of, Value)> {
@@ -302,6 +306,33 @@ impl Model {
         self.sets_known(call)
             && (entry.and_then(|id| self.undo.entry(id)))
                 .is_none_or(|e| e.only_calls(|c| !sets(c).is_empty()))
+    }
+
+    pub(crate) fn goes_out_anew(&self, req: u64, call: &Call) -> bool {
+        self.goes_again(call, self.undo.entry_of(req))
+            || self.is_for_a_docked_turn(call)
+            || self.start_call().as_ref() == Some(call)
+            || match call {
+                Call::ChatUpdate {
+                    description: Some(_),
+                    ..
+                } => true,
+                Call::CanvasSet { project_id, .. } => Some(*project_id) == self.project,
+                Call::ViewUpdate {
+                    view_id,
+                    item: Some(_),
+                    ..
+                } => self.unsaved.contains_key(view_id),
+                _ => false,
+            }
+    }
+
+    pub(crate) fn holds_words(&self, call: &Call) -> bool {
+        match call {
+            Call::BranchCreate { .. } => self.first_message.is_some() || self.sets_time_in_first(),
+            Call::ViewCreate { .. } => self.is_other_text(call),
+            _ => false,
+        }
     }
 
     pub(super) fn waits_for_daemon(&self, call: &Call) -> bool {
@@ -672,6 +703,56 @@ impl Model {
         }
     }
 
+    pub(super) fn lists_that_tell(&self, call: &Call) -> Vec<Call> {
+        let list = |of: Of| match of {
+            Of::Chat(id, _) => Some(Call::NodeList {
+                project_id: self.any_node(id)?.project_id,
+            }),
+            Of::Setting(key) => Some(Call::SettingsGet {
+                scope: "global".into(),
+                key,
+            }),
+            Of::Collection(_) => Some(Call::CollectionList {}),
+            Of::Account(_) => Some(Call::AccountList {}),
+            Of::Canvas(..) => Some(Call::ProjectList {}),
+        };
+        let mut lists: Vec<_> = sets(call)
+            .into_iter()
+            .filter_map(|(of, _)| list(of))
+            .collect();
+        lists.dedup();
+        if lists.is_empty() {
+            lists.push(self.told_by(call).unwrap_or(Call::ProjectList {}));
+        }
+        lists
+    }
+
+    pub(crate) fn asked_in(&self, call: &Call) -> Option<&PermissionRequest> {
+        let Call::PermissionRespond { request_id, .. } = call else {
+            return None;
+        };
+        (self.permissions.iter()).find(|p| p.request_id == *request_id)
+    }
+
+    pub(crate) fn answer_is_not_lost(&mut self, answer: &Call) {
+        self.lost_clicks.retain(|lost| lost.call != *answer);
+    }
+
+    pub(crate) fn reply_to_stop(&self, call: &Call) -> Option<NodeId> {
+        let Call::TurnCancel { node_id: Some(id) } = call else {
+            return None;
+        };
+        let reply = self.any_node(self.own_line(*id)?.tip)?;
+        (reply.status == NodeStatus::Streaming).then_some(reply.id)
+    }
+
+    pub(crate) fn reply_runs(&self, reply: NodeId) -> Option<bool> {
+        let node = self.any_node(reply);
+        let project_id = node.map(|n| n.project_id).or(self.project)?;
+        (self.listed.contains(&Call::NodeList { project_id }))
+            .then(|| node.is_some_and(|n| n.status == NodeStatus::Streaming))
+    }
+
     pub(super) fn holds(&self, thing: Listed) -> bool {
         match thing {
             Listed::Node(id) => self.any_node(id).is_some(),
@@ -828,6 +909,24 @@ impl Model {
                 _ => self.lost_clicks.push(c),
             }
         }
+    }
+
+    pub(crate) fn click_did_not_arrive(&mut self, call: &Call) {
+        if self.schedule_call_lost(call, false) || self.copy_merge_lost(call) {
+            return;
+        }
+        if let Some(what) = self.once(call) {
+            menu_live::add_answered(&mut self.menu, call);
+            if !self.not_arrived.contains(&what) {
+                self.not_arrived.push(what);
+            }
+            self.say_not_arrived();
+        }
+    }
+
+    pub(super) fn say_not_arrived(&mut self) {
+        let all = self.not_arrived.join(", ");
+        self.notice(format!("That did not arrive: {all}"));
     }
 
     pub(super) fn not_done(&mut self, what: &'static str, sure: bool) {

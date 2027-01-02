@@ -686,9 +686,21 @@ impl Undo {
         }
     }
 
+    pub fn sent_as(&mut self, req: u64, new: u64) {
+        let carried = self.in_flight.remove(&req);
+        self.in_flight.extend(carried.map(|k| (new, k)));
+    }
+
     pub fn drop_in_flight(&mut self) {
-        let lost: Vec<Carried> = self.in_flight.drain().map(|(_, k)| k).collect();
-        self.partly_arrived.clear();
+        self.drop_in_flight_but(&[]);
+    }
+
+    pub fn drop_in_flight_but(&mut self, still: &[(u64, &Call)]) {
+        let is_lost = |req: &u64| still.iter().all(|(id, _)| id != req);
+        let lost = self.in_flight.extract_if(|req, _| is_lost(req));
+        let lost: Vec<Carried> = lost.map(|(_, k)| k).collect();
+        let goes_on = |k: &Carried| self.in_flight.values().any(|c| c == k);
+        self.partly_arrived.retain(goes_on);
         for k in lost {
             self.give_up(k);
         }

@@ -7,6 +7,10 @@ use lost::Of;
 
 pub(super) const READING: &str = "reading the chats again…";
 
+const CONNECTED: &str = "connected";
+
+const CANNOT_TELL: &str = "Clerse can't tell whether this arrived. Look before you send it again.";
+
 const STUCK: &str = "clerse-daemon does not answer — what you do waits for it";
 
 impl Model {
@@ -24,7 +28,7 @@ impl Model {
         self.unreachable = None;
         self.pressed = None;
         if self.closed.is_none() {
-            self.status = "connected".into();
+            self.status = CONNECTED.into();
         }
         let mut calls = vec![
             Call::ProjectList {},
@@ -98,13 +102,18 @@ impl Model {
     }
 
     pub fn on_closed(&mut self, why: &str) {
+        self.closes(why);
+        self.in_flight_ends(&[]);
+    }
+
+    pub(crate) fn closes(&mut self, why: &str) {
         self.connected = false;
         self.closed = Some(why.into());
         self.elsewhere.forget_asked();
         self.resume.connection_lost();
-        self.wipes_lost();
         self.on_stuck(false);
         self.lost_said.clear();
+        self.not_arrived.clear();
         if let (Some(own), Some(stored)) = (&self.layout, &self.layout_stored) {
             self.layout_refused |= own.sections != stored.sections;
         }
@@ -127,24 +136,46 @@ impl Model {
             lost.agent_asked = false;
         }
         self.heard.clear();
-        self.menu.adding.clear();
-        self.undo.drop_in_flight();
         self.listed.clear();
         self.lists_again.clear();
         self.lists_failed.clear();
-        self.turns_out.clear();
-        self.asks_out.clear();
+        self.docked_turns_lost();
+    }
+
+    pub(crate) fn in_flight_ends(&mut self, still: &[(u64, &Call)]) {
+        let goes_on = |is: fn(&Call) -> bool| still.iter().any(|(_, call)| is(call));
+        match goes_on(|c| matches!(c, Call::ChatWipe { .. } | Call::ChatUnwipe { .. })) {
+            true => self.wipe_reads_lost(),
+            false => self.wipes_lost(),
+        }
+        if !goes_on(|c| matches!(c, Call::ProjectAdd { .. } | Call::ProjectCreate { .. })) {
+            self.menu.adding.clear();
+        }
+        self.undo.drop_in_flight_but(still);
+        if !goes_on(|c| turn_from(c).is_some()) {
+            self.turns_out.clear();
+        }
+        if !goes_on(|c| matches!(c, Call::AsideAsk { .. })) {
+            self.asks_out.clear();
+        }
         if (self.surface()).is_some_and(|s| self.undo.unsettled(s)) {
             self.shell_ask = None;
         }
-        self.first_message_back();
-        self.docked_turns_lost();
-        self.modes_lost();
+        if !goes_on(|c| matches!(c, Call::BranchCreate { .. })) {
+            self.first_message_back();
+        }
+        if !goes_on(|c| matches!(c, Call::ChatSetMode { .. })) {
+            self.modes_lost();
+        }
+        self.schedules_in_flight_end(still);
     }
 
     pub fn on_late(&mut self) {
         match self.closed.take() {
-            Some(why) if !self.connected => self.on_disconnected(&why),
+            Some(why) if !self.connected => {
+                self.closes(&why);
+                self.goes_away(&why);
+            }
             Some(_) => self.status = READING.into(),
             None => {}
         }
@@ -152,6 +183,10 @@ impl Model {
 
     pub fn on_disconnected(&mut self, why: &str) {
         self.on_closed(why);
+        self.goes_away(why);
+    }
+
+    fn goes_away(&mut self, why: &str) {
         self.closed = None;
         self.status = format!("daemon disconnected ({why}); reconnecting…");
         let unsent = self.menu.held_answers();
@@ -184,9 +219,12 @@ impl Model {
     }
 
     fn reloaded(&mut self) {
-        self.closed = None;
+        let was_closed = self.closed.take().is_some();
         if self.status == READING {
             self.status.clear();
+        }
+        if was_closed && !self.not_arrived.is_empty() {
+            self.say_not_arrived();
         }
     }
 
@@ -249,8 +287,8 @@ impl Model {
     }
 
     /// The socket closed with request `req` in flight: `call` may or may not have been done. What
-    /// becomes of each kind: ADR 0036, "Values set without a daemon" and "Clicks are never sent
-    /// again".
+    /// becomes of each kind: ADR 0036, "Values set without a daemon" and "Clicks are asked
+    /// about".
     pub fn on_lost(&mut self, req: u64, call: &Call) {
         let entry = self.undo.entry_of(req);
         if self.goes_again(call, entry) {
@@ -279,10 +317,44 @@ impl Model {
     }
 
     pub fn on_never_written(&mut self, req: u64, call: &Call) {
+        if self.never_there(req, call) {
+            self.lost_click(call, false);
+        }
+    }
+
+    pub(crate) fn did_not_arrive(&mut self, req: u64, call: &Call) -> Vec<Call> {
+        if self.never_there(req, call) {
+            self.click_did_not_arrive(call);
+        }
+        self.answered_all(call, false, vec![])
+    }
+
+    pub(crate) fn cannot_tell(&mut self, req: u64, call: &Call, is_click: bool) -> Vec<Call> {
+        let lists = self.lists_that_tell(call);
+        let mut next = match call {
+            _ if is_click => {
+                self.on_lost(req, call);
+                self.answered_all(call, false, vec![])
+            }
+            Call::CanvasSet { project_id, .. } if Some(*project_id) == self.project => {
+                self.undo.answered(req, true);
+                self.read_layout_again()
+            }
+            _ => {
+                let e = RpcError::new(ErrorCode::Unsure, CANNOT_TELL);
+                self.on_answer(req, call, Err(e))
+            }
+        };
+        next.extend(lists);
+        next
+    }
+
+    fn never_there(&mut self, req: u64, call: &Call) -> bool {
         let entry = self.undo.entry_of(req);
         if self.goes_again(call, entry) {
             self.undo.goes_again(req);
-            return self.set_again(call, entry);
+            self.set_again(call, entry);
+            return false;
         }
         self.undo.never_written(req);
         self.other_text_never_sent(call);
@@ -292,9 +364,7 @@ impl Model {
         self.path_back(call);
         self.project_name_back(call);
         self.send_failed(call, out);
-        if !self.figure_not_stored(call) {
-            self.lost_click(call, false);
-        }
+        !self.figure_not_stored(call)
     }
 
     pub(super) fn settle_lost_sends(&mut self, project: ProjectId) {
@@ -1130,7 +1200,7 @@ impl Model {
                     .map(|p| p.id);
                 match keep.or(launch) {
                     Some(id) => {
-                        if self.closed.is_none() {
+                        if self.closed.is_none() && self.status == CONNECTED {
                             self.status = "ready — ? for keys".into();
                         }
                         let mut calls = self.open_project(id);
@@ -1460,6 +1530,7 @@ impl Model {
             }
             Call::BranchCreate { message_id, .. } => {
                 let Some(node) = parse::<Node>(value) else {
+                    self.on_send_failed(call);
                     return vec![];
                 };
                 self.repos.pick_used(node.project_id);

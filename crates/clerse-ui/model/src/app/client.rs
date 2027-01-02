@@ -4,6 +4,7 @@
 pub mod again;
 mod writer;
 
+use self::again::Open;
 use self::writer::{Limits, Writer};
 use crate::state::no_daemon::{Age, NoDaemon, Press, age_of};
 use clerse_protocol::{
@@ -49,49 +50,42 @@ impl Incoming {
 pub struct Conn {
     writer: Writer,
     next_id: u64,
-    pending: HashMap<u64, Call>,
+    pending: HashMap<u64, (u64, Open)>,
+    sent: u64,
     lists: Lists,
     socket: PathBuf,
-    pub place: Option<Place>,
-}
-
-pub struct Open {
-    pub id: u64,
-    pub call: Call,
-    pub written: bool,
+    place: Option<Place>,
 }
 
 type Lists = Arc<Mutex<HashSet<u64>>>;
 
 impl Conn {
     pub fn send(&mut self, call: Call) -> std::io::Result<u64> {
-        self.next_id += 1;
-        let id = self.next_id;
-        let line = encode(&Request {
-            id,
-            call: call.clone(),
-            once: None,
-        });
-        if matches!(call, Call::NodeList { .. })
+        let open = self.open(call);
+        self.write(&open)?;
+        let id = open.id;
+        self.pending.insert(id, (self.sent, open));
+        Ok(id)
+    }
+
+    fn write(&mut self, open: &Open) -> std::io::Result<()> {
+        if matches!(open.call, Call::NodeList { .. })
             && let Ok(mut lists) = self.lists.lock()
         {
-            lists.insert(id);
+            lists.insert(open.id);
         }
-        self.writer.push(id, line)?;
-        self.pending.insert(id, call);
-        Ok(id)
+        self.sent += 1;
+        self.writer.push(self.sent, open.line())
     }
 
     pub fn drain(&mut self) -> Vec<Open> {
         let last = self.writer.written();
-        let open = |(id, call)| Open {
-            id,
-            call,
-            written: id <= last,
-        };
-        let mut all: Vec<_> = self.pending.drain().map(open).collect();
-        all.sort_by_key(|o| o.id);
-        all
+        let mut all: Vec<_> = self.pending.drain().map(|(_, sent)| sent).collect();
+        all.sort_by_key(|(nth, _)| *nth);
+        for (nth, open) in &mut all {
+            open.written |= *nth <= last;
+        }
+        all.into_iter().map(|(_, open)| open).collect()
     }
 
     pub fn socket(&self) -> &Path {
@@ -103,11 +97,15 @@ impl Conn {
     }
 
     pub fn unanswered(&self) -> impl Iterator<Item = (u64, &Call)> {
-        self.pending.iter().map(|(id, call)| (*id, call))
+        self.pending.iter().map(|(id, (_, open))| (*id, &open.call))
     }
 
     pub fn take(&mut self, id: u64) -> Option<Call> {
-        self.pending.remove(&id)
+        self.answered(id).map(|open| open.call)
+    }
+
+    pub(crate) fn answered(&mut self, id: u64) -> Option<Open> {
+        self.pending.remove(&id).map(|(_, open)| open)
     }
 }
 
@@ -566,6 +564,7 @@ impl Link {
             writer,
             next_id: self.next_id,
             pending: HashMap::new(),
+            sent: 0,
             lists,
             socket: self.socket,
             place: self.place,
