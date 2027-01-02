@@ -1,5 +1,6 @@
 mod fan;
 mod link;
+mod open_close;
 mod part_menu;
 pub(crate) mod radial;
 mod remote;
@@ -19,6 +20,7 @@ pub(crate) use views_list::ViewsPopup;
 pub(crate) use words::{Words, WordsPopup, moved};
 
 use gpui::{Bounds, Context, Div, ParentElement, Point, Styled, div, point, size};
+use open_close::{Follow, OpenClose};
 
 use crate::app::workbench::Workbench;
 use crate::canvas::room::Beside;
@@ -122,6 +124,27 @@ pub(crate) fn after_close(
         .ok();
     })
     .detach();
+}
+
+impl Workbench {
+    pub(crate) fn sync_left_popup<K: Copy + 'static>(
+        &mut self,
+        at: fn(&mut Self) -> &mut OpenClose<K>,
+        owner: Option<K>,
+        stays: impl FnOnce(K, K) -> bool,
+        cx: &mut Context<Self>,
+    ) -> bool {
+        match at(self).follow(owner, stays) {
+            Follow::Opened => true,
+            Follow::Closing(serial) => {
+                after_close(cx, move |t| {
+                    at(t).gone(serial);
+                });
+                false
+            }
+            Follow::None => false,
+        }
+    }
 }
 
 #[cfg(test)]

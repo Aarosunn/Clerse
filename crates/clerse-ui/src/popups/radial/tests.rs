@@ -620,6 +620,26 @@ fn a_closed_left_popup_is_drawn_until_its_wipe_is_over(cx: &mut TestAppContext) 
 }
 
 #[gpui::test]
+fn a_views_list_opened_again_while_closing_stays_drawn(cx: &mut TestAppContext) {
+    clerse_theme::motion::force_on();
+    let (wb, cx) = open(cx);
+    let wipe = std::time::Duration::from_millis(clerse_theme::motion::LEFT_POPUP_OUT.ms);
+    cx.simulate_keystrokes("a");
+    redraw(cx);
+    assert!(wb.read_with(cx, |t, _| t.views.stands()));
+    cx.simulate_keystrokes("escape");
+    redraw(cx);
+    assert!(wb.read_with(cx, |t, _| t.views.is_drawn() && !t.views.stands()));
+    cx.executor().advance_clock(wipe / 2);
+    cx.simulate_keystrokes("a");
+    redraw(cx);
+    assert!(wb.read_with(cx, |t, _| t.views.stands()));
+    cx.executor().advance_clock(wipe);
+    redraw(cx);
+    assert!(wb.read_with(cx, |t, _| t.views.stands() && t.views.is_drawn()));
+}
+
+#[gpui::test]
 fn a_views_list_row_flashes_its_card(cx: &mut TestAppContext) {
     let (wb, cx) = open(cx);
     wb.update(cx, |t, _| {

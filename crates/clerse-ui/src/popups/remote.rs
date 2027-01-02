@@ -16,19 +16,12 @@ use crate::canvas::room::Beside;
 use crate::canvas::scene::{Rect, Win, WinId};
 use crate::chat::remote::{look, offered, says, turns_on};
 use crate::derive::EMPTY_WIN;
-use crate::popups::{after_close, bounds};
-
-#[derive(Clone, Copy)]
-struct Shown {
-    win: WinId,
-    serial: usize,
-    closing: bool,
-}
+use crate::popups::bounds;
+use crate::popups::open_close::OpenClose;
 
 #[derive(Default)]
 pub(crate) struct RemotePopup {
-    shown: Option<Shown>,
-    serial: usize,
+    open: OpenClose<WinId>,
     code: Option<(String, Option<Rc<Qr>>)>,
     copied: usize,
     pub(crate) says_copied: bool,
@@ -36,11 +29,11 @@ pub(crate) struct RemotePopup {
 
 impl RemotePopup {
     pub(crate) fn stands(&self) -> bool {
-        self.shown.is_some_and(|s| !s.closing)
+        self.open.stands()
     }
 
     pub(crate) fn drop_now(&mut self) {
-        self.shown = None;
+        self.open.drop_now();
         self.code = None;
     }
 }
@@ -134,30 +127,15 @@ impl Workbench {
         if owner.is_none() && self.on_canvas() {
             self.close_remote(cx);
         }
-        match (owner, self.remote.shown) {
-            (Some(win), Some(s)) if !s.closing && (s.win == win || s.win == EMPTY_WIN) => {
-                self.remote.shown = Some(Shown { win, ..s });
-            }
-            (Some(win), _) => {
-                self.remote.serial += 1;
-                self.remote.says_copied = false;
-                self.remote.shown = Some(Shown {
-                    win,
-                    serial: self.remote.serial,
-                    closing: false,
-                });
-                self.pan_for_left_popup(win);
-            }
-            (None, Some(s)) if !s.closing => {
-                self.remote.shown = Some(Shown { closing: true, ..s });
-                after_close(cx, move |t| {
-                    let same = |n: Shown| n.serial == s.serial && n.closing;
-                    if t.remote.shown.is_some_and(same) {
-                        t.remote.drop_now();
-                    }
-                });
-            }
-            _ => {}
+        let opened = self.sync_left_popup(
+            |t| &mut t.remote.open,
+            owner,
+            |was, now| was == now || was == EMPTY_WIN,
+            cx,
+        );
+        if let (true, Some(win)) = (opened, owner) {
+            self.remote.says_copied = false;
+            self.pan_for_left_popup(win);
         }
         self.sync_remote_code();
         let open = owner.and_then(|win| self.remote_head(win));
@@ -170,7 +148,7 @@ impl Workbench {
     }
 
     fn sync_remote_code(&mut self) {
-        let head = self.remote.shown.and_then(|s| self.remote_head(s.win));
+        let head = self.remote.open.shown().and_then(|s| self.remote_head(s.of));
         let of = head.and_then(|head| self.live_ref()?.model.remote_control(head));
         let url = match of {
             Some(RemoteControl::Connected { url }) => Some(url.clone()),
@@ -190,18 +168,18 @@ impl Workbench {
         beside: &mut Vec<Beside>,
         cx: &mut Context<Self>,
     ) -> Vec<AnyElement> {
-        let (Some(s), Some(l)) = (self.remote.shown, self.live_ref()) else {
+        let (Some(s), Some(l)) = (self.remote.open.shown(), self.live_ref()) else {
             return vec![];
         };
-        let Some((_, r)) = rects.iter().find(|(w, _)| *w == s.win) else {
+        let Some((_, r)) = rects.iter().find(|(w, _)| *w == s.of) else {
             return vec![];
         };
-        let head = self.remote_head(s.win);
+        let head = self.remote_head(s.of);
         let of = match head {
             Some(head) => l.model.remote_control(head),
             None => Some(&RemoteControl::Off),
         };
-        let unsent = (self.scene.windows.iter()).any(|w| w.id == s.win && w.unsent);
+        let unsent = (self.scene.windows.iter()).any(|w| w.id == s.of && w.unsent);
         let refused = head.and_then(|head| l.model.remote_refused(head));
         let waits = head.is_none_or(|head| l.model.remote_switching(head));
         let look = of.map_or(RemoteLook::Unknown, look);
@@ -211,7 +189,7 @@ impl Workbench {
             shown: url.trim_start_matches("https://").to_string().into(),
             copied: self.remote.says_copied,
         });
-        let (this, win) = (cx.entity().downgrade(), s.win);
+        let (this, win) = (cx.entity().downgrade(), s.of);
         let agent = shown_agent(&self.windows, win, cx);
         let panel = RemotePanel {
             id: ("remote-panel", s.serial).into(),

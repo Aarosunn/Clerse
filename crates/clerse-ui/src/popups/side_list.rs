@@ -7,29 +7,21 @@ use crate::canvas::paint::shown_agent;
 use crate::canvas::room::Beside;
 use crate::canvas::scene::{Rect, WinId};
 use crate::chat::side::{Entry, can_open_all, note, unfinished, words};
-use crate::popups::after_close;
+use crate::popups::open_close::OpenClose;
 use crate::state::side_windows::{SideKey, SideKind};
-
-#[derive(Clone, Copy)]
-struct Shown {
-    key: SideKey,
-    serial: usize,
-    closing: bool,
-}
 
 #[derive(Default)]
 pub(crate) struct SideList {
-    shown: Option<Shown>,
-    serial: usize,
+    open: OpenClose<SideKey>,
 }
 
 impl SideList {
     pub(crate) fn stands(&self) -> bool {
-        self.shown.is_some_and(|s| !s.closing)
+        self.open.stands()
     }
 
     pub(crate) fn drop_now(&mut self) {
-        self.shown = None;
+        self.open.drop_now();
     }
 }
 
@@ -65,28 +57,10 @@ impl Workbench {
         if owner.is_none() && self.on_canvas() {
             self.close_side_list(cx);
         }
-        match (owner, self.side_list.shown) {
-            (Some(key), Some(s)) if !s.closing && s.key == key => {}
-            (Some(key), _) => {
-                self.side_list.serial += 1;
-                self.side_list.shown = Some(Shown {
-                    key,
-                    serial: self.side_list.serial,
-                    closing: false,
-                });
-                self.keep_side_view();
-                self.pan_for_left_popup(key.owner as WinId);
-            }
-            (None, Some(s)) if !s.closing => {
-                self.side_list.shown = Some(Shown { closing: true, ..s });
-                after_close(cx, move |t| {
-                    let same = |n: Shown| n.serial == s.serial && n.closing;
-                    if t.side_list.shown.is_some_and(same) {
-                        t.side_list.shown = None;
-                    }
-                });
-            }
-            _ => {}
+        let opened = self.sync_left_popup(|t| &mut t.side_list.open, owner, |a, b| a == b, cx);
+        if let (true, Some(key)) = (opened, owner) {
+            self.keep_side_view();
+            self.pan_for_left_popup(key.owner as WinId);
         }
     }
 
@@ -96,31 +70,31 @@ impl Workbench {
         beside: &mut Vec<Beside>,
         cx: &mut Context<Self>,
     ) -> Vec<AnyElement> {
-        let (Some(s), Some(l)) = (self.side_list.shown, self.live_ref()) else {
+        let (Some(s), Some(l)) = (self.side_list.open.shown(), self.live_ref()) else {
             return vec![];
         };
-        let win = s.key.owner as WinId;
+        let win = s.of.owner as WinId;
         let Some((_, r)) = rects.iter().find(|(w, _)| *w == win) else {
             return vec![];
         };
-        let of: &[Entry] = l.sides.get(&s.key).map_or(&[], Vec::as_slice);
-        let open = l.ui.sides.get(s.key);
-        let w = words(s.key.kind);
-        let branch = (l.model.index_of(s.key.owner)).is_some_and(|i| !l.model.nodes[i].is_chat());
-        let all = can_open_all(of, |id| l.ui.sides.has(s.key, id));
+        let of: &[Entry] = l.sides.get(&s.of).map_or(&[], Vec::as_slice);
+        let open = l.ui.sides.get(s.of);
+        let w = words(s.of.kind);
+        let branch = (l.model.index_of(s.of.owner)).is_some_and(|i| !l.model.nodes[i].is_chat());
+        let all = can_open_all(of, |id| l.ui.sides.has(s.of, id));
         let said = SideWords {
             title: w.title,
-            note: note(s.key.kind, of).into(),
+            note: note(s.of.kind, of).into(),
             empty: w.none[usize::from(branch)],
             all: all.then_some(w.all),
         };
         let now = l.model.unix_ms();
         let on = |id| open.is_some_and(|o| o.tabs.contains(&id));
         let rows = (of.iter())
-            .map(|e| row(e, s.key.kind, on(e.id), now))
+            .map(|e| row(e, s.of.kind, on(e.id), now))
             .collect();
         let ids: Vec<_> = of.iter().map(|e| e.id).collect();
-        let (this, key) = (cx.entity().downgrade(), s.key);
+        let (this, key) = (cx.entity().downgrade(), s.of);
         let agent = shown_agent(&self.windows, win, cx);
         let body = ui::side_list(said, rows, agent, move |hit, _, cx| {
             this.update(cx, |t, cx| match hit {
