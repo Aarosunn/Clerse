@@ -11,8 +11,8 @@ use serde_json::{Value, json};
 use crate::canvas::scene::{CodeLang, DiffKind, DiffLine, Dot};
 use crate::derive::{
     agent_name, always_covers, always_label, ask_details, ask_files, by_agent, file_count,
-    folder_title, input_beside, option_text, other_ask, plain_command, plain_line, plain_text,
-    str_of, target, threads, title_of,
+    folder_title, input_beside, opening, opening_words, option_text, other_ask, plain_command,
+    plain_line, plain_text, str_of, target, threads, title_of,
 };
 use crate::hub::model::*;
 use crate::state::{Press, questions};
@@ -42,11 +42,12 @@ use marks::*;
 pub use marks::{update_answered, update_refused};
 use parts::*;
 use settings::*;
-pub use settings::{FIGURES, QUESTIONS, RULES_GO};
 pub use settings::{
-    SheetState, SheetZone, account_answered, look_for_folder, open_settings, rename_refused,
+    AgentSetting, AgentSettings, SheetState, SheetZone, account_answered, agent_setting_answered,
+    agent_setting_changed, agent_setting_refused, look_for_folder, open_settings, rename_refused,
     rules_answered, rules_changed, rules_refused,
 };
+pub use settings::{FIGURES, QUESTIONS, RULES_GO};
 use sidebar::*;
 pub use sidebar::{collection_deleted, collection_refused, name_refused};
 pub use ui::*;
@@ -76,6 +77,8 @@ pub struct Live<'a> {
     pub folders: Cow<'a, [clerse_protocol::FolderAnswered]>,
     pub questions_wait: Option<bool>,
     pub figures: Option<bool>,
+    pub agent_talk: Option<crate::chat::window::AgentTalk>,
+    pub agent_settings: Cow<'a, AgentSettings>,
     pub not_linked: Cow<'a, HashMap<ProjectId, Vec<(String, String)>>>,
     pub on_timeout: Option<Cow<'a, str>>,
     pub accounts: Cow<'a, [Account]>,
@@ -83,6 +86,9 @@ pub struct Live<'a> {
     pub agents: Cow<'a, HashMap<ProjectId, Vec<Driver>>>,
     pub cost_report: Option<Cow<'a, CostReport>>,
     pub shells: Cow<'a, [clerse_protocol::Shell]>,
+    pub helpers: Helpers,
+    pub schedules: Cow<'a, [clerse_protocol::Schedule]>,
+    pub moment: crate::app::later::Moment,
 }
 
 #[derive(Debug, Clone, Default, PartialEq)]
@@ -163,6 +169,7 @@ pub enum Editing {
     Collection,
     Account(AccountId),
     NewAccount(AccountField),
+    Limit(Limit),
 }
 
 #[derive(Debug, Clone, Default, PartialEq)]
@@ -231,6 +238,12 @@ impl MenuState {
         (self.spill.take()).filter(|(_, words)| !words.trim().is_empty())
     }
 
+    pub fn forget_spill(&mut self, of: impl Fn(clerse_protocol::NodeId) -> bool) {
+        if self.spill.take_if(|(node, _)| of(*node)).is_some() && self.editing == Editing::Spill {
+            self.editing = Editing::None;
+        }
+    }
+
     fn serial(&mut self) -> u64 {
         self.toasts += 1;
         self.toasts
@@ -248,6 +261,10 @@ impl MenuState {
         if matches!(self.editing, Editing::Account(_) | Editing::NewAccount(_)) {
             self.editing = Editing::None;
             self.text.clear();
+        }
+        if let Editing::Limit(limit) = self.editing {
+            self.editing = Editing::None;
+            self.sheet.agents.forget_typed(limit);
         }
     }
 

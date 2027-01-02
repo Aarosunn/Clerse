@@ -3,21 +3,24 @@
 
 use crate::App;
 use crate::control::paths;
-use crate::control::permissions::{self, Asks, Decided};
+use crate::control::permissions::{self, Asks, Decided, PermUpdate};
 use crate::data::store::DbResult;
 use crate::drivers::event::{AgentLine, DriverEvent, Woke};
 use crate::drivers::process::Life;
+use crate::drivers::remote::Remote;
 use crate::drivers::{self, AnySession, Purpose, Question, Setup, Stop, Users, process};
 use crate::errors::internal;
-use crate::execution::reply;
-use crate::execution::start::{NoPlace, OwnPlace, own_place, start_own_turn};
+use crate::execution::start::{NoPlace, OwnPlace, own_place, phone_place, start_own_turn};
 use crate::execution::turn::{add_own_turn, stop_pending};
+use crate::execution::{catch_up, reply};
 use crate::features::accounts::Cli;
 use crate::features::agents::TurnAgents;
+use crate::features::remote::PHONE_IS_LEFT;
 use crate::features::shells::{Busy, Running};
-use crate::features::{chat, commands, mode, reports, usage};
+use crate::features::{agent_tools, chat, commands, mode, reports, session_line, usage};
 use clerse_protocol::{
-    AgentStatus, EndReason, ErrorCode, Event, NodeId, PermissionMode, ProjectId, RpcError,
+    AgentStatus, EndReason, ErrorCode, Event, NodeId, PermissionMode, ProjectId, RemoteControl,
+    RpcError,
 };
 use std::cell::Cell;
 use std::collections::{HashMap, HashSet};
@@ -58,6 +61,7 @@ struct Idle {
     questions: mpsc::UnboundedSender<Question>,
     stop: Arc<Notify>,
     stopping: Arc<AtomicBool>,
+    remote: Option<Remote>,
 }
 
 impl Idle {
@@ -65,6 +69,14 @@ impl Idle {
         !self.busy.is()
             && !self.agents.load(Ordering::Relaxed)
             && !self.owes_turn.load(Ordering::Relaxed)
+    }
+
+    fn is_remote_on(&self) -> bool {
+        self.remote.as_ref().is_some_and(Remote::is_on)
+    }
+
+    fn is_reached_by(&self, remote: &Remote) -> bool {
+        self.remote.as_ref().is_some_and(|its| its.is_same(remote))
     }
 
     fn end(self) {
@@ -111,6 +123,7 @@ impl Drop for Settling {
     fn drop(&mut self) {
         self.0.live.rest().settling.remove(&self.1);
         self.0.live.changed.notify_waiters();
+        self.0.inbox_changed.notify_waiters();
     }
 }
 
@@ -140,6 +153,12 @@ impl Pool {
             tokio::pin!(changed);
             changed.as_mut().enable();
             let settling = pool.rest().settling.contains_key(&tip);
+            if !own
+                && (session_line::may_be_open_elsewhere(app, tip).await
+                    || catch_up::may_hold_more(app, tip).await)
+            {
+                return None;
+            }
             if let Some(w) = Self::take(app, tip, own, wanted).await {
                 return Some(w);
             }
@@ -197,7 +216,8 @@ impl Pool {
         let entry = {
             let idle = &mut app.live.rest().idle;
             let i = idle.iter().position(|p| {
-                let may = (own || p.rests()) && !p.stopping.load(Ordering::Relaxed);
+                let may =
+                    (own || p.rests() && !p.is_remote_on()) && !p.stopping.load(Ordering::Relaxed);
                 p.tip == tip && may && !p.retired && drivers::fits(&p.setup, wanted)
             })?;
             idle.remove(i)
@@ -300,6 +320,14 @@ impl Pool {
             .collect()
     }
 
+    pub(crate) fn may_tell_by_themselves(&self) -> Vec<NodeId> {
+        let rest = self.rest();
+        let owe = (rest.idle.iter()).filter(|p| p.owes_turn.load(Ordering::Relaxed));
+        (rest.settling.keys().copied())
+            .chain(owe.map(|p| p.tip))
+            .collect()
+    }
+
     pub(crate) fn expire(&self, id: u64) {
         let gone = {
             let idle = &mut self.rest().idle;
@@ -314,6 +342,22 @@ impl Pool {
             }
         };
         gone.into_iter().for_each(Idle::end);
+    }
+
+    pub(crate) fn end_remote(&self, remote: &Remote) {
+        let reached = (self.rest().idle.iter())
+            .find(|p| p.is_reached_by(remote))
+            .map(|p| p.id);
+        if let Some(id) = reached {
+            self.expire(id);
+        }
+    }
+
+    pub(crate) fn ends_once_it_rests(&self, remote: &Remote) -> bool {
+        let rest = self.rest();
+        rest.idle
+            .iter()
+            .any(|p| p.retired && p.is_reached_by(remote))
     }
 
     pub(crate) fn end_resting(&self, gone: impl Fn(NodeId) -> bool) -> bool {
@@ -381,7 +425,7 @@ fn idle_processes(idle: &[Idle]) -> Vec<IdleProcess> {
     all.retain(|a| {
         let mut parked = idle.iter().filter(|p| a.sessions.contains(&p.id));
         let all_parked = |u: &Users| u.sessions(a.sessions.len()) <= a.sessions.len();
-        parked.all(|p| p.rests() && p.users.as_ref().is_none_or(all_parked))
+        parked.all(|p| p.rests() && !p.is_remote_on() && p.users.as_ref().is_none_or(all_parked))
     });
     all.reverse();
     all
@@ -506,6 +550,7 @@ pub(super) fn park_until(
             questions,
             stop: stop.clone(),
             stopping: stopping.clone(),
+            remote: live.session.remote().cloned(),
         });
         app.spawn(watch(
             app.clone(),
@@ -561,6 +606,10 @@ async fn watch(
     let mut ends_by = None;
     let mut agents_by = None;
     let mut worked = false;
+    let remote = live.session.remote().cloned();
+    let remote = remote.unwrap_or_else(|| Remote::without_process(RemoteControl::Off));
+    let mut remote_changes = remote.changes();
+    let mut was_on = remote.is_on();
     if let Some(at) = store_at {
         loop {
             tokio::select! {
@@ -569,16 +618,16 @@ async fn watch(
                     if let Ok(back) = back {
                         return give(&app, whose, live, back);
                     }
-                    return over(&app, id, live);
+                    return over(&app, id, whose.project_id, live);
                 }
                 _ = stop.notified() => {
-                    live.woken = None;
+                    phone_is_left(&app, whose.project_id, live.woken.take().as_ref());
                     match live.session.interrupt() {
                         Stop::Asked(limit) => {
                             ends_by = Some(Instant::now() + limit);
                             agents_by = ends_by;
                         }
-                        Stop::MustKill => return over(&app, id, live),
+                        Stop::MustKill => return over(&app, id, whose.project_id, live),
                     }
                     break;
                 }
@@ -597,7 +646,10 @@ async fn watch(
         if !agents_need(&live) && ends_by.is_none() {
             stopping.store(false, Ordering::Relaxed);
         }
-        owes_turn.store(live.session.owes_turn(), Ordering::Relaxed);
+        let owes = live.session.owes_turn();
+        if owes_turn.swap(owes, Ordering::Relaxed) && !owes {
+            app.inbox_changed.notify_waiters();
+        }
         let works =
             busy.is() || has_agents.load(Ordering::Relaxed) || owes_turn.load(Ordering::Relaxed);
         if worked && !works {
@@ -611,16 +663,29 @@ async fn watch(
             app.live.trim(&app);
         }
         worked = works;
+        let is_on = remote.is_on();
+        if was_on && !is_on {
+            idle_since = Instant::now();
+            timer.as_mut().reset(idle_since + *limit.borrow());
+            app.live.used_until_now(id);
+            app.live.trim(&app);
+        }
+        was_on = is_on;
         if let Some(woke) = live.woken.take() {
-            match own_place(&app, &whose, apart) {
+            let is_from_phone = matches!(woke, Woke::Phone(_));
+            let place = match is_from_phone {
+                true => phone_place(&app, &whose, apart),
+                false => own_place(&app, &whose, apart),
+            };
+            match place {
                 Ok(place) if app.live.remove(id) => {
-                    if stop_pending(&stop) {
+                    if !is_from_phone && stop_pending(&stop) {
                         place.slot.cancel.notify_one();
                     }
                     return tell_own_turn(&app, whose, place, woke, live, store_at.is_none());
                 }
                 Err(NoPlace::Failed(e)) if app.live.remove(id) => {
-                    let stopped = stop_pending(&stop);
+                    let stopped = !is_from_phone && stop_pending(&stop);
                     return store_later(&app, whose, live, woke, &e, store_at.is_none(), stopped);
                 }
                 Ok(_) | Err(NoPlace::Busy | NoPlace::Failed(_)) => {
@@ -629,12 +694,16 @@ async fn watch(
                             live.woken = Some(woke);
                             return give(&app, whose, live, back);
                         }
-                        Ok(Err(_)) => break,
+                        Ok(Err(_)) => {
+                            live.woken = Some(woke);
+                            break;
+                        }
                         Err(_) => (live.woken, apart) = (Some(woke), true),
                     }
                     continue;
                 }
                 Err(NoPlace::Never) => {
+                    phone_is_left(&app, whose.project_id, Some(&woke));
                     reports::owe(&app, &live.session, &live.agents);
                     match live.session.interrupt() {
                         Stop::Asked(limit) => ends_by = Some(Instant::now() + limit),
@@ -677,14 +746,15 @@ async fn watch(
             Ok(()) = limit.changed() => {
                 timer.as_mut().reset(idle_since + *limit.borrow_and_update());
             }
-            _ = &mut timer, if !works => break,
+            _ = &mut timer, if !works && !is_on => break,
+            Ok(()) = remote_changes.changed() => {}
             Some(question) = to_ask.recv() => session.ask(question),
             task = running.stop_asked() => session.stop_task(&task),
             decided = asks.decided() => tell_decided(&app, decided, agents, session),
             said = session.next() => {
-                let wakes = matches!(said, Ok(DriverEvent::Woken(_)));
+                let wakes = said.as_ref().is_ok_and(DriverEvent::is_report);
                 running.report_due(wakes || session.report_due());
-                owes_turn.store(session.owes_turn(), Ordering::Relaxed);
+                owes_turn.fetch_or(session.owes_turn(), Ordering::Relaxed);
                 match said {
                 Ok(DriverEvent::SelfTurn) => {
                     self_turn(session);
@@ -708,6 +778,8 @@ async fn watch(
                 Ok(DriverEvent::Ask(ask)) if ends_by.is_some() && ask.agent.is_none() => {}
                 Ok(DriverEvent::Ask(mut ask)) => {
                     paths::look(&app.looking, &mut ask, whose.setup.cwd());
+                    let tool = agent_tools::acting(&ask.tool);
+                    agent_tools::says_nothing_is_done(&mut ask, tool);
                     if let Some(tool) = &ask.tool_id {
                         agents.ask_tool(&app, tool);
                     }
@@ -720,12 +792,11 @@ async fn watch(
                     asks.ask(whose.project_id, whose.tip, ask);
                 }
                 Ok(DriverEvent::AskGone(ask)) => permissions::withdraw(&app, ask),
+                Ok(DriverEvent::PhoneAnswered(ask)) => {
+                    settled_again(&app, agents, asks.phone_answered(ask));
+                }
                 Ok(DriverEvent::YesNotSaid { ask, told_no, why }) => {
-                    if let Some((node, update)) = asks.yes_not_said(ask, told_no, &why)
-                        && !agents.answer_tool(&app, &update)
-                    {
-                        reply::answer_late(&app, node, &update);
-                    }
+                    settled_again(&app, agents, asks.yes_not_said(ask, told_no, &why));
                 }
                 Ok(DriverEvent::Limits(windows)) => {
                     usage::record(&app, &whose.setup.cli, windows);
@@ -753,7 +824,7 @@ async fn watch(
             }
         }
     }
-    over(&app, id, live);
+    over(&app, id, whose.project_id, live);
 }
 
 fn tell_decided(app: &App, decided: Decided, agents: &mut TurnAgents, session: &mut AnySession) {
@@ -765,7 +836,22 @@ fn tell_decided(app: &App, decided: Decided, agents: &mut TurnAgents, session: &
     }
 }
 
-fn over(app: &App, id: u64, mut live: Live) {
+fn settled_again(app: &App, agents: &mut TurnAgents, settled: Option<(NodeId, PermUpdate)>) {
+    if let Some((node, update)) = settled
+        && !agents.answer_tool(app, &update)
+    {
+        reply::answer_late(app, node, &update);
+    }
+}
+
+fn phone_is_left(app: &App, project: ProjectId, woke: Option<&Woke>) {
+    if matches!(woke, Some(Woke::Phone(_))) {
+        reply::notice(app, project, PHONE_IS_LEFT.into());
+    }
+}
+
+fn over(app: &App, id: u64, project: ProjectId, mut live: Live) {
+    phone_is_left(app, project, live.woken.as_ref());
     reports::owe(app, &live.session, &live.agents);
     drop(live.session);
     live.agents.settle(app, AgentStatus::Stopped);
@@ -806,18 +892,24 @@ fn store_later(
         return;
     }
     if first && !stopped {
-        tell_unsaved(app, &whose, e);
+        tell_unsaved(app, &whose, woke_is(&live), e);
     }
     let again = Instant::now() + STORE_AGAIN;
     park_until(app, whose, live, Some(again), stopped);
 }
 
-fn tell_unsaved(app: &App, whose: &Parked, e: &RpcError) {
+fn woke_is(live: &Live) -> &'static str {
+    match live.woken {
+        Some(Woke::Phone(_)) => "A message came from your phone, and it",
+        _ => "An agent or a command of a chat has ended, and what the chat says about it",
+    }
+}
+
+fn tell_unsaved(app: &App, whose: &Parked, what: &str, e: &RpcError) {
     let why = e.message.trim_end_matches('.');
     eprintln!("clerse-daemon: a turn of the CLI's own could not be stored: {why}");
     let message = format!(
-        "An agent or a command of a chat has ended, and what the chat says about it could not be \
-         saved: {why}. It is tried again every {} seconds.",
+        "{what} could not be saved: {why}. It is tried again every {} seconds.",
         STORE_AGAIN.as_secs()
     );
     let error = Event::Error {

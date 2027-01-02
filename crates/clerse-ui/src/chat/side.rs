@@ -6,6 +6,7 @@ use crate::state::side_windows::{SideId, SideKey, SideKind};
 #[derive(Debug, Clone, PartialEq, Default)]
 pub struct Side {
     pub chips: Vec<Chip>,
+    pub helpers: usize,
     pub head: Option<Box<Head>>,
 }
 
@@ -66,6 +67,7 @@ pub enum ShellTime {
 pub struct AgentFacts {
     pub task: String,
     pub mark: SideMark,
+    pub stops: bool,
     pub steps: Vec<PlanStep>,
     pub nums: String,
     pub why: Option<String>,
@@ -83,6 +85,8 @@ pub struct Entry {
     pub secs: i64,
     pub since: Option<i64>,
     pub unseen: bool,
+    pub helper: bool,
+    pub silent: bool,
 }
 
 pub const CHIPS: [SideKind; 1] = [SideKind::Agents];
@@ -101,6 +105,18 @@ pub fn state_word(mark: SideMark) -> &'static str {
 
 pub fn unfinished(mark: SideMark) -> bool {
     matches!(mark, SideMark::Running | SideMark::Asks | SideMark::Stuck)
+}
+
+pub fn working(of: &[Entry]) -> usize {
+    let works = |e: &&Entry| e.helper && unfinished(e.mark);
+    of.iter().filter(works).count()
+}
+
+pub fn works(helpers: usize) -> String {
+    match helpers {
+        1 => "1 helper works".into(),
+        n => format!("{n} helpers work"),
+    }
 }
 
 pub struct Words {
@@ -154,7 +170,7 @@ pub fn words(kind: SideKind) -> &'static Words {
     }
 }
 
-pub fn chip(kind: SideKind, of: &[Entry], open: bool) -> Option<Chip> {
+pub fn chip(kind: SideKind, of: &[Entry], open: bool, replies: bool) -> Option<Chip> {
     let n = |f: &dyn Fn(SideMark) -> bool| of.iter().filter(|e| f(e.mark)).count();
     let asks = n(&|m| m == SideMark::Asks);
     let stuck = n(&|m| m == SideMark::Stuck);
@@ -162,11 +178,14 @@ pub fn chip(kind: SideKind, of: &[Entry], open: bool) -> Option<Chip> {
     let failed = n(&|m| m == SideMark::Failed);
     let stopped = n(&|m| m == SideMark::Stopped);
     let w = words(kind);
+    let helpers = working(of);
+    let only_helpers = (of.iter().filter(|e| e.depth == 0 && unfinished(e.mark))).all(|e| e.helper);
     let text = match of.len() {
         0 => return None,
         _ if asks == 1 => "1 needs permission".into(),
         _ if asks > 1 => format!("{asks} need permission"),
         _ if stuck > 0 => format!("{stuck} stuck"),
+        _ if helpers > 0 && only_helpers && !replies => works(helpers),
         1 if going > 0 => format!("1 {}", w.one),
         all if going > 0 => format!("{all} {}", w.many),
         _ if failed > 0 => format!("{failed} failed"),
@@ -177,7 +196,7 @@ pub fn chip(kind: SideKind, of: &[Entry], open: bool) -> Option<Chip> {
         kind,
         text,
         hot: asks + stuck > 0 || (going == 0 && failed > 0),
-        running: n(&|m| m == SideMark::Running) > 0,
+        running: (of.iter()).any(|e| e.mark == SideMark::Running && !e.silent),
         open,
     })
 }
@@ -258,6 +277,8 @@ mod tests {
             secs,
             since: None,
             unseen: false,
+            helper: false,
+            silent: false,
         }
     }
 
@@ -271,7 +292,7 @@ mod tests {
     fn chip_text_and_red_follow_the_first_that_fits() {
         use SideMark::*;
         let says = |marks: &[SideMark]| {
-            chip(SideKind::Agents, &of(marks), false).map(|c| (c.text, c.hot, c.running))
+            chip(SideKind::Agents, &of(marks), false, false).map(|c| (c.text, c.hot, c.running))
         };
         let is = |t: &str, hot, runs| Some((t.to_string(), hot, runs));
         assert_eq!(says(&[]), None);

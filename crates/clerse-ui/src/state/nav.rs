@@ -1,10 +1,25 @@
 use super::*;
+use crate::derive::written;
 use lost::Of;
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub(crate) struct Line {
     pub head: NodeId,
     pub tip: NodeId,
+}
+
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum ComesBy {
+    Asked(NodeId),
+    Card(NodeId),
+}
+
+impl ComesBy {
+    pub(crate) fn node(self) -> NodeId {
+        match self {
+            ComesBy::Asked(id) | ComesBy::Card(id) => id,
+        }
+    }
 }
 
 impl Model {
@@ -30,10 +45,10 @@ impl Model {
             .enumerate()
             .filter_map(|(i, (n, d))| {
                 if *d == 0 {
-                    off = n.content.off_canvas;
+                    off = self.is_off_canvas(n.id);
                 }
-                let ours = n.content.shell_id.is_some() || n.content.woken;
-                (!off && !ours).then_some(i)
+                let drawn = n.role == Role::Assistant || written(n);
+                (!off && drawn).then_some(i)
             })
             .collect()
     }
@@ -46,6 +61,7 @@ impl Model {
     pub(crate) fn open_node(&mut self, id: NodeId) -> Vec<Call> {
         let from = self.live_selected();
         self.select_named(id);
+        self.opened_by_user = true;
         match self.root_of(id) {
             Some(root) if self.is_off_canvas(id) => {
                 self.opens(root, from);
@@ -76,14 +92,25 @@ impl Model {
         let shown: Vec<NodeId> = self.shown().iter().map(|&i| self.nodes[i].id).collect();
         let wanted = wanted.filter(|id| shown.contains(id));
         self.select(wanted.or(shown.iter().copied().max()));
-        if wanted.is_none() {
-            self.opened_on = start::OpenedOn::Newest;
-        }
+        self.opened_on = match wanted {
+            Some(_) => start::OpenedOn::Returned,
+            None => start::OpenedOn::Newest,
+        };
+    }
+
+    pub(crate) fn go_into(&mut self, id: NodeId) {
+        self.select(Some(id));
+        self.focus_composer_over_card();
     }
 
     pub(super) fn select_named(&mut self, id: NodeId) {
         self.select(Some(id));
-        self.named = Some(id);
+        self.named = Some(ComesBy::Asked(id));
+    }
+
+    fn select_card(&mut self, owner: NodeId) {
+        self.select(Some(owner));
+        self.named = Some(ComesBy::Card(owner));
     }
 
     pub(super) fn follow_turn(&mut self, id: NodeId) {
@@ -247,7 +274,7 @@ impl Model {
         let typing = matches!(mode, Mode::Insert | Mode::AddProject);
         let drawn = self.drawn_requests().any(|p| p.request_id == id);
         if !typing && !reads_another && drawn {
-            self.select_named(owner);
+            self.select_card(owner);
         }
         self.enter_modal();
     }
@@ -259,7 +286,7 @@ impl Model {
             && !typing
             && let Some(owner) = owner
         {
-            self.select_named(owner);
+            self.select_card(owner);
         }
     }
 

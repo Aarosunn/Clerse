@@ -9,8 +9,10 @@ use serde_json::Value;
 
 use crate::app::client::{Conn, Incoming};
 use crate::app::stats::FrameStats;
-use crate::canvas::scene::WinId;
+use crate::canvas::scene::{Rect, WinId};
 use crate::derive::{Lit, LitOn, Scope, UiState};
+use crate::hub::live::AgentSetting;
+use crate::hub::model::Section;
 use crate::state::elsewhere::Elsewhere;
 use crate::state::{ModalGuard, Model, View};
 
@@ -22,25 +24,24 @@ pub struct TurnTime {
     pub ended_ms: i64,
 }
 
-pub const GUARD_LOOK: std::time::Duration = std::time::Duration::from_millis(100);
-
 pub struct Live {
     pub model: Model,
     pub ui: UiState,
     pub looks: crate::state::looks::Looks,
     pub conn: Option<Conn>,
     pub guard: ModalGuard,
-    guard_seen: Instant,
     pub started: Instant,
     pub dirty: bool,
     touched: Option<BTreeSet<NodeId>>,
     pub node_of_item: IdMap<(crate::canvas::scene::WinId, usize), NodeId>,
     pub win_of_node: IdMap<NodeId, crate::canvas::scene::WinId>,
     pub request_of_item: std::collections::HashMap<(crate::canvas::scene::WinId, usize), String>,
+    pub helper_cards: std::collections::HashSet<(crate::canvas::scene::WinId, usize)>,
     cards_since: HashMap<WinId, (Vec<(String, usize)>, u64)>,
     pub title_key: std::collections::HashMap<crate::canvas::scene::WinId, crate::derive::TitleKey>,
     pub daemon_window:
         std::collections::HashMap<crate::canvas::scene::WinId, crate::derive::DaemonWindow>,
+    pub section_of_copy_card: HashMap<clerse_protocol::ViewId, NodeId>,
     pub docks: Vec<crate::derive::Dock>,
     pub counters_of: std::collections::HashMap<(crate::canvas::scene::WinId, usize), Vec<NodeId>>,
     pub folded: IdMap<NodeId, crate::canvas::scene::WinId>,
@@ -103,16 +104,17 @@ impl Live {
             looks: Default::default(),
             conn: None,
             guard: ModalGuard::default(),
-            guard_seen: clerse_theme::motion::now(),
             started: clerse_theme::motion::now(),
             dirty: true,
             touched: None,
             node_of_item: Default::default(),
             win_of_node: Default::default(),
             request_of_item: Default::default(),
+            helper_cards: Default::default(),
             cards_since: Default::default(),
             title_key: Default::default(),
             daemon_window: Default::default(),
+            section_of_copy_card: Default::default(),
             docks: vec![],
             counters_of: Default::default(),
             folded: Default::default(),
@@ -138,10 +140,11 @@ impl Live {
         }
         let line = self.ui.context_open;
         let context = line.and_then(|line| self.last_reply(line, |s| s != NodeStatus::Streaming));
-        let usage = self.model.shows_usage();
+        let usage = self.model.shows(Section::Usage);
         let now = self.now_ms();
         let mut calls = self.looks.due(usage, context, front, now);
         calls.extend(self.looks.links(self.model.links_shown(), now));
+        calls.extend(self.looks.agents(self.model.shows(Section::Agents), now));
         let asks = (calls.iter()).any(|c| matches!(c, Call::ContextRefresh { .. }));
         let whole = line.filter(|_| asks);
         let whole = whole.and_then(|line| self.last_reply(line, |s| s == NodeStatus::Done));
@@ -186,8 +189,9 @@ impl Live {
         let now = self.now_ms();
         let front = self.model.front_request();
         let front = front.map(|id| (id, self.model.given(id)));
-        if self.guard.sync(front, now) {
-            self.guard_seen = clerse_theme::motion::now();
+        if !self.guard.is_for(front) {
+            self.guard.look(now, clerse_theme::motion::now());
+            self.guard.sync(front, now);
         }
     }
 
@@ -196,17 +200,23 @@ impl Live {
     }
 
     pub fn watch_guard(&mut self) -> bool {
-        let unseen = clerse_theme::motion::since(self.guard_seen);
-        let hung = unseen.saturating_sub(2 * GUARD_LOOK).as_millis() as u64;
-        self.guard.window_hung(hung, self.now_ms());
-        self.guard_seen = clerse_theme::motion::now();
+        self.guard.look(self.now_ms(), clerse_theme::motion::now());
         self.guard_blocks()
     }
 
-    pub fn key_pressed(&mut self) {
+    pub fn key_pressed(&mut self, keystroke: &Keystroke, at_the_card: bool) {
         if self.watch_guard() {
             self.restart_guard();
+            let may_pass = |key: &str| matches!(key, "i" | "enter");
+            if at_the_card && let Some(key) = key_name(keystroke).filter(|k| !may_pass(k)) {
+                self.guard.swallowed(&key);
+            }
         }
+    }
+
+    pub fn swallow(&mut self, key: &str) {
+        self.restart_guard();
+        self.guard.swallowed(key);
     }
 
     fn see_replaced(&mut self) {
@@ -250,8 +260,14 @@ impl Live {
 
     pub fn restart_guard(&mut self) {
         let now = self.now_ms();
-        self.guard.restart(now);
-        self.guard_seen = clerse_theme::motion::now();
+        self.guard.restart(now, clerse_theme::motion::now());
+    }
+
+    pub fn without_way(&self, card: WinId, chat: NodeId, r: Rect) -> Rect {
+        let of = (self.sections.iter().find(|s| s.views.contains(&card)))
+            .or_else(|| self.sections.iter().find(|s| s.layout.root == chat));
+        let (dx, dy) = of.and_then(|s| s.way).unwrap_or_default();
+        r.moved((-dx as f32, -dy as f32))
     }
 
     pub fn touch(&mut self, nodes: impl IntoIterator<Item = NodeId>) {
@@ -274,7 +290,8 @@ impl Live {
         self.dirty = true;
     }
 
-    pub fn ask(&mut self, calls: Vec<Call>) {
+    pub fn ask(&mut self, calls: Vec<Call>) -> Vec<u64> {
+        let mut written = vec![];
         let calls = self.model.hold_for_docked_files(calls);
         let outbox = cfg!(test) && self.conn.is_none() && self.model.connected;
         let tokens = if outbox {
@@ -293,7 +310,12 @@ impl Live {
                 None => Err(ErrorKind::NotConnected.into()),
             };
             match res {
-                Ok(req) => self.model.on_sent(req, token),
+                Ok(req) => {
+                    written.push(req);
+                    self.model.on_sent(req, token);
+                    #[cfg(test)]
+                    self.outbox.push(call);
+                }
                 Err(e) => {
                     self.dirty = true;
                     let again = self.model.on_unwritten(&call, token);
@@ -306,6 +328,7 @@ impl Live {
                 }
             }
         }
+        written
     }
 
     pub fn on_incoming(&mut self, msg: Incoming) {
@@ -406,6 +429,7 @@ impl Live {
             }
         }
         self.sync_guard();
+        self.model.drop_outdated_refusals();
         match touched {
             Some(nodes) => self.touch(nodes),
             None => self.dirty = true,
@@ -415,8 +439,11 @@ impl Live {
 
 pub(crate) fn answer_touches(call: &Call) -> Option<Vec<NodeId>> {
     match call {
-        Call::ChatGetMode { node_id } | Call::ContextUsage { node_id } => Some(vec![*node_id]),
+        Call::ChatGetMode { node_id }
+        | Call::ChatGetRemoteControl { node_id }
+        | Call::ContextUsage { node_id } => Some(vec![*node_id]),
         Call::UsageRefresh { .. } | Call::SessionElsewhere { .. } => Some(vec![]),
+        Call::SettingsGet { key, .. } if AgentSetting::is_key(key) => Some(vec![]),
         _ => None,
     }
 }
@@ -430,7 +457,8 @@ impl Live {
 
     pub fn turn_times(&self) -> HashMap<WinId, Vec<TurnTime>> {
         let mut last: IdMap<(WinId, NodeId), (usize, bool)> = IdMap::default();
-        for (at, &node) in &self.node_of_item {
+        let rows = self.node_of_item.iter();
+        for (at, &node) in rows.filter(|(at, _)| !self.helper_cards.contains(at)) {
             let (item, only_cards) = last.entry((at.0, node)).or_insert((at.1, true));
             *item = (*item).max(at.1);
             *only_cards &= self.request_of_item.contains_key(at);
@@ -554,6 +582,18 @@ mod tests {
         assert!(!l.dirty);
         l.send_all(vec![Call::ProjectList {}]);
         assert!(l.dirty);
+    }
+
+    #[test]
+    fn a_call_that_could_not_be_written_is_not_listed_as_sent() {
+        let ((conn, _said), _daemon) = crate::app::client::pair();
+        let mut l = Live::new("/w");
+        l.conn = Some(conn);
+        let written = Call::ProjectList {};
+        assert_eq!(l.ask(vec![written.clone()]).len(), 1);
+        l.conn.as_ref().unwrap().finish(std::time::Duration::ZERO);
+        assert!(l.ask(vec![Call::AccountList {}]).is_empty());
+        assert_eq!(l.outbox, [written]);
     }
 
     fn result(node_id: NodeId) -> Event {

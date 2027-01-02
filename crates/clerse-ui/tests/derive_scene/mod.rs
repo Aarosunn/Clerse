@@ -1,7 +1,8 @@
 use clerse_protocol::{
     Call, Event, Node, NodeContent, NodeId, NodeStatus, PermissionOutcome, PermissionRequest,
-    Project, Role, ToolCall, ToolPermission,
+    Project, Role, ToolCall, ToolPermission, Writer, WrittenBy,
 };
+use clerse_theme::components::CommandSays;
 use clerse_ui::canvas::scene::DiffBanner;
 use clerse_ui::canvas::scene::*;
 use clerse_ui::canvas::section;
@@ -153,6 +154,7 @@ fn request(id: &str, project: i64, node: NodeId, tool: &str, input: Value) -> Pe
         description: None,
         decision_reason: None,
         ask_rule: None,
+        opens: None,
         files: vec![],
         details: vec![],
         requested_at: None,

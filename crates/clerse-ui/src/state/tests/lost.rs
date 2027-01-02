@@ -438,25 +438,52 @@ fn a_lost_click_is_said_only_if_it_was_not_done() {
 
 #[test]
 fn a_lost_wipe_and_a_lost_undo_are_said_and_not_sent_again() {
+    let wipe = |now| Call::ChatWipe {
+        node_id: 1,
+        keep_window: true,
+        now,
+    };
     let calls = [
-        Call::ChatWipe { node_id: 1 },
-        Call::ChatUnwipe { wipe_id: 1 },
+        wipe(false),
+        wipe(true),
+        Call::ChatUnwipe { wipe_id: 5 },
         Call::WipeList {},
     ];
-    let mut m = model();
-    go_out(&mut m, 1, &calls);
-    breaks(&mut m, 1, &calls);
-    let mut sent = m.on_connected();
-    let lists = [
-        (Call::ProjectList {}, json!([project(1, "a")])),
-        (NODES, json!(m.nodes)),
-    ];
-    for (list, value) in lists {
-        sent.extend(m.on_response(&list, Ok(value)));
+    let waits = |id: i64, chat: NodeId| {
+        json!({"wipe_id": id, "node_id": chat, "heir_id": 90, "project_id": 1,
+            "wiped_at": 0, "erase_at": 1})
+    };
+    let (not_wiped, not_back) = ("wipe a chat", "bring back a wiped chat");
+    for (waiting, not_done) in [
+        (json!([]), vec![not_wiped]),
+        (json!([waits(5, 70)]), vec![not_wiped, not_back]),
+        (json!([waits(6, 1)]), vec![]),
+        (json!([waits(5, 70), waits(6, 1)]), vec![not_back]),
+    ] {
+        let mut m = model();
+        go_out(&mut m, 1, &calls);
+        breaks(&mut m, 1, &calls);
+        let mut sent = m.on_connected();
+        let lists = [
+            (Call::ProjectList {}, json!([project(1, "a")])),
+            (NODES, json!(m.nodes)),
+        ];
+        for (list, value) in lists {
+            sent.extend(m.on_response(&list, Ok(value)));
+        }
+        assert!(!sent.iter().any(|call| calls.contains(call)), "{sent:?}");
+        let erasing = "may not be done: erase a chat";
+        let said = format!("connection lost — {erasing}");
+        assert_eq!(m.status, said, "the list tells of the others");
+        assert_eq!(m.wipes_request(), Some(Call::WipeList {}));
+        assert_eq!(m.wipes_request(), None);
+        m.on_response(&Call::WipeList {}, Ok(waiting));
+        let said = match not_done.join(", ") {
+            none if none.is_empty() => said,
+            some => format!("connection lost — not done: {some}; {erasing}"),
+        };
+        assert_eq!(m.status, said);
     }
-    assert!(!sent.iter().any(|call| calls.contains(call)), "{sent:?}");
-    let said = "connection lost — may not be done: wipe a chat, bring back a wiped chat";
-    assert_eq!(m.status, said);
 }
 
 #[test]
@@ -686,4 +713,123 @@ fn a_new_project_without_a_daemon_keeps_its_name_in_the_field() {
     m.on_response(&Call::ProjectList {}, Ok(list));
     assert_eq!(toast(&m), "connection lost — not done: add a canvas");
     assert_eq!(press(&mut m, &["enter"]), sent);
+}
+
+#[test]
+fn a_chat_opened_while_away_that_finds_no_room_is_closed_again() {
+    let mut m = model();
+    for id in [20, 30] {
+        let mut closed = node(id, None, Role::User);
+        closed.content.off_canvas = true;
+        m.upsert(closed);
+    }
+    let theirs = json!(m.nodes);
+    m.select(Some(2));
+    m.on_disconnected("gone");
+    let mut opens = m.open_node(20);
+    assert_eq!(not_sent(&mut m, &opens), [true]);
+    let second = m.open_node(30);
+    assert_eq!(not_sent(&mut m, &second), [true]);
+    opens.extend(second);
+    assert_eq!(back(&mut m, theirs.clone()), opens);
+    go_out(&mut m, 1, &opens);
+    for open in &opens {
+        let full = RpcError::new(ErrorCode::CanvasFull, "the canvas is full");
+        m.on_response(open, Err(full));
+    }
+    m.on_response(&NODES, Ok(theirs));
+    assert_eq!([20, 30].map(|id| m.is_off_canvas(id)), [true, true]);
+    assert_eq!(m.live_selected(), Some(4));
+    assert_eq!(m.status, "The canvas is full");
+}
+
+#[test]
+fn two_refused_opens_leave_the_user_in_an_open_chat_wherever_he_went_between() {
+    for (last, refused, lands_in) in [(20, [20, 30], 2), (20, [30, 20], 2), (30, [30, 20], 2)] {
+        let mut m = model();
+        for id in [20, 30] {
+            let mut closed = node(id, None, Role::User);
+            closed.content.off_canvas = true;
+            m.upsert(closed);
+        }
+        let theirs = json!(m.nodes);
+        m.select(Some(2));
+        m.on_disconnected("gone");
+        let mut opens = m.open_node(20);
+        assert_eq!(not_sent(&mut m, &opens), [true]);
+        let second = m.open_node(30);
+        assert_eq!(not_sent(&mut m, &second), [true]);
+        opens.extend(second);
+        assert_eq!(m.open_node(last), [], "it is open already");
+        assert_eq!(back(&mut m, theirs), opens);
+        go_out(&mut m, 1, &opens);
+        for id in refused {
+            let full = RpcError::new(ErrorCode::CanvasFull, "the canvas is full");
+            let open = Call::ChatCanvas {
+                node_id: id,
+                off_canvas: false,
+            };
+            m.on_response(&open, Err(full));
+        }
+        let now = (m.is_off_canvas(20), m.is_off_canvas(30), m.live_selected());
+        assert_eq!(now, (true, true, Some(lands_in)), "{last}, {refused:?}");
+    }
+}
+
+#[test]
+fn a_refused_open_never_leads_to_a_branch_hidden_with_its_closed_chat() {
+    let mut m = model();
+    for id in [20, 30] {
+        let mut closed = node(id, None, Role::User);
+        closed.content.off_canvas = true;
+        m.upsert(closed);
+    }
+    let mut at_first_message = node(40, None, Role::User);
+    at_first_message.content.branch_head = true;
+    at_first_message.content.branch_of = Some(20);
+    m.upsert(at_first_message);
+    let theirs = json!(m.nodes);
+    m.select(Some(2));
+    m.on_disconnected("gone");
+    let mut opens = m.open_node(20);
+    assert_eq!(not_sent(&mut m, &opens), [true]);
+    let second = m.open_node(30);
+    assert_eq!(not_sent(&mut m, &second), [true]);
+    opens.extend(second);
+    assert_eq!(back(&mut m, theirs), opens);
+    go_out(&mut m, 1, &opens);
+    for open in &opens {
+        let full = RpcError::new(ErrorCode::CanvasFull, "the canvas is full");
+        m.on_response(open, Err(full));
+    }
+    assert_eq!([20, 30, 40].map(|id| m.is_off_canvas(id)), [true; 3]);
+    assert_eq!(m.live_selected(), Some(4));
+    m.select(Some(2));
+    press(&mut m, &["G"]);
+    assert_eq!(m.live_selected(), Some(4), "the last message that is drawn");
+}
+
+#[test]
+fn a_chat_made_active_while_away_that_finds_no_room_is_archived_again() {
+    let mut m = model();
+    m.nodes[0].content.state = ItemState::Archived;
+    let theirs = json!(m.nodes);
+    let active = Call::ChatUpdate {
+        node_id: 1,
+        title: None,
+        tab_named: None,
+        description: None,
+        by: clerse_protocol::Author::Owner,
+        collection: None,
+        state: Some(ItemState::Active),
+    };
+    m.on_disconnected("gone");
+    let calls = std::slice::from_ref(&active);
+    assert_eq!(not_sent(&mut m, calls), [true]);
+    assert_eq!(back(&mut m, theirs.clone()), calls);
+    go_out(&mut m, 1, calls);
+    let full = RpcError::new(ErrorCode::CanvasFull, "the canvas is full");
+    m.on_response(&active, Err(full));
+    m.on_response(&NODES, Ok(theirs));
+    assert_eq!(m.nodes[0].content.state, ItemState::Archived);
 }

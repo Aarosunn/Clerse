@@ -78,6 +78,81 @@ fn cwd_key_matches_recorded_fixture_rule() {
     );
 }
 
+fn long_path(length: usize, end: &str) -> String {
+    let start = "/home/user/";
+    let middle = length - start.len() - end.len();
+    format!("{start}{}{end}", "x".repeat(middle))
+}
+
+fn long_key(length: usize) -> String {
+    let start = "-home-user-";
+    format!("{start}{}", "x".repeat(length - start.len()))
+}
+
+#[test]
+fn a_path_of_200_characters_keeps_its_whole_name() {
+    assert_eq!(cwd_key(&long_path(200, "")), long_key(200));
+}
+
+#[test]
+fn a_longer_path_has_200_letters_of_its_name_and_the_hash_of_the_path() {
+    for (length, end, hash) in [
+        (201, "", "9wztfn"),
+        (210, "", "3j2vpx"),
+        (270, "", "3xjjx1"),
+        (210, "a", "3j2vpa"),
+        (210, "b", "3j2vpb"),
+        (210, "aujhkzwa", "0"),
+        (210, "awwhuzdc", "zik0zk"),
+    ] {
+        let path = long_path(length, end);
+        assert_eq!(path.len(), length);
+        assert_eq!(cwd_key(&path), format!("{}-{hash}", long_key(200)));
+    }
+}
+
+#[test]
+fn the_hash_of_a_long_path_counts_utf_16_units() {
+    let start = long_path(209, "");
+    for (end, hash) in [("é", "3j2vt2"), ("😀", "wloviy")] {
+        let key = cwd_key(&format!("{start}{end}"));
+        assert_eq!(key, format!("{}-{hash}", long_key(200)), "{end}");
+    }
+}
+
+#[test]
+fn the_hash_of_a_long_path_is_not_padded() {
+    let path = format!("/home/user/work-123/{}", "x".repeat(190));
+    let key = format!("-home-user-work-123-{}-adnbq", "x".repeat(180));
+    assert_eq!(cwd_key(&path), key);
+}
+
+#[test]
+fn the_sweep_deletes_the_session_of_a_long_path_and_leaves_the_one_beside_it() {
+    let guard = Transcripts::new();
+    let store = test_store(guard.temp_path());
+    let write = |hash: &str| {
+        let folder = guard.root().join(format!("{}-{hash}", long_key(200)));
+        std::fs::create_dir(&folder).unwrap();
+        let file = folder.join(format!("{UUID_A}.jsonl"));
+        std::fs::write(&file, "{}\n").unwrap();
+        file
+    };
+    let (replaced, beside) = (write("3j2vpa"), write("3j2vpb"));
+    (store.record_replaced_session(1, UUID_A, &long_path(210, "a"), 1_000)).unwrap();
+
+    let sweep = |now| sweep_replaced_sessions(&store, &guard.root(), now);
+    let early = sweep(1_000 + RETENTION_MS - 1);
+    assert_eq!((early.skipped_retention, early.deleted), (1, 0));
+    assert!(replaced.exists());
+
+    let due = sweep(1_000 + RETENTION_MS);
+    assert_eq!((due.deleted, due.already_gone), (1, 0));
+    assert!(!replaced.exists());
+    assert!(beside.exists());
+    assert!(store.list_replaced_sessions().unwrap().is_empty());
+}
+
 #[test]
 fn sweep_deletes_expired_regular_transcript_and_removes_row() {
     let guard = Transcripts::new();
@@ -536,6 +611,13 @@ fn assert_stays(trashed: &Trashed, reason: &str, case: &str) {
     );
 }
 
+fn assert_refused(trashed: &Trashed, reason: &str, case: &str) {
+    assert!(
+        matches!(trashed, Trashed::Refused(why) if why.contains(reason)),
+        "{case}: {trashed:?}"
+    );
+}
+
 fn both_keep(
     change: fn(&Path),
     [key, session]: [&str; 2],
@@ -551,8 +633,13 @@ fn both_keep(
     let (swept, trashed) = by_the_sweep_and_the_trash(dir.path(), key, session, needed);
     let case = format!("{key:?} {session:?}: {file_reason}");
     assert_eq!(&swept, sweep, "{case}");
-    assert_stays(&trashed.file, file_reason, &case);
-    assert_stays(&trashed.folder, folder_reason, &case);
+    if let DeleteOutcome::Refused(_) = sweep {
+        assert_refused(&trashed.file, file_reason, &case);
+        assert_refused(&trashed.folder, folder_reason, &case);
+    } else {
+        let (file, folder) = (Trashed::StillNeeded, Trashed::StillNeeded);
+        assert_eq!(trashed, TrashedSession { file, folder }, "{case}");
+    }
     assert_eq!(all_in(dir.path()), before, "{case}");
 }
 
@@ -711,10 +798,10 @@ fn the_sweep_and_the_trash_find_nothing_where_the_file_its_folder_or_the_root_is
             std::fs::remove_dir_all(dir.path().join(gone)).unwrap();
         }
         let both = by_the_sweep_and_the_trash(dir.path(), KEY, UUID_A, &[]);
-        let trashed = if sweep == DeleteOutcome::ParentMissing {
-            Trashed::ProjectFolderNotFound(folder)
-        } else {
-            Trashed::WasGone
+        let trashed = match gone {
+            "projects" => Trashed::ProjectsNotFound(dir.path().join(gone)),
+            _ if sweep == DeleteOutcome::ParentMissing => Trashed::ProjectFolderNotFound(folder),
+            _ => Trashed::WasGone,
         };
         let (file, folder) = (trashed.clone(), trashed);
         assert_eq!(both, (sweep, TrashedSession { file, folder }), "{gone}");
@@ -1188,4 +1275,52 @@ fn a_changed_file_goes_back_to_its_name_but_never_over_a_new_file() {
         (aside, b"changed again".to_vec()),
     ]);
     assert_eq!(all_in(dir.path()), both);
+}
+
+#[test]
+fn the_sweep_spares_a_waiting_wipe() {
+    use crate::data::store::Replaced;
+    let dir = tempfile::tempdir().unwrap();
+    let app = App::for_test(test_store(dir.path()));
+    let store = &app.store;
+    let account = account_in(store, dir.path());
+    let project = store.add_project(CWD, "proj").unwrap().id;
+    let cleared_at = 1_000;
+    let [chat, _] = [UUID_A, UUID_B].map(|session| {
+        let add = |parent, role| {
+            let empty = NodeContent::default();
+            store.insert_node_as(
+                Some(account),
+                project,
+                parent,
+                role,
+                NodeStatus::Done,
+                empty,
+            )
+        };
+        let chat = add(None, Role::User).unwrap().id;
+        let mut reply = add(Some(chat), Role::Assistant).unwrap();
+        reply.claude_session_id = Some(session.into());
+        store.save_node(&reply).unwrap();
+        let replaced = Replaced {
+            account,
+            session: session.into(),
+            cwd: CWD.into(),
+        };
+        (store.clear_window(chat, 1, &[replaced], &[], cleared_at)).unwrap();
+        chat
+    });
+    let projects = dir.path().join("projects");
+    let files = [UUID_A, UUID_B].map(|session| write_transcript(&projects, CWD, session));
+    let hour = 60 * 60 * 1000;
+    let wiped_at = cleared_at + RETENTION_MS - 12 * hour;
+    store.wipe(chat, wiped_at).unwrap().unwrap();
+    clean_up(&app, cleared_at + RETENTION_MS);
+    assert_eq!(files.each_ref().map(|file| file.exists()), [true, false]);
+    assert_eq!(waiting(store), [UUID_A]);
+    for days in [1, 30] {
+        clean_up(&app, wiped_at + days * 24 * hour);
+        assert!(files[0].exists(), "{days}");
+        assert_eq!(waiting(store), Vec::<String>::new());
+    }
 }

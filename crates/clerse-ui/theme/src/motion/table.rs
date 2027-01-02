@@ -49,7 +49,9 @@ pub struct WaitRow {
 
 const PAGE: &str = "index.html";
 const NEWEST_PAGE: &str = "../v3/index.html";
+const TERMINALS: &str = "../v3/term.css";
 const PREVIEWS: &str = "../../preview/previews.html";
+const CANVAS: &str = "../../../spec/CANVAS.md";
 const MENU: &str = "menu.css";
 const MENU_JS: &str = "menu.js";
 
@@ -84,6 +86,7 @@ macro_rules! waits {
 motions! {
     MESSAGE_ACTIONS: 120, ease_css, PAGE, ".mact { position: absolute; z-index: 2; display: flex; gap: 2px; opacity: 0; pointer-events: none; transition: opacity .12s; }";
     LINE_IN: 300, ease_out, PREVIEWS, "animation: fpLine .3s ease-out; }";
+    RAIL_DIGIT: 220, ease_drawer, PREVIEWS, ".fv-n > span { transition: transform .22s var(--glide)…--glide: cubic-bezier(.2, .9, .25, 1);";
     HINT: 120, ease_css, PAGE, "pointer-events: none; transition: opacity .12s; }";
     CARET_TURN: 150, ease_css, PAGE, "transition: transform .15s; } .pcrumb .car";
     PILL_SWAP: 260, ease_lift, PAGE, "animation: pillSwap .26s cubic-bezier(.2, .8, .3, 1)";
@@ -103,6 +106,7 @@ motions! {
     TILE_GLIDE: 260, ease_out_cubic, PAGE, "clampN((t - g.t0) / 260, 0, 1); glApply(g, 1 - (1 - k) ** 3)";
     TILE_FADE: 200, ease_out, PAGE, "{ duration: 200, easing: \"ease-out\" }";
     RELAX: 300, ease_out_cubic, PAGE, "(now - t0) / 300), e = k < 1 ? 1 - (1 - k) ** 3 : 1";
+    CHAT_SWAP: 360, ease_in_out_cubic, CANVAS, "360 ms, cubic, in and out";
     CHAT_LIFT: 160, ease_lift, PAGE, "transition: transform .16s cubic-bezier(.2, .8, .3, 1)";
     CHAT_DROP: 220, ease_lift, PAGE, "animation: drop .22s cubic-bezier(.2, .8, .3, 1)";
     CAM_FIT: 320, ease_glide, PAGE, "(now - t0) / 320), e = glide(k)";
@@ -115,6 +119,7 @@ motions! {
     CARD_SWAP: 240, ease_lift, PAGE, ".play .tfloat .tp-body.swap { animation: tfSwap .24s cubic-bezier(.2, .8, .3, 1) both; }";
     TAB_GROW: 240, ease_lift, PAGE, "transition: height .24s cubic-bezier(.2, .8, .3, 1)";
     TAB_TINT: 200, ease_css, PAGE, ".tf-curve path { fill: var(--tb); transition: fill .2s";
+    TERMINAL_KEYS: 120, ease_css, TERMINALS, "transition: border-color .12s;";
 
     BRANCH_IN: 320, ease_lift, PAGE, "animation: bwIn .32s cubic-bezier(.2, .8, .3, 1) both";
     WINDOW_FOLD_FADE: 180, ease_css, PAGE, ".play .cwin-body > * { transition: opacity .18s; }";
@@ -206,6 +211,7 @@ waits! {
     TAB_PEEK_MS: 450, PAGE, "now - peek.t > 450";
     TAB_PEEK_AWAY_MS: 1000, PAGE, "now - peek.last > 1000";
     FLASH_MS: 1400, PAGE, "flashEl = (el, ms = 1400)";
+    BULGE_CLOSE_MS: 80, MENU_JS, "extNav = null; }, 80);";
     FLASH_TOOL_MS: 900, PAGE, "flashEl(vw.el, 900)";
     FAN_OPEN_DELAY_MS: 90, PAGE, "show(); chk(); } }, 90)";
     FAN_BUTTON_DELAY_MS: 50, PAGE, "--d:${50 + i * 40}ms";

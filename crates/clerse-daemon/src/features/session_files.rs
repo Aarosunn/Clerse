@@ -143,9 +143,32 @@ struct Login {
     projects: PathBuf,
 }
 
-pub(crate) async fn find(app: &App, project_id: ProjectId) -> Result<Found, RpcError> {
+pub(super) struct RunsIn {
+    pub(super) folder: String,
+    pub(super) repos: Option<Vec<String>>,
+}
+
+pub(super) fn folders(app: &App, project_id: ProjectId) -> Result<Vec<RunsIn>, RpcError> {
     let project = (app.store.get_project(project_id).map_err(internal)?)
         .ok_or_else(|| not_found(format!("no project {project_id}")))?;
+    let mut all = vec![RunsIn {
+        folder: project.path,
+        repos: None,
+    }];
+    let chats = app.store.repos_in(project_id).map_err(internal)?;
+    let repos = chats.into_iter().flat_map(|(_, repos)| repos);
+    let repos = repos.map(|folder| (vec![folder.clone()], folder));
+    for (repos, folder) in repos.chain(project.home.map(|home| (vec![], home))) {
+        if all.iter().all(|known| known.folder != folder) {
+            let repos = Some(repos);
+            all.push(RunsIn { folder, repos });
+        }
+    }
+    Ok(all)
+}
+
+pub(crate) async fn find(app: &App, project_id: ProjectId) -> Result<Found, RpcError> {
+    let folders = folders(app, project_id)?;
     let accounts = app.store.accounts().map_err(internal)?.into_iter();
     let logins: Vec<_> = accounts
         .filter(|a| a.driver == Driver::Claude)
@@ -159,7 +182,7 @@ pub(crate) async fn find(app: &App, project_id: ProjectId) -> Result<Found, RpcE
     let (reader, _waits_for_it) = oneshot::channel::<()>();
     tokio::task::spawn_blocking(move || {
         let is_stopped = || reader.is_closed();
-        find_in(&mut files, &logins, Path::new(&project.path), &is_stopped)
+        find_in(&mut files, &logins, &folders, &is_stopped)
     })
     .await
     .map_err(internal)
@@ -168,7 +191,7 @@ pub(crate) async fn find(app: &App, project_id: ProjectId) -> Result<Found, RpcE
 fn find_in(
     files: &mut SessionFiles,
     logins: &[Login],
-    project_dir: &Path,
+    folders: &[RunsIn],
     is_stopped: &dyn Fn() -> bool,
 ) -> Found {
     let (mut found, mut refused, mut listed) = (vec![], None, HashSet::new());
@@ -177,21 +200,27 @@ fn find_in(
         if is_shared {
             continue;
         }
-        match files.list(projects, project_dir, is_stopped) {
-            Ok(sessions) => {
-                let typed = (sessions.into_iter())
-                    .filter(|s| s.entrypoint.as_deref() != Some(PROGRAM_OF_A_SCRIPT));
-                found.extend(typed.map(|s| Session {
-                    session_id: s.id,
-                    account_id: *account,
-                    title: s.title,
-                    last_used: s.last_used,
-                    messages: s.messages,
-                }));
-            }
-            Err(e) => {
-                eprintln!("clerse-daemon: could not list the sessions of account {account}: {e}");
-                refused = Some(e);
+        let mut first = HashSet::new();
+        for RunsIn { folder, .. } in folders {
+            match files.list(projects, Path::new(folder), is_stopped) {
+                Ok(sessions) => {
+                    let typed = (sessions.into_iter())
+                        .filter(|s| first.insert(s.id.clone()))
+                        .filter(|s| s.entrypoint.as_deref() != Some(PROGRAM_OF_A_SCRIPT));
+                    found.extend(typed.map(|s| Session {
+                        session_id: s.id,
+                        account_id: *account,
+                        title: s.title,
+                        last_used: s.last_used,
+                        messages: s.messages,
+                    }));
+                }
+                Err(e) => {
+                    eprintln!(
+                        "clerse-daemon: could not list the sessions of account {account}: {e}"
+                    );
+                    refused = Some(e);
+                }
             }
         }
     }
@@ -209,7 +238,9 @@ fn sessions_dir(transcripts_dir: &Path, project_dir: &Path) -> io::Result<Option
     match transcripts::project_dir_to_read(transcripts_dir, &key) {
         Ok(dir) => Ok(Some(dir)),
         Err(NoProjectDir::RootMissing | NoProjectDir::ParentMissing) => Ok(None),
-        Err(NoProjectDir::Refused { why, .. }) => Err(io::Error::other(why)),
+        Err(NoProjectDir::Unreadable { why, .. } | NoProjectDir::Refused { why, .. }) => {
+            Err(io::Error::other(why))
+        }
     }
 }
 
@@ -331,9 +362,28 @@ fn read_once<S: Default>(
 }
 
 #[derive(Default)]
+pub(super) struct GivenNames {
+    by_user: Option<String>,
+    by_claude: Option<String>,
+}
+
+impl GivenNames {
+    pub(super) fn add(&mut self, row: &SessionRow) {
+        match row.kind.as_str() {
+            Some("custom-title") => replace(&mut self.by_user, &row.custom_title),
+            Some("ai-title") => replace(&mut self.by_claude, &row.ai_title),
+            _ => {}
+        }
+    }
+
+    pub(super) fn first(self) -> Option<String> {
+        self.by_user.or(self.by_claude)
+    }
+}
+
+#[derive(Default)]
 struct Rows {
-    custom_title: Option<String>,
-    ai_title: Option<String>,
+    names: GivenNames,
     first_text: Option<String>,
     first_command: Option<String>,
     last_used: Option<i64>,
@@ -347,11 +397,7 @@ impl Rows {
         if self.entrypoint.is_none() {
             self.entrypoint = entrypoint(&row);
         }
-        match row.kind.as_str() {
-            Some("custom-title") => replace(&mut self.custom_title, &row.custom_title),
-            Some("ai-title") => replace(&mut self.ai_title, &row.ai_title),
-            _ => {}
-        }
+        self.names.add(&row);
         let says = what_it_says(&row);
         let typed = says.iter().find_map(|says| match says {
             Says::Person(parts) => words_first(parts),
@@ -373,8 +419,7 @@ impl Rows {
         let messages = u32::try_from(self.thread.into_chat().messages.len()).unwrap_or(u32::MAX);
         (messages > 0).then(|| SessionFile {
             id: id.to_owned(),
-            title: (self.custom_title)
-                .or(self.ai_title)
+            title: (self.names.first())
                 .or(self.first_text)
                 .or(self.first_command),
             last_used: self.last_used.unwrap_or_else(|| system_time_ms(modified)),
@@ -963,8 +1008,10 @@ mod tests {
     use super::{SessionFile, SessionFiles, find};
     use crate::App;
     use crate::data::store::Store;
+    use crate::features::session_messages::{SessionRead, SessionSaid, read_session_messages};
     use crate::features::transcripts::cwd_key;
     use proptest::prelude::*;
+    use serde_json::json;
     use std::fs::OpenOptions;
     use std::io::Write;
     use std::path::{Path, PathBuf};
@@ -1533,6 +1580,44 @@ mod tests {
                 .unwrap(),
             []
         );
+    }
+
+    #[test]
+    fn the_session_of_a_project_with_a_long_path_is_listed_and_read() {
+        let (_guard, root, _pdir) = setup_dir();
+        let kept = "x".repeat(189);
+        for (end, hash, id, said) in [
+            ("a", "3j2vpa", UUID_1, "in the first folder"),
+            ("b", "3j2vpb", UUID_2, "in the second folder"),
+        ] {
+            let folder = root.join(format!("-home-user-{kept}-{hash}"));
+            std::fs::create_dir(&folder).unwrap();
+            let row = json!({
+                "type": "user", "uuid": UUID_MID, "timestamp": "2026-09-01T10:00:00Z",
+                "message": {"role": "user", "content": said},
+            });
+            write_jsonl(&folder, id, &[&row.to_string()]);
+
+            let project = PathBuf::from(format!("/home/user/{kept}xxxxxxxxx{end}"));
+            let listed = (SessionFiles::default().list(&root, &project, &|| false)).unwrap();
+            let listed: Vec<_> = (listed.iter())
+                .map(|s| (s.id.as_str(), s.title.as_deref(), s.messages))
+                .collect();
+            assert_eq!(listed, [(id, Some(said), 1)]);
+
+            let read = read_session_messages(&root, &project, id, None).unwrap();
+            let SessionRead::Messages(read) = read else {
+                panic!("a whole session is always found");
+            };
+            let read: Vec<_> = read.new.into_iter().map(|m| m.said).collect();
+            assert_eq!(
+                read,
+                [SessionSaid::Person {
+                    text: said.into(),
+                    attachments: vec![]
+                }]
+            );
+        }
     }
 
     #[cfg(unix)]

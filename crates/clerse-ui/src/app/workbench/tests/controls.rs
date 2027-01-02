@@ -277,8 +277,11 @@ fn pressed(item: &Item) -> Option<&'static str> {
         | Item::Folder { .. }
         | Item::Question { .. }
         | Item::Woken(_)
+        | Item::Note(_)
+        | Item::Silent { .. }
         | Item::NowOn(_)
         | Item::Repos { .. }
+        | Item::SameFile(_)
         | Item::Compacted(_)
         | Item::ShellEnded { .. }
         | Item::ShellRights { .. }
@@ -395,7 +398,12 @@ fn an_agents_rows_open_what_they_name(cx: &mut TestAppContext) {
         click_on(cx, sel(format!("tool-{id}-2-0")));
         assert_eq!(views(cx), of("r"), "in the Views of the chat it began with");
         click_on(cx, sel(format!("tool-{id}-5-4")));
+        settle(&wb, cx);
+        assert_eq!(views(cx), []);
+        click_on(cx, sel(format!("tool-output-{id}-5-4")));
         assert_eq!(views(cx), of("t30"), "unfolded: {unfolded}");
+        click_on(cx, sel(format!("tool-{id}-5-4")));
+        settle(&wb, cx);
         click_on(cx, sel(format!("tools-{id}-3")));
         click_on(cx, "tools-row-1");
         assert_eq!(views(cx), of("e2"), "unfolded: {unfolded}");
@@ -435,6 +443,21 @@ fn an_agents_rows_open_what_they_name(cx: &mut TestAppContext) {
 }
 
 #[gpui::test]
+fn the_row_of_a_command_that_an_agent_ran_stays_open(cx: &mut TestAppContext) {
+    let (wb, cx) = Shown::Agent(0..2, false).open(cx);
+    let id = side_win(SideKind::Agents, 10);
+    let [row, steps] = ["tool", "tool-steps"].map(|part| sel(format!("{part}-{id}-5-4")));
+    for is_open in [true, false] {
+        click_on(cx, row);
+        for _ in 0..2 {
+            change(&wb, cx, |_| ());
+            settle(&wb, cx);
+            assert_eq!(cx.debug_bounds(steps).is_some(), is_open);
+        }
+    }
+}
+
+#[gpui::test]
 fn a_file_also_edited_by_an_agent_leads_to_its_window(cx: &mut TestAppContext) {
     let (wb, cx) = Shown::Agent(0..2, false).open(cx);
     let id = side_win(SideKind::Agents, 10);
@@ -452,4 +475,28 @@ fn a_file_also_edited_by_an_agent_leads_to_its_window(cx: &mut TestAppContext) {
     wb.update(cx, |t, cx| t.go_to_window(id, cx));
     settle(&wb, cx);
     assert_eq!(at(cx), (node, true));
+}
+
+#[gpui::test]
+fn an_agents_rows_are_short_against_its_starters_repos(cx: &mut TestAppContext) {
+    let (wb, cx) = Shown::Agent(0..2, false).open(cx);
+    change(&wb, cx, |l| {
+        l.model.nodes[0].content.repos = Some(vec!["/x/api".into(), "/w".into()]);
+    });
+    settle(&wb, cx);
+    let targets = wb.read_with(cx, |t, _| {
+        let id = side_win(SideKind::Agents, 10);
+        let win = t.scene.windows.iter().find(|w| w.id == id).unwrap();
+        let Body::Thread { items, .. } = &win.body else {
+            panic!("a thread")
+        };
+        let rows = items.iter().flat_map(|it| match it {
+            Item::Tool(row) => std::slice::from_ref(row),
+            Item::ToolGroup(group) => &group.rows,
+            _ => &[],
+        });
+        let edits = rows.filter(|row| ["Read", "Edit"].contains(&row.verb.as_str()));
+        edits.map(|row| row.target.clone()).collect::<Vec<_>>()
+    });
+    assert_eq!(targets, ["w/b.rs", "w/a.rs", "w/c.rs"]);
 }

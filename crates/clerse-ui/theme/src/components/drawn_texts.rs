@@ -1,4 +1,4 @@
-use super::link::end_and_shift;
+use super::over_words::end_and_shift;
 use gpui::{Bounds, Pixels, Point, TextAlign, TextLayout, point};
 use std::{cell::RefCell, ops::Range, rc::Rc};
 

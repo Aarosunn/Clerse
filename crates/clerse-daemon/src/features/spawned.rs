@@ -2,22 +2,27 @@
 //! the running reply was seen to make ([`Calls`]): what arrives on the agents' socket proves nothing.
 
 use crate::App;
-use crate::data::store::now_ms;
+use crate::data::store::{About, DbResult, NewMessage, Runs, Silence, now_ms};
 use crate::drivers::Setup;
 use crate::errors::internal;
 use crate::execution::held::Held;
 use crate::execution::start::{AgentTask, start_agent_turn};
 use crate::features::accounts::Cli;
-use crate::features::agent_tools::{MAX_NAME, MAX_WAIT_SECS, SPAWN, check_choice};
+use crate::features::agent_tools::{
+    LIST, MAX_NAME, MAX_WAIT_SECS, READ, RESULT, SPAWN, check_choice,
+};
 use crate::features::agents::{
     MAX_RECENT_TOOLS, format_tool_label, in_short, last_said, last_said_since,
 };
 use crate::features::context::setting_scope;
 use crate::features::new_chats::Place;
-use crate::features::{accounts, folder, mode, plan, repos};
+use crate::features::quiet::Watch;
+use crate::features::{accounts, folder, inbox, mode, plan, repos};
+pub(crate) use clerse_protocol::in_quotes;
 use clerse_protocol::{
-    AccountId, Agent, AgentId, AgentStatus, EndReason, Event, FolderAsked, Node, NodeContent,
-    NodeId, NodeStatus, PlanTask, Role, RpcError, ToolCall, ToolKind,
+    AccountId, Agent, AgentId, AgentStatus, Driver, EndReason, Event, FolderAsked, HelperState,
+    Node, NodeContent, NodeId, NodeStatus, PlanTask, Role, RpcError, ToolCall, ToolKind,
+    start_helper_note,
 };
 use serde_json::{Value, json};
 use std::collections::{HashMap, HashSet, VecDeque};
@@ -28,8 +33,10 @@ use tokio::sync::Notify;
 use tokio::time::Instant;
 
 const REPLY_WAIT: Duration = Duration::from_secs(2);
+const OWN_LINE_WAIT: Duration = Duration::from_secs(2);
 const LINE_WAIT: Duration = Duration::from_secs(30);
 const NOT_MADE: &str = "no running reply of this chat made this call: nothing was done";
+const REPLY_OVER: &str = "no reply of this chat runs that could hear it";
 const MAX_ANSWER: usize = 20_000;
 pub(crate) const ASKS_FOLDER: &str =
     "Waits for the user's answer about this folder's own settings.";
@@ -40,14 +47,15 @@ const ANSWER_FROM: &str = "answer_from";
 pub(crate) struct Calls {
     now: Mutex<Option<Now>>,
     changed: Notify,
+    driver_confirms: bool,
 }
 
 struct Now {
     reply: NodeId,
     setup: Setup,
     made: VecDeque<(String, &'static str, Value)>,
+    over: HashSet<String>,
     cards: HashMap<String, Card>,
-    told: HashSet<AgentId>,
 }
 
 struct Card {
@@ -55,6 +63,13 @@ struct Card {
     starts: Option<Starts>,
     opens: Option<Place>,
     allowed: Option<bool>,
+    confirmed: bool,
+}
+
+#[derive(Clone, Copy, PartialEq)]
+enum Match {
+    Same,
+    SameWords,
 }
 
 #[derive(Clone, PartialEq)]
@@ -63,8 +78,8 @@ pub(crate) struct Starts {
     model: Option<String>,
 }
 
-const SAYS: [&str; 8] = [
-    "name", "task", "account", "model", "effort", "to", "text", "folder",
+const SAYS: [&str; 10] = [
+    "name", "task", "account", "model", "effort", "to", "text", "folder", "chat", "before",
 ];
 
 pub(crate) struct Made {
@@ -77,6 +92,13 @@ pub(crate) struct Made {
 }
 
 impl Calls {
+    pub(crate) fn of(driver: Driver) -> Self {
+        Self {
+            driver_confirms: driver == Driver::Antigravity,
+            ..Self::default()
+        }
+    }
+
     fn now(&self) -> MutexGuard<'_, Option<Now>> {
         self.now
             .lock()
@@ -88,8 +110,8 @@ impl Calls {
             reply,
             setup: setup.clone(),
             made: VecDeque::new(),
+            over: HashSet::new(),
             cards: HashMap::new(),
-            told: HashSet::new(),
         });
         self.changed.notify_waiters();
     }
@@ -101,6 +123,16 @@ impl Calls {
             now.made.push_back((id.to_owned(), tool, input.clone()));
         }
         self.changed.notify_waiters();
+    }
+
+    pub(crate) fn made_with(&self, id: &str, tool: &'static str, input: &Value) {
+        if let Some(now) = &mut *self.now() {
+            if now.over.contains(id) {
+                return;
+            }
+            now.made.retain(|(made, ..)| made != id);
+        }
+        self.made(id, tool, input);
     }
 
     pub(crate) fn said(&self, id: &str) -> Option<(&'static str, Value)> {
@@ -119,6 +151,7 @@ impl Calls {
                 starts,
                 opens: None,
                 allowed: None,
+                confirmed: !self.driver_confirms,
             };
             now.cards.insert(id.to_owned(), card);
         }
@@ -140,8 +173,15 @@ impl Calls {
         if let Some(card) = self.now().as_mut().and_then(|now| now.cards.get_mut(id)) {
             card.allowed = Some(allowed);
         }
-        if !allowed {
-            self.ended(id);
+        if !allowed && let Some(now) = &mut *self.now() {
+            now.made.retain(|(made, ..)| made != id);
+        }
+        self.changed.notify_waiters();
+    }
+
+    pub(crate) fn confirmed(&self, id: &str) {
+        if let Some(card) = self.now().as_mut().and_then(|now| now.cards.get_mut(id)) {
+            card.confirmed = true;
         }
         self.changed.notify_waiters();
     }
@@ -149,6 +189,7 @@ impl Calls {
     pub(crate) fn ended(&self, id: &str) {
         if let Some(now) = &mut *self.now() {
             now.made.retain(|(made, ..)| made != id);
+            now.over.insert(id.to_owned());
         }
     }
 
@@ -161,7 +202,12 @@ impl Calls {
         let called = Instant::now();
         let reply = self.seen_by(called + REPLY_WAIT, || self.reply()).await;
         let reply = reply.ok_or(NOT_MADE)?;
-        let made = self.seen_by(called + LINE_WAIT, || self.find(reply, tool, input));
+        let find = |is| move || self.find(reply, tool, input, is);
+        let own = self.seen_by(called + OWN_LINE_WAIT, find(Match::Same));
+        if let Some(made) = own.await {
+            return made;
+        }
+        let made = self.seen_by(called + LINE_WAIT, find(Match::SameWords));
         made.await.unwrap_or(Err(NOT_MADE))
     }
 
@@ -179,28 +225,31 @@ impl Calls {
         tokio::time::timeout_at(deadline, found).await.ok()
     }
 
-    fn find(&self, reply: NodeId, tool: &str, input: &Value) -> Option<Result<Made, &'static str>> {
+    fn find(
+        &self,
+        reply: NodeId,
+        tool: &str,
+        input: &Value,
+        is: Match,
+    ) -> Option<Result<Made, &'static str>> {
         let mut now = self.now();
         let Some(now) = now.as_mut().filter(|now| now.reply == reply) else {
             return Some(Err(NOT_MADE));
         };
-        let says = match tool {
-            SPAWN => "task",
-            _ => "text",
-        };
-        let words = input[says].as_str()?;
         let free = |(id, made, said): &(String, &str, Value)| {
             let card = now.cards.get(id);
             *made == tool
-                && said[says].as_str() == Some(words)
-                && card.is_none_or(|c| c.allowed == Some(true))
+                && has_same_words(tool, said, input)
+                && card.is_none_or(|c| c.allowed == Some(true) && c.confirmed)
         };
         let same = |made: &Value| {
-            (input.as_object()).is_some_and(|keys| keys.iter().all(|(k, v)| made.get(k) == Some(v)))
+            (input.as_object()).is_none_or(|keys| keys.iter().all(|(k, v)| made.get(k) == Some(v)))
         };
-        let at = (now.made.iter().position(|m| free(m) && same(&m.2)))
-            .or_else(|| now.made.iter().position(free))?;
+        let same_first = now.made.iter().position(|m| free(m) && same(&m.2));
+        let any = || now.made.iter().position(free);
+        let at = same_first.or_else(|| any().filter(|_| is == Match::SameWords))?;
         let (call, _, input) = now.made.remove(at)?;
+        now.over.insert(call.clone());
         // A hook of the CLI can change a call before the user is asked (ADR 0031).
         let other = |card: &Card| SAYS.iter().any(|key| card.shown[*key] != input[*key]);
         let card = now.cards.get(&call);
@@ -222,15 +271,16 @@ impl Calls {
     fn reply(&self) -> Option<NodeId> {
         Some(self.now().as_ref()?.reply)
     }
+}
 
-    fn was_told(&self, id: AgentId) -> bool {
-        (self.now().as_ref()).is_some_and(|now| now.told.contains(&id))
-    }
-
-    fn tell(&self, id: AgentId) {
-        if let Some(now) = &mut *self.now() {
-            now.told.insert(id);
-        }
+fn has_same_words(tool: &str, made: &Value, input: &Value) -> bool {
+    let same = |key: &str| made[key] == input[key];
+    let same_text = |key: &str| input[key].is_string() && same(key);
+    match tool {
+        LIST => true,
+        READ => same("chat"),
+        SPAWN => same_text("task"),
+        _ => same_text("text"),
     }
 }
 
@@ -242,7 +292,7 @@ fn text<'a>(input: &'a Value, key: &str) -> Result<Option<&'a str>, String> {
     }
 }
 
-fn number(input: &Value, key: &str) -> Result<Option<i64>, String> {
+pub(crate) fn number(input: &Value, key: &str) -> Result<Option<i64>, String> {
     match &input[key] {
         Value::Null => Ok(None),
         n => (n.as_i64())
@@ -347,43 +397,32 @@ pub(crate) async fn wait(app: &Arc<App>, calls: &Calls, input: &Value) -> Result
         u64::try_from(n).unwrap_or(0).min(MAX_WAIT_SECS)
     });
     let until = Instant::now() + Duration::from_secs(secs);
-    let reply = calls.reply().ok_or("no reply of this chat runs")?;
+    let reply = calls.reply().ok_or(REPLY_OVER)?;
     loop {
         let mut ended = std::pin::pin!(app.turn_ended.notified());
         ended.as_mut().enable();
-        let agents = asked_about(app, calls, reply, wanted.as_deref())?;
-        let over = agents.iter().any(|a| a.status != AgentStatus::Running);
-        if over || Instant::now() >= until {
+        if calls.reply() != Some(reply) {
+            return Err(REPLY_OVER.into());
+        }
+        let agents = asked_about(app, reply, wanted.as_deref())?;
+        let is_over = |a: &&Agent| a.status != AgentStatus::Running;
+        let over: Vec<_> = agents.iter().filter(is_over).collect();
+        if !over.is_empty() || Instant::now() >= until {
             let said: Result<Vec<_>, _> = agents.iter().map(|a| stands(app, a)).collect();
             let said = said.map_err(|e| e.to_string())?;
-            for a in agents.iter().filter(|a| a.status != AgentStatus::Running) {
-                calls.tell(a.id);
-            }
+            let given = app.while_it_runs(reply, || app.store.give(&over, reply));
+            given.ok_or(REPLY_OVER)?.map_err(|e| e.to_string())?;
+            app.inbox_changed.notify_waiters();
             return Ok(json!({ "agents": said }));
         }
         let _ = tokio::time::timeout_at(until, ended).await;
     }
 }
 
-fn asked_about(
-    app: &App,
-    calls: &Calls,
-    reply: NodeId,
-    wanted: Option<&[AgentId]>,
-) -> Result<Vec<Agent>, String> {
+fn asked_about(app: &App, reply: NodeId, wanted: Option<&[AgentId]>) -> Result<Vec<Agent>, String> {
     let store = &app.store;
     let all = (store.agents_chat(reply).and_then(|chat| store.agents(chat)))
         .map_err(|e| e.to_string())?;
-    let ours = all.into_iter().filter(|a| a.account_id.is_some());
-    let Some(wanted) = wanted else {
-        let left: Vec<_> = ours
-            .filter(|a| a.parent_node_id == reply && !calls.was_told(a.id))
-            .collect();
-        if left.is_empty() {
-            return Err("there is no agent whose answer you do not have".into());
-        }
-        return Ok(left);
-    };
     let head = mode::window_head(store, reply).map_err(|e| e.message)?;
     let line = store.window_line(head).map_err(|e| e.to_string())?;
     let epoch = (line.iter().find(|n| n.id == reply)).map(|n| n.content.session_epoch);
@@ -391,13 +430,34 @@ fn asked_about(
         let by = line.iter().find(|n| n.id == a.parent_node_id);
         by.is_some_and(|n| Some(n.content.session_epoch) == epoch)
     };
+    let ours = all.into_iter().filter(|a| a.account_id.is_some());
     let ours: Vec<_> = ours.filter(stands).collect();
+    let Some(wanted) = wanted else {
+        let mut left = vec![];
+        for a in ours {
+            if is_owed(app, head, &a).map_err(|e| e.message)? {
+                left.push(a);
+            }
+        }
+        if left.is_empty() {
+            return Err("there is no agent whose answer you do not have".into());
+        }
+        return Ok(left);
+    };
     (wanted.iter())
         .map(|id| {
             let agent = ours.iter().find(|a| a.id == *id).cloned();
             agent.ok_or_else(|| format!("you started no agent {id} in this chat"))
         })
         .collect()
+}
+
+pub(crate) fn is_owed(app: &App, head: NodeId, helper: &Agent) -> Result<bool, RpcError> {
+    let store = &app.store;
+    let line = store.window_line_ids(head).map_err(internal)?;
+    let given_to = store.given_to(helper).map_err(internal)?;
+    Ok(inbox::is_current(app, head, helper.parent_node_id)?
+        && given_to.is_some_and(|to| !line.iter().any(|n| to.contains(n))))
 }
 
 /// Its answer is text of a model that may have read anything: it goes back as a tool's result only.
@@ -454,6 +514,7 @@ pub(crate) struct Spawned {
     pub other_cli: bool,
     pub held: Held,
     answer_from: usize,
+    watch: Option<Watch>,
 }
 
 impl Spawned {
@@ -464,6 +525,17 @@ impl Spawned {
             other_cli,
             held: Held::default(),
             answer_from: 0,
+            watch: None,
+        }
+    }
+
+    pub(crate) fn begins(&mut self, app: &Arc<App>, reply: NodeId) {
+        self.watch = Some(Watch::helper(app, self.agent.id, reply));
+    }
+
+    pub(crate) fn gave_a_sign(&self) {
+        if let Some(watch) = &self.watch {
+            watch.gave_a_sign();
         }
     }
 
@@ -519,10 +591,66 @@ impl Spawned {
                 true => Told::Everyone,
                 false => Told::Workspace,
             };
-            tell(app, &now, told);
+            match now.status {
+                AgentStatus::Running => tell(app, &now, told),
+                _ => {
+                    drop(self.watch.take());
+                    end(app, &now, reply.id, told);
+                }
+            }
             self.agent = now;
         }
     }
+}
+
+fn end(app: &App, helper: &Agent, reply: NodeId, told: Told) {
+    let _order = app.clear_changes();
+    let head = waits_for_its_end(app, helper, reply).unwrap_or_else(|e| {
+        let (id, why) = (helper.id, e.message);
+        eprintln!("clerse-daemon: nobody is told that agent {id} ended: {why}");
+        None
+    });
+    let Some(head) = head else {
+        return tell(app, helper, told);
+    };
+    let text = end_in_words(helper);
+    let note = NewMessage::note(head, About::HelperDone(helper.id), &text);
+    tell_saved(app, helper.id, app.store.end_helper(helper, &note), told);
+    inbox::has_note(app, head);
+}
+
+fn waits_for_its_end(app: &App, helper: &Agent, reply: NodeId) -> Result<Option<NodeId>, RpcError> {
+    if app.is_helper_told_to_end(reply) {
+        return Ok(None);
+    }
+    let head = mode::window_head(&app.store, helper.parent_node_id)?;
+    Ok(is_owed(app, head, helper)?.then_some(head))
+}
+
+pub(crate) fn silence_in_words(
+    app: &App,
+    id: AgentId,
+    silence: Silence,
+) -> Result<Option<(NodeId, String)>, RpcError> {
+    let helper = app.store.agent(id).map_err(internal)?;
+    let in_words = |helper: Agent| {
+        let note = start_helper_note(id, &helper.description, MAX_NAME, HelperState::Silent);
+        let minutes = silence.minutes();
+        let text =
+            format!("{note} for at least {minutes} minutes. Call {RESULT} to see what it does.");
+        (helper.parent_node_id, text)
+    };
+    Ok(helper.map(in_words))
+}
+
+fn end_in_words(helper: &Agent) -> String {
+    let state = match helper.status {
+        AgentStatus::Done => HelperState::Done,
+        AgentStatus::Failed => HelperState::Failed,
+        AgentStatus::Stopped | AgentStatus::Running | AgentStatus::Unknown => HelperState::Stopped,
+    };
+    let note = start_helper_note(helper.id, &helper.description, MAX_NAME, state);
+    format!("{note}. Call {RESULT} for its answer.")
 }
 
 enum Told {
@@ -531,12 +659,40 @@ enum Told {
 }
 
 fn tell(app: &App, agent: &Agent, told: Told) {
-    match app.store.save_agent(agent, None) {
-        Ok(agent) => match told {
-            Told::Workspace => app.emit(agent.project_id, Event::AgentUpdated { agent }),
-            Told::Everyone => app.emit_to_all(Event::AgentUpdated { agent }),
-        },
-        Err(e) => eprintln!("clerse-daemon: could not save agent {}: {e}", agent.id),
+    tell_saved(app, agent.id, app.store.save_agent(agent, None), told);
+}
+
+fn tell_saved(app: &App, id: AgentId, saved: DbResult<Agent>, told: Told) {
+    match saved {
+        Ok(agent) => app.quiet.tell_with(Runs::Helper(id), |quiet_since| {
+            let (project, agent) = (
+                agent.project_id,
+                Agent {
+                    quiet_since,
+                    ..agent
+                },
+            );
+            match told {
+                Told::Workspace => app.emit(project, Event::AgentUpdated { agent }),
+                Told::Everyone => app.emit_to_all(Event::AgentUpdated { agent }),
+            }
+        }),
+        Err(e) => eprintln!("clerse-daemon: could not save agent {id}: {e}"),
+    }
+}
+
+pub(crate) fn tell_quiet(app: &App, id: AgentId, quiet_since: Option<i64>) {
+    match app.store.agent(id) {
+        Ok(Some(agent)) => {
+            let project = agent.project_id;
+            let agent = Agent {
+                quiet_since,
+                ..agent
+            };
+            app.emit(project, Event::AgentUpdated { agent });
+        }
+        Ok(None) => {}
+        Err(e) => eprintln!("clerse-daemon: could not read agent {id}: {e}"),
     }
 }
 
@@ -612,8 +768,9 @@ fn stuck(tools: &[ToolCall]) -> Option<String> {
 pub(crate) mod tests {
     use super::*;
     use crate::drivers::{Folders, Purpose};
-    use crate::features::agent_tools::{Caller, Offer, SEND, SPAWN, Tools};
+    use crate::features::agent_tools::{Caller, LIST, Offer, READ, SEND, SPAWN, Tools};
     use crate::features::folder::Folder;
+    use clerse_protocol::Driver;
 
     pub(crate) fn setup() -> Setup {
         Setup {
@@ -663,6 +820,44 @@ pub(crate) mod tests {
         app.store.hide_table("agents", false);
         let kept = app.store.agent(agent.id).unwrap().unwrap();
         assert_eq!(kept.status, AgentStatus::Done);
+    }
+
+    #[tokio::test]
+    async fn only_a_reply_that_goes_on_is_given_a_result() {
+        for ends in ["goes on", "is stopped", "is ending", "is gone"] {
+            let dir = tempfile::tempdir().unwrap();
+            let store = crate::data::store::Store::open(&dir.path().join("t.db")).unwrap();
+            let project = store.add_project("/p", "p").unwrap().id;
+            let content = clerse_protocol::NodeContent::default;
+            let (role, done) = (Role::Assistant, NodeStatus::Done);
+            let parent = store.insert_node(project, None, role, done, content());
+            let parent = parent.unwrap().id;
+            let helper = Agent {
+                account_id: Some(1),
+                ..Agent::started(project, parent, "a", 1)
+            };
+            let (helper, _, mut run) = store.insert_agent(&helper, content(), content()).unwrap();
+            let app = App::for_test(store);
+            run.status = done;
+            Spawned::new(helper.clone(), false).follow(&app, &run, Path::new("/p"));
+            let calls = Calls::default();
+            calls.begin(parent, &setup());
+            let slot = app.claim_turn(None, 1).unwrap();
+            slot.writes(parent);
+            slot.starts_agents();
+            match ends {
+                "is stopped" => assert!(app.cancel_turn_of(parent)),
+                "is ending" => app.close_starts(parent),
+                "is gone" => drop(slot),
+                _ => {}
+            }
+            let said = wait(&app, &calls, &json!({})).await;
+            let had = app.store.given_to(&helper).unwrap().unwrap();
+            match ends {
+                "goes on" => assert_eq!((said.is_ok(), had), (true, vec![parent])),
+                _ => assert_eq!((said, had), (Err(REPLY_OVER.into()), vec![]), "{ends}"),
+            }
+        }
     }
 
     #[tokio::test]
@@ -738,7 +933,7 @@ pub(crate) mod tests {
         let (app, calls) = (App::for_test(store), Arc::<Calls>::default());
         calls.begin(7, &setup());
         let input = json!({"name": "n", "task": "count"});
-        let caller = Arc::new(Caller::Chat(calls.clone()));
+        let caller = Arc::new(Caller::Chat(Driver::Claude, calls.clone()));
         let offer = Offer {
             app: app.clone(),
             caller,
@@ -848,6 +1043,77 @@ pub(crate) mod tests {
                 }
             };
             assert_eq!(taken_while(&calls, ends).await, (None, 5), "{next_begins}");
+        }
+    }
+
+    #[tokio::test(start_paused = true)]
+    async fn a_call_waits_for_its_own_line_before_it_takes_one_with_the_same_words() {
+        let calls = Calls::default();
+        calls.begin(7, &setup());
+        let to = |chat: i64| json!({"to": chat, "text": "is it done?"});
+        calls.made("three", SEND, &to(3));
+        let late = async {
+            pass(1).await;
+            calls.made("two", SEND, &to(2));
+        };
+        let two = to(2);
+        let (made, ()) = tokio::join!(calls.take(SEND, &two), late);
+        assert_eq!(made.unwrap().call, "two");
+        assert_eq!(calls.take(SEND, &to(3)).await.unwrap().call, "three");
+    }
+
+    #[tokio::test(start_paused = true)]
+    async fn a_look_at_chats_is_known_by_the_chat_it_names() {
+        let calls = Calls::default();
+        calls.begin(7, &setup());
+        let read = |chat: Value| json!({"chat": chat});
+        let on = json!({"chat": 2, "before": 9});
+        calls.made("two", READ, &on);
+        calls.made("three", READ, &read(json!(3)));
+        calls.made("word", READ, &read(json!("3")));
+        calls.made("list", LIST, &json!({}));
+        let since = Instant::now();
+        for (tool, input, call) in [
+            (READ, read(json!(3)), "three"),
+            (READ, read(json!("3")), "word"),
+            (READ, on.clone(), "two"),
+            (LIST, Value::Null, "list"),
+        ] {
+            assert_eq!(calls.take(tool, &input).await.unwrap().call, call);
+        }
+        assert_eq!(since.elapsed(), Duration::ZERO, "none waits");
+        assert!(calls.take(LIST, &json!({})).await.is_err(), "each once");
+
+        for shown in [read(json!(2)), json!({"chat": 4, "before": 9})] {
+            calls.made("other", READ, &on);
+            calls.asked("other", shown, None);
+            calls.answered("other", true);
+            let why = calls.take(READ, &on).await.err().unwrap();
+            assert!(why.contains("something else"), "{why}");
+        }
+    }
+
+    #[tokio::test(start_paused = true)]
+    async fn a_call_that_is_told_again_counts_once_with_its_last_input() {
+        let calls = Calls::default();
+        calls.begin(7, &setup());
+        let whole = json!({"to": 2, "text": "is it done?"});
+        calls.made("a", SEND, &json!({"to": 2}));
+        calls.made_with("a", SEND, &whole);
+        assert_eq!(calls.take(SEND, &whole).await.unwrap().input, whole);
+        calls.made_with("a", SEND, &whole);
+        assert!(calls.take(SEND, &whole).await.is_err(), "it was taken");
+        for (id, denied) in [("b", true), ("c", false)] {
+            calls.made(id, SEND, &json!({"to": 2}));
+            match denied {
+                true => {
+                    calls.asked(id, whole.clone(), None);
+                    calls.answered(id, false);
+                }
+                false => calls.ended(id),
+            }
+            calls.made_with(id, SEND, &whole);
+            assert!(calls.take(SEND, &whole).await.is_err(), "it is over");
         }
     }
 

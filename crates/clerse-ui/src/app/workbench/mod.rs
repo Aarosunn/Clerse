@@ -36,15 +36,20 @@ use crate::chat::window::{EventHandler, ThreadWindow, WinEvent};
 use crate::derive::{EMPTY_WIN, derive};
 use crate::state::elsewhere::Elsewhere;
 use crate::state::shells::ShellAnswer;
-use crate::state::{Mode, Model, View};
+use crate::state::{GUARD_LOOK_MS, Mode, Model, View};
 pub(crate) use about::{AboutEdit, AboutEnd};
 
+#[cfg(test)]
+thread_local! {
+    pub(crate) static GLIDES: std::cell::Cell<bool> = const { std::cell::Cell::new(false) };
+}
+
 pub(crate) fn glide_ms(ms: u64) -> f64 {
-    if cfg!(test) || motion::disabled() {
-        0.
-    } else {
-        ms as f64
+    #[cfg(test)]
+    if !GLIDES.get() {
+        return 0.;
     }
+    if motion::disabled() { 0. } else { ms as f64 }
 }
 
 pub enum Source {
@@ -121,6 +126,7 @@ pub struct Workbench {
     files_in_reading: Vec<Rc<text_box::Reading>>,
     pub(crate) newest_drop: u64,
     pub(crate) refused_drop: Option<crate::chat::RefusedDrop>,
+    sends_after_look: Option<held::SendsAfterLook>,
     pub(crate) left: HashMap<clerse_protocol::ProjectId, Left>,
     pub(crate) kept: unsent::Kept,
     pub(crate) history: HashMap<WinId, crate::chat::SentHistory>,
@@ -134,8 +140,10 @@ pub struct Workbench {
     pub(crate) win_hold: Option<crate::canvas::drag::Hold>,
     pub(crate) room: crate::canvas::room::Room,
     pub(crate) suppress_head_click: bool,
-    from_hub: bool,
+    pub(crate) came_by_click: bool,
     pub(crate) cam_pending: Option<(f32, f32, f32)>,
+    pub(crate) camera_by_places: Option<((f32, f32), f32)>,
+    pub(crate) chat_glides_home: bool,
     pub(crate) switcher: Option<usize>,
     pub(crate) switcher_closed: Vec<crate::state::away::AwayChat>,
     pub(crate) switcher_keyed: bool,
@@ -159,12 +167,16 @@ pub struct Workbench {
     keys_at: Option<(keys_at::Field, bool)>,
     pub(crate) slash: crate::chat::slash::SlashMenu,
     pub(crate) slash_rows_cache: Option<SlashRowsCache>,
+    pub(crate) wipe_picked: HashSet<WinId>,
     pub(crate) map_drag: Option<chrome::MapProjection>,
+    pub(crate) map_press: Option<Point<Pixels>>,
+    pub(crate) see_all: Option<crate::canvas::see_all::SeeAll>,
     pub(crate) glide: Option<Glide>,
     pub(crate) sections_move: bool,
     pub(crate) zooming: Option<gpui::Task<()>>,
-    pub(crate) section_fit: Option<(Rect, bool)>,
-    pub(crate) new_chat_at: Option<Rect>,
+    pub(crate) section_fit: Option<crate::canvas::fit::SectionFit>,
+    pub(crate) goes_to: Option<WinId>,
+    pub(crate) brought_by_card: Option<WinId>,
     pub(crate) keep_camera: bool,
     pub(crate) motion: crate::canvas::motion::Motion,
     pub(crate) stream: Stream,
@@ -184,16 +196,19 @@ pub struct Workbench {
     _guard_keys: gpui::Subscription,
     pub(crate) note_timer: Option<Task<()>>,
     pub(crate) thumbs: Vec<crate::chat::thumbs::Thumb>,
+    pub(crate) open_text: Option<crate::chat::thumbs::OpenText>,
     pub(crate) pictures: Entity<crate::chat::pictures::SentPictures>,
     pub(crate) files_timer: Option<Task<()>>,
     pub(crate) focus_note: Option<WinId>,
     pub(crate) btw: crate::btw::Btw,
     pub(crate) views: crate::popups::ViewsPopup,
     pub(crate) side_list: crate::popups::SideList,
+    pub(crate) remote: crate::popups::RemotePopup,
+    later: schedules::LaterMenu,
     pub(crate) tools: crate::popups::ToolsPopup,
     pub(crate) pending_flash: Option<PendingFlash>,
     pub(crate) radial: crate::popups::radial::Radial,
-    pub(crate) link: crate::popups::LinkPopup,
+    pub(crate) words: crate::popups::WordsPopup,
     pub(crate) folder_picker: fn() -> Result<Option<String>, String>,
     pub(crate) expanded: Option<crate::canvas::expand::Expand>,
     pub(crate) expand_on_open: bool,
@@ -201,6 +216,7 @@ pub struct Workbench {
     pub(crate) side_view: Option<crate::popups::Slide>,
     pub(crate) side_rows:
         HashMap<crate::state::side_windows::SideKey, clerse_theme::components::TabRowPlace>,
+    pub(crate) kept_talk: crate::chat::window::KeptTalk,
     pub(crate) side_opened: Option<crate::state::side_windows::SideKey>,
     pub(crate) left_slide: Option<crate::popups::Slide>,
     pub(crate) in_front: bool,
@@ -257,6 +273,7 @@ impl Workbench {
         model.load_prefs(super::prefs::path());
         model.system_tz = true;
         model.tz = crate::hub::live::when::Tz::system();
+        model.habits = super::later::Habits::system();
         let mut this = Self::with_model(model, window, cx);
         this._tasks.extend([
             connection::run_connection(window, cx),
@@ -320,6 +337,7 @@ impl Workbench {
             views_lit: false,
             zoom_percent: 100,
             inbox: 0,
+            numbers: vec![],
             minimap: false,
             sample_data: false,
             focus: false,
@@ -356,10 +374,16 @@ impl Workbench {
         .detach();
         cx.subscribe(&input, |t, input, e: &NoteEvent, cx| {
             let some = !input.read(cx).text().is_empty();
+            if matches!(e, NoteEvent::Edited) {
+                t.unsay_later(cx);
+            }
             if matches!(e, NoteEvent::Edited)
                 && let Some(l) = t.live_mut()
             {
                 l.ask_elsewhere(|e, now| e.typed(some, now));
+                if l.model.typing_brings_sign_back() {
+                    t.sync(cx);
+                }
             }
         })
         .detach();
@@ -415,6 +439,8 @@ impl Workbench {
                 t.carry_home(cx);
             } else if let Some(l) = t.live_mut() {
                 l.ask_elsewhere(Elsewhere::ask);
+                l.ask_for_copies();
+                cx.notify();
             }
         })
         .detach();
@@ -449,6 +475,7 @@ impl Workbench {
             files_in_reading: vec![],
             newest_drop: 0,
             refused_drop: None,
+            sends_after_look: None,
             left: HashMap::new(),
             kept: Default::default(),
             history: HashMap::new(),
@@ -460,8 +487,10 @@ impl Workbench {
             win_hold: None,
             room: Default::default(),
             suppress_head_click: false,
-            from_hub: false,
+            came_by_click: false,
             cam_pending: None,
+            camera_by_places: None,
+            chat_glides_home: false,
             switcher: None,
             switcher_closed: vec![],
             switcher_keyed: false,
@@ -492,12 +521,16 @@ impl Workbench {
             keys_at: None,
             slash: Default::default(),
             slash_rows_cache: None,
+            wipe_picked: HashSet::new(),
             map_drag: None,
+            map_press: None,
+            see_all: None,
             glide: None,
             sections_move: false,
             zooming: None,
             section_fit: None,
-            new_chat_at: None,
+            goes_to: None,
+            brought_by_card: None,
             keep_camera: false,
             motion: Default::default(),
             stream: Stream::default(),
@@ -517,21 +550,25 @@ impl Workbench {
             _guard_keys: Self::guard_hears_keys_before_bindings(cx),
             note_timer: None,
             thumbs: vec![],
+            open_text: None,
             pictures,
             files_timer: None,
             focus_note: None,
             btw: Default::default(),
             views: Default::default(),
             side_list: Default::default(),
+            remote: Default::default(),
+            later: Default::default(),
             tools: Default::default(),
             pending_flash: None,
             radial: Default::default(),
-            link: Default::default(),
+            words: Default::default(),
             folder_picker: crate::hub::picker::pick_with_yazi,
             expanded: None,
             left_slide: None,
             side_view: None,
             side_rows: HashMap::new(),
+            kept_talk: Default::default(),
             side_opened: None,
             expand_on_open: false,
             sides_on_open: false,
@@ -576,10 +613,17 @@ impl Workbench {
         said: impl IntoIterator<Item = crate::app::client::Incoming>,
     ) {
         self.adopt_focus(window, cx);
-        if let Some(l) = self.live_mut() {
-            said.into_iter().for_each(|msg| l.on_incoming(msg));
-            self.pump_queue(cx);
-            self.follow_model(window, cx);
+        if self.live_ref().is_none() {
+            return;
+        }
+        let mut goes = None;
+        for msg in said {
+            goes = self.hear_one(msg).or(goes);
+        }
+        self.pump_queue(cx);
+        self.follow_model(window, cx);
+        if let Some(waited) = goes {
+            self.send_if_unchanged(waited, window, cx);
         }
     }
 
@@ -592,6 +636,7 @@ impl Workbench {
 pub(crate) struct Left {
     pub(crate) picks: crate::app::ui_state::Picks,
     pub(crate) new_chat: crate::chat::queue::Message,
+    pub(crate) wipe_picked: bool,
     edit: Option<attempts::MsgEdit>,
 }
 
@@ -614,6 +659,7 @@ mod attempts;
 mod clicks;
 mod describing;
 mod held;
+mod inbox;
 mod jump;
 mod keys_at;
 pub(crate) use jump::{FlashAt, PendingFlash};
@@ -622,6 +668,7 @@ mod parts;
 mod release;
 mod rename;
 mod routing;
+mod schedules;
 mod side;
 mod sync;
 mod text_box;
@@ -661,7 +708,7 @@ impl Workbench {
         cx.spawn(async move |this, cx| {
             loop {
                 cx.background_executor()
-                    .timer(crate::chat::live::GUARD_LOOK)
+                    .timer(std::time::Duration::from_millis(GUARD_LOOK_MS))
                     .await;
                 let blocked = this.update(cx, |t, cx| {
                     t.guard_watched = t.live_mut().is_some_and(Live::watch_guard);
@@ -680,10 +727,11 @@ impl Workbench {
 
     fn guard_hears_keys_before_bindings(cx: &mut Context<Self>) -> gpui::Subscription {
         let wb = cx.entity().downgrade();
-        cx.intercept_keystrokes(move |_, _, cx| {
-            wb.update(cx, |t, _| {
+        cx.intercept_keystrokes(move |e, window, cx| {
+            wb.update(cx, |t, cx| {
+                let at_the_card = t.on_canvas() && !t.typing_or_modal(window, cx);
                 if let Some(l) = t.live_mut() {
-                    l.key_pressed();
+                    l.key_pressed(&e.keystroke, at_the_card);
                 }
             })
             .ok();
@@ -697,6 +745,7 @@ impl Render for Workbench {
             || self.fixture_stats.is_some())
         .then(std::time::Instant::now);
         self.make_room(window);
+        self.view_is(window);
         self.refresh(cx);
         if self.live_ref().is_some_and(|l| l.model.keys_to_box) {
             self.follow_model(window, cx);
@@ -713,6 +762,7 @@ impl Render for Workbench {
         }
         self.sync_views_popup(cx);
         self.sync_side_list(cx);
+        self.sync_remote(cx);
         self.sync_btw_panel(cx);
         self.sync_tools_panel();
         self.sync_side_view();
@@ -876,61 +926,11 @@ impl Render for Workbench {
                 }),
             )
             .capture_any_mouse_down(cx.listener(|t, e: &MouseDownEvent, w, cx| {
-                if !t.on_canvas() {
-                    t.cancel_hold();
-                    t.space_held = false;
-                }
-                t.suppress_head_click = false;
-                if e.button == MouseButton::Left {
-                    t.carry_home(cx);
-                }
-                if e.button == MouseButton::Left && t.end_hold() != HoldEnd::None {
-                    cx.notify();
-                }
-                if t.renaming
-                    .as_ref()
-                    .is_some_and(|f| !t.in_rename_box(&f.input, e.position, w, cx))
-                {
-                    t.save_rename(w, cx);
-                }
-                if t.about_edit
-                    .as_ref()
-                    .is_some_and(|f| !f.editor.read(cx).on_screen(w).contains(&e.position))
-                {
-                    w.focus(&t.focus, cx);
-                }
-            }))
-            .capture_any_mouse_down(cx.listener(|t, e: &MouseDownEvent, w, cx| {
-                if e.button == MouseButton::Left
-                    && (e.modifiers.shift || t.space_held)
-                    && t.on_canvas()
-                    && t.pan_zone(e.position, w)
-                    && !t.input.read(cx).on_screen(w).contains(&e.position)
-                    && !t.path_input.read(cx).on_screen(w).contains(&e.position)
-                    && !t
-                        .renaming
-                        .as_ref()
-                        .is_some_and(|f| t.in_rename_box(&f.input, e.position, w, cx))
-                    && !t.in_note_editor(e.position, w, cx)
-                    && !t
-                        .about_edit
-                        .as_ref()
-                        .is_some_and(|f| f.editor.read(cx).on_screen(w).contains(&e.position))
-                {
-                    t.key_pan.cancel();
-                    t.drag = Some(e.position);
-                    t.grabbed = true;
-                    cx.stop_propagation();
-                    cx.notify();
-                }
+                t.press_begins(e.button, e.position, e.modifiers, w, cx);
             }))
             .on_mouse_down(
                 MouseButton::Middle,
-                cx.listener(|t, e: &MouseDownEvent, _, cx| {
-                    t.key_pan.cancel();
-                    t.mid_drag = Some(e.position);
-                    cx.notify();
-                }),
+                cx.listener(|t, e: &MouseDownEvent, _, cx| t.middle_pressed(e.position, cx)),
             )
             .on_mouse_move(cx.listener(|t, e: &MouseMoveEvent, w, cx| {
                 if !t.pointer_holds() {
@@ -943,7 +943,7 @@ impl Render for Workbench {
             .children(adding.then(|| self.add_project_overlay(win_h)))
             .children(help.then(|| self.help_overlay(cx)))
             .children(self.shell_ask_overlay(win_h, cx))
-            .children(self.link_card(cx))
+            .children(self.words_popup(cx))
             .children(splash)
             .children(hold_cursor)
             .child(release::anywhere(cx));

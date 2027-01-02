@@ -158,6 +158,7 @@ const DEV: &[&str] = &[
     "picker-accounts",
     "sent-files",
     "canvas-panes",
+    "terminal-card",
 ];
 
 const MENU: &[&str] = &[
@@ -223,7 +224,9 @@ const MENU: &[&str] = &[
     "hub-settings-cost-empty",
     "hub-settings-cost-tokens",
     "hub-settings-replies",
+    "hub-settings-debug",
     "hub-settings-rules",
+    "hub-settings-agents",
 ];
 
 const GALLERY: [&str; 5] = [
@@ -404,6 +407,7 @@ fn splash() -> Scene {
         views_lit: false,
         zoom_percent: 100,
         inbox: 0,
+        numbers: vec![],
         minimap: true,
         sample_data: false,
         focus: false,
@@ -446,6 +450,7 @@ pub mod sections;
 use sections::*;
 pub mod shells;
 pub mod sides;
+pub mod terminal;
 mod views;
 
 #[cfg(test)]

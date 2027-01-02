@@ -1367,6 +1367,59 @@ fn a_linked_figure_counts_once_its_text_is_no_more_what_the_reply_says() {
 }
 
 #[test]
+fn a_file_docked_in_the_chat_that_read_it_counts_once_its_text_was_changed() {
+    let dir = tempfile::tempdir().unwrap();
+    let path = dir.path().join("a.md");
+    let mut m = model();
+    let read = &mut m.nodes[1].content.tools[0];
+    read.input = json!({"file_path": path});
+    (read.result, read.has_more) = (Some("1\tabcd".into()), true);
+    let mut v = view_of(5, item_for_tool(&m.nodes[1], 0).unwrap());
+    v.linked_id = Some(1);
+    m.apply(Event::ViewUpdated { view: v.clone() });
+    let shows = |m: &mut Model, text: &str| {
+        std::fs::write(&path, text).unwrap();
+        let looks = m.docked_files_to_read().into_iter();
+        let reads = looks.filter_map(docked::Look::read).collect();
+        m.docked_files_read(reads);
+    };
+    let ask = Call::ToolOutput {
+        node_id: 2,
+        tool_use_id: "a".into(),
+    };
+    assert_eq!(m.outputs_shown(&[]), std::slice::from_ref(&ask));
+    m.on_response(&ask, Ok(json!({"text": "1\tabcd\n2\tefg"})));
+    shows(&mut m, "abcd\nefg");
+    assert_eq!(meter(&m, 1, 2), 0, "the reply read it");
+    shows(&mut m, "abcd\nefgh");
+    assert_eq!(meter(&m, 1, 2), 15, "changed behind the first part");
+
+    (v.item.text, v.item.tool_use_id) = (Some("abcd\nefgh".into()), None);
+    m.apply(Event::ViewUpdated { view: v });
+    assert_eq!(meter(&m, 1, 2), 15, "stored, but not sent");
+    let copy = |size| AttachmentRef {
+        id: 1,
+        kind: clerse_protocol::AttachmentKind::File,
+        name: "a.md".into(),
+        media_type: None,
+        size,
+        view_id: Some(5),
+    };
+    m.nodes[0].content.attachments = vec![copy(9)];
+    assert_eq!(meter(&m, 1, 2), 15, "sent before the reply read it");
+
+    let mut next = [m.nodes[0].clone(), m.nodes[1].clone()];
+    (next[0].id, next[0].parent_id) = (3, Some(2));
+    (next[1].id, next[1].parent_id) = (4, Some(3));
+    for node in next {
+        m.apply(Event::NodeCreated { node });
+    }
+    assert_eq!(meter(&m, 1, 4), 0, "sent");
+    shows(&mut m, "abcd\nefg");
+    assert_eq!(meter(&m, 1, 4), 14, "changed back");
+}
+
+#[test]
 fn a_card_keeps_its_content_when_its_branch_is_deleted() {
     let mut m = model();
     let edit = |id: &str, old: &str, new: &str| ToolCall {

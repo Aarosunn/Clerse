@@ -25,7 +25,7 @@ pub struct Cell {
     pub(crate) covered: Option<Rc<Covered>>,
 }
 
-#[derive(Debug, PartialEq, Eq)]
+#[derive(Clone, Debug, PartialEq, Eq)]
 pub(crate) struct Covered {
     cells: Vec<Cell>,
     typed: Vec<char>,
@@ -123,6 +123,9 @@ impl Doc {
                     at += 1;
                 }
             }
+        }
+        for run in doc.runs_between_dollars().into_iter().rev() {
+            doc.cover_between_dollars(run);
         }
         doc
     }
@@ -327,8 +330,17 @@ impl Doc {
 
     pub(crate) fn put_in(&mut self, at: usize, mut other: Self) {
         let ids = self.ids;
-        let maths = other.cells.iter_mut().filter_map(|c| c.math.as_mut());
-        maths.for_each(|id| *id += ids);
+        let move_id = |cell: &mut Cell| {
+            if let Some(id) = &mut cell.math {
+                *id += ids;
+            }
+        };
+        for cell in &mut other.cells {
+            move_id(cell);
+            if let Some(covered) = &mut cell.covered {
+                Rc::make_mut(covered).cells.iter_mut().for_each(move_id);
+            }
+        }
         self.ids += other.ids;
         self.cells.splice(at..at, other.cells);
     }
@@ -435,12 +447,49 @@ impl Doc {
     }
 
     pub(crate) fn dollars(&self) -> Vec<Range<usize>> {
-        let chars = self.chars();
-        dollar_spans(&chars, &code_spans(&chars))
+        let spans = |chars: &[char]| dollar_spans(chars, &code_spans(chars));
+        self.spans_with_breaks(self.chars(), spans)
+    }
+
+    pub(crate) fn runs_between_dollars(&self) -> Vec<Range<usize>> {
+        let mut runs = self.runs();
+        if !runs.is_empty() {
+            let dollars = self.dollars();
+            runs.retain(|run| touches(&dollars, run));
+        }
+        runs
     }
 
     pub(crate) fn literal(&self) -> Vec<Range<usize>> {
-        literal_spans(&self.chars())
+        self.spans_with_breaks(self.chars(), literal_spans)
+    }
+
+    fn spans_with_breaks(
+        &self,
+        chars: Vec<char>,
+        spans: impl Fn(&[char]) -> Vec<Range<usize>>,
+    ) -> Vec<Range<usize>> {
+        let mut broken = if chars.contains(&'$') {
+            self.runs()
+        } else {
+            vec![]
+        };
+        broken.retain(|run| self.between_dollars(run).contains('\n'));
+        if broken.is_empty() {
+            return spans(&chars);
+        }
+        let (mut shown, mut places, mut from) = (vec![], vec![], 0);
+        for Range { start, .. } in broken {
+            shown.extend_from_slice(&chars[from..start]);
+            shown.extend([FORMULA, '\n']);
+            places.extend(from..start);
+            places.extend([start, start]);
+            from = start;
+        }
+        shown.extend_from_slice(&chars[from..]);
+        places.extend(from..=chars.len());
+        let to_cells = |span: Range<usize>| places[span.start]..places[span.end];
+        spans(&shown).into_iter().map(to_cells).collect()
     }
 
     pub(crate) fn chars(&self) -> Vec<char> {
@@ -499,9 +548,13 @@ impl Doc {
         self.cover(run, &letters)
     }
 
+    fn between_dollars(&self, run: &Range<usize>) -> String {
+        let written = self.written(run).map(String::from);
+        written.unwrap_or_else(|| self.spelled(run.clone()))
+    }
+
     pub(crate) fn cover_between_dollars(&mut self, run: Range<usize>) -> usize {
-        let written = self.written(&run).map(String::from);
-        let code = written.unwrap_or_else(|| self.spelled(run.clone()));
+        let code = self.between_dollars(&run);
         self.cover(run, &code)
     }
 

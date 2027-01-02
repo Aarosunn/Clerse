@@ -1,19 +1,19 @@
 //! The card that asks about what a folder brings along for Claude (ADR 0032) or Antigravity (ADR
 //! 0035).
 
-use clerse_protocol::{Driver, FolderItem, FolderItemKind, FolderSettings};
+use clerse_protocol::{Driver, FolderItem, FolderItemKind, FolderSettings, folder_names};
 
 use super::FolderWait;
 use super::items::{plain_line, plain_text};
 use crate::canvas::scene::{FolderCard, FolderPart};
+use crate::state::tildify;
 
-const FOLDER_TITLE: &str = "This folder has its own Claude settings";
-
-pub(crate) fn folder_title(driver: Driver) -> &'static str {
-    match driver {
-        Driver::Antigravity => "This folder has files that Antigravity reads by itself",
-        Driver::Claude | Driver::Codex | Driver::Unknown => FOLDER_TITLE,
-    }
+pub(crate) fn folder_title(folder: &str, driver: Driver) -> String {
+    let brings = match driver {
+        Driver::Antigravity => "files that Antigravity reads by itself",
+        Driver::Claude | Driver::Codex | Driver::Unknown => "its own Claude settings",
+    };
+    format!("{folder} has {brings}")
 }
 
 const FOLDER_NOTE: &str = "No keeps CLAUDE.md, and leaves out the folder's hooks, MCP servers, \
@@ -57,7 +57,7 @@ pub(super) fn folder_note(driver: Driver, waits: FolderWait, has_home: bool) -> 
 pub(crate) const FOLDERS_LINE: &str = "Hooks, MCP servers, permission rules (allow, ask, deny), \
     variables, skills and commands a folder brings along. Counts from the next message on.";
 
-pub(crate) fn folder_card(path: &str, f: &FolderSettings) -> FolderCard {
+pub(crate) fn folder_card(path: &str, home: Option<&str>, f: &FolderSettings) -> FolderCard {
     use FolderItemKind::*;
     let of = |kind: FolderItemKind| f.found.iter().filter(move |i| i.kind == kind);
     let part = |what: &str, i: &FolderItem| FolderPart {
@@ -129,9 +129,12 @@ pub(crate) fn folder_card(path: &str, f: &FolderSettings) -> FolderCard {
             !f.problems.is_empty(),
         ),
     };
+    let name = folder_names(&[path]).concat();
     FolderCard {
         driver: f.driver,
         path: path.to_owned().into(),
+        title: plain_line(&folder_title(&name, f.driver)).into(),
+        shown_path: plain_line(&tildify(path, home)).into(),
         parts,
         question: question.into(),
         seen: f.seen.clone().into(),
@@ -189,6 +192,7 @@ mod tests {
     fn card(found: Vec<FolderItem>, problems: &[&str]) -> FolderCard {
         folder_card(
             "/r",
+            None,
             &FolderSettings {
                 project_id: 1,
                 path: None,
@@ -285,6 +289,7 @@ mod tests {
     fn a_card_that_asks_again_says_first_which_file_changed() {
         let c = folder_card(
             "/r",
+            None,
             &FolderSettings {
                 project_id: 1,
                 path: None,
@@ -334,6 +339,7 @@ mod tests {
             });
             let c = folder_card(
                 "/r",
+                None,
                 &FolderSettings {
                     project_id: 1,
                     path: None,

@@ -61,13 +61,19 @@ pub struct RailShows {
     pub offline: bool,
     pub logo_turn: u64,
     pub drawer: Drawer,
+    pub chats: Vec<ui::RailChat>,
+    pub popup_at: ui::RailPopupAt,
+    pub covered: bool,
     pub live: bool,
 }
 
 pub fn rail(s: &RailShows, on: &WeakEntity<Workbench>, _: &mut Window, _: &mut App) -> AnyElement {
     let rail = ui::rail((s.inbox > 0).then_some(s.inbox))
         .disconnected(s.offline)
-        .logo_turn(s.logo_turn);
+        .logo_turn(s.logo_turn)
+        .chats(s.chats.clone())
+        .popup_at(s.popup_at.clone())
+        .covered(s.covered);
     let rail = match s.drawer {
         Drawer::Closed => rail,
         Drawer::Open => {
@@ -85,9 +91,12 @@ pub fn rail(s: &RailShows, on: &WeakEntity<Workbench>, _: &mut Window, _: &mut A
     if !s.live {
         return rail.into_any_element();
     }
-    let on = on.clone();
+    let (on, goes) = (on.clone(), on.clone());
     rail.on_action(move |a, w, cx| {
         on.update(cx, |t, cx| t.rail(a, w, cx)).ok();
+    })
+    .on_chat(move |chat, w, cx| {
+        goes.update(cx, |t, cx| t.go_to_chat(chat, w, cx)).ok();
     })
     .into_any_element()
 }
@@ -253,6 +262,7 @@ pub struct MapHeadShows {
     pub corner: (f32, f32),
     pub open: Option<f32>,
     pub flips: bool,
+    pub see_all: Option<bool>,
 }
 
 pub fn map_head(
@@ -269,13 +279,15 @@ pub fn map_head(
         }
     }));
     let (w, h) = s.open.map_or((MAP_TAB_W, MAP_TAB_H), |w| (w, MAP_H));
-    let head = ui::minimap_header_on(s.open.is_none(), Some(toggle));
+    let see_all = (s.see_all.filter(|_| s.open.is_some()))
+        .map(|is_on| ui::see_all_button(is_on, Rc::new(click(on, Workbench::toggle_see_all))));
+    let head = ui::minimap_header_on(s.open.is_none(), see_all, Some(toggle));
     let place = bottom_popout((right - w, bottom - h, w, h), on);
     match s.open {
         Some(w) => (place.items_start().justify_start())
-            .pt(u(10.))
+            .pt(u(21. - ui::SEE_ALL_H / 2.))
             .pl(u(18.))
-            .child(head.w(u(w - 38.)).h(u(22.))),
+            .child(head.w(u(w - 38.)).h(u(ui::SEE_ALL_H))),
         None => place.child(head.size_full().py(u(11.))),
     }
     .into_any_element()
@@ -302,12 +314,16 @@ pub fn minimap(
         frozen.unwrap_or_else(|| MapProjection::fit(clip, rects.iter().map(|&(_, r)| r), view));
     let by_id: std::collections::HashMap<WinId, &crate::canvas::scene::Win> =
         scene.windows.iter().map(|w| (w.id, w)).collect();
+    let numbered = !scene.numbers.is_empty();
+    let is_chat = |id: WinId| scene.numbers.iter().any(|n| n.id as WinId == id);
     let mark = |&(id, r): &(WinId, Rect)| {
         if by_id.get(&id)?.folded {
             let (x, y, w, _) = proj.to_map(r);
             return Some(MapMark::Lines { x, w, ys: vec![y] });
         }
-        let (tab, state) = if scene.selected == Some(id) {
+        let (tab, state) = if numbered {
+            (TAB_WINDOW, TileState::Behind)
+        } else if scene.selected == Some(id) {
             (TAB_SELECTED, TileState::Active)
         } else {
             (TAB_WINDOW, TileState::InView)
@@ -319,7 +335,32 @@ pub fn minimap(
         };
         Some(MapMark::Tile(proj.to_map(body), state))
     };
-    let marks = rects.iter().filter_map(mark).collect();
+    let marks = (rects.iter().filter(|(id, _)| !is_chat(*id)))
+        .filter_map(mark)
+        .collect();
+    let numbers = scene.numbers.iter().filter_map(|n| {
+        let &(_, r) = rects.iter().find(|(id, _)| *id == n.id as WinId)?;
+        let (press, go, chat) = (on.clone(), on.clone(), n.id);
+        let number = ui::map_number(n, proj.to_map(r))
+            .on_mouse_down(MouseButton::Left, move |e, _, cx| {
+                cx.stop_propagation();
+                press
+                    .update(cx, |t, _| {
+                        (t.map_drag, t.map_press) = (Some(proj), Some(e.position));
+                    })
+                    .ok();
+            })
+            .on_click(move |_, w, cx| {
+                go.update(cx, |t, cx| {
+                    if t.map_press.take().is_some() {
+                        t.go_to_chat(chat, w, cx);
+                    }
+                })
+                .ok();
+            });
+        Some(number)
+    });
+    let numbers: Vec<_> = numbers.collect();
     div()
         .absolute()
         .left(u(clip.x))
@@ -327,7 +368,9 @@ pub fn minimap(
         .w(u(clip.w))
         .h(u(clip.h))
         .overflow_hidden()
-        .child(ui::minimap_marks(marks, proj.to_map(view)))
+        .child(ui::minimap_marks(marks))
+        .children(numbers)
+        .child(ui::minimap_view(proj.to_map(view)))
         .id("minimap")
         .cursor(gpui::CursorStyle::Crosshair)
         .on_mouse_down(MouseButton::Left, move |e, w, cx| {

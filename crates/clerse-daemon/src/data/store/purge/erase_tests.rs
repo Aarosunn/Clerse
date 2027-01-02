@@ -1,12 +1,12 @@
 use super::super::erased_plans::messages_of_chat_sql;
-use super::super::{NewAside, NewAttachment, NewMessage, Starts, Store};
-use super::{Gathered, gather, gather_sql};
+use super::super::{NewAside, NewAttachment, NewMessage, NewSchedule, Starts, Store};
+use super::{THE_CHAT, gather, gather_sql};
 use crate::App;
 use crate::features::views;
 use clerse_protocol::{
     Agent, Attachment, CostReport, ErrorCode, Event, Node, NodeContent, NodeId, NodeStatus, Pause,
     PermissionMode, Role, Shell, ToolCall, ToolOutput, TurnOptions, View, ViewId, ViewItem,
-    ViewKind, ViewState, Writer, WrittenBy,
+    ViewKind, ViewState, When, Writer, WrittenBy,
 };
 use serde_json::{Value, json};
 use std::cell::RefCell;
@@ -14,7 +14,7 @@ use std::collections::BTreeSet;
 use std::path::{Path, PathBuf};
 use std::sync::Arc;
 
-const ERASED: [&str; 16] = [
+const ERASED: [&str; 17] = [
     "agents",
     "asides",
     "attachments",
@@ -27,12 +27,13 @@ const ERASED: [&str; 16] = [
     "plans",
     "saved_prompt_attachments",
     "saved_prompts",
+    "schedules",
     "settings",
     "shells",
     "tool_outputs",
     "views",
 ];
-const WITHOUT_WORDS_OF_A_CHAT: [&str; 12] = [
+const WITHOUT_WORDS_OF_A_CHAT: [&str; 13] = [
     "accounts",
     "allow_rules",
     "canvas_chats",
@@ -44,6 +45,7 @@ const WITHOUT_WORDS_OF_A_CHAT: [&str; 12] = [
     "window_epochs",
     "wipe_branches",
     "wipe_cards",
+    "wiped_sessions",
     "wipes",
 ];
 
@@ -345,6 +347,11 @@ fn hidden_chat() -> Chat {
     let repos = json!({"chat_id": c.head, "repos": [{"path": repo, "there": true}]});
     c.emit(json!({"event": "chat_repos_updated", "chat": repos}));
 
+    let copies = json!([{"path": format!("{MARK}neverstored"), "chats": []}]);
+    c.emit(json!({
+        "event": "copies_updated", "project_id": project, "read_at": 1, "copies": copies,
+    }));
+
     let mut head = c.store().get_node(c.head).unwrap().unwrap();
     head.content.title = Some(c.word("title"));
     head.content.description = Some(c.word("description"));
@@ -473,13 +480,23 @@ fn hidden_chat() -> Chat {
                 chat: Some(c.head),
                 reply: None,
             },
+            about: None,
             text: &c.word(place),
             goes_along: attach.is_empty(),
             options: &TurnOptions::default(),
             attach: &attach,
+            schedule: None,
         };
         c.store().add_message(&new).unwrap();
     }
+    let later = NewSchedule {
+        head: c.head,
+        text: &c.word("schedule"),
+        when: &When::Once { at: 1 },
+        zone: None,
+        next_at: 1,
+    };
+    c.store().add_schedule(&later).unwrap();
     let why = c.word("pausederror");
     crate::features::inbox::pause(&c.app, c.head, Pause::Failed, Some(&why)).unwrap();
 
@@ -1427,9 +1444,8 @@ fn finds_attempts_without_reading_every_message(db: &rusqlite::Connection, sql: 
 fn an_erase_gathers_a_chat_without_reading_every_message_for_each_one() {
     let c = hidden_chat();
     let db = c.store().db();
-    let chat = Gathered::Chat(c.head);
-    gather(&db, chat).unwrap();
-    finds_attempts_without_reading_every_message(&db, &gather_sql(chat));
+    gather(&db, THE_CHAT, c.head).unwrap();
+    finds_attempts_without_reading_every_message(&db, &gather_sql(THE_CHAT));
 }
 
 #[test]

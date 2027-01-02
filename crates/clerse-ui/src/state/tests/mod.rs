@@ -20,6 +20,7 @@ mod picked_mode;
 mod repos;
 mod rules;
 mod start;
+mod stopping;
 
 pub(crate) fn node(id: NodeId, parent: Option<NodeId>, role: Role) -> Node {
     Node {
@@ -63,11 +64,13 @@ pub(crate) fn model() -> Model {
         calls,
         vec![
             Call::EventsSubscribe { project_id: 1 },
+            Call::CanvasChats { project_id: 1 },
             Call::NodeList { project_id: 1 },
             Call::AsideList { project_id: 1 },
             Call::ViewList { project_id: 1 },
             Call::CanvasGet { project_id: 1 },
             Call::RepoList { project_id: 1 },
+            Call::CopyList { project_id: 1 },
         ]
     );
     let nodes = vec![
@@ -126,6 +129,7 @@ pub(crate) fn permission(id: &str, tool: &str, input: Value) -> PermissionReques
         description: None,
         decision_reason: None,
         ask_rule: None,
+        opens: None,
         files: vec![],
         details: vec![],
         requested_at: None,

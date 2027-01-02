@@ -280,7 +280,8 @@ fn composer_clicks_send_like_enter_and_ui_only_ones_send_nothing(cx: &mut TestAp
     click_on(cx, "composer-attach");
     click_on(cx, "popover-row-3");
     cx.simulate_keystrokes("escape");
-    assert!(sent(&wb, cx).is_empty(), "the popovers sent nothing");
+    let asks = [Call::MessageInbox { node_id: 1 }];
+    assert_eq!(sent(&wb, cx), asks, "the popovers only ask");
     let win = wb.read_with(cx, |t, _| t.composer_win.unwrap());
     assert_eq!(
         wb.read_with(cx, |t, _| model_label(t, win, "x")),
@@ -1016,12 +1017,15 @@ fn the_attach_menu_arms_a_side_question_that_goes_out_as_aside_ask(cx: &mut Test
     cx.simulate_keystrokes("enter");
     assert_eq!(
         sent(&wb, cx),
-        vec![Call::AsideAsk {
-            node_id: 2,
-            prompt: "why?".into(),
-            view_id: None,
-            formula: None,
-        }]
+        vec![
+            Call::MessageInbox { node_id: 1 },
+            Call::AsideAsk {
+                node_id: 2,
+                prompt: "why?".into(),
+                view_id: None,
+                formula: None,
+            }
+        ]
     );
 }
 
@@ -1037,13 +1041,15 @@ fn the_plus_menu_has_four_rows_new_note_is_linked_and_btw_opens_the_panel(cx: &m
         "popover-row-1",
         "popover-row-2",
         "popover-row-3",
+        "popover-row-4",
     ] {
         assert!(cx.debug_bounds(row).is_some(), "{row}");
     }
-    assert!(cx.debug_bounds("popover-row-4").is_none());
+    assert!(cx.debug_bounds("popover-row-5").is_none());
     click_on(cx, "popover-row-2");
     let calls = sent(&wb, cx);
     let [
+        Call::MessageInbox { node_id: 1 },
         Call::ViewCreate {
             node_id: Some(2),
             linked_id: Some(1),
@@ -1460,7 +1466,7 @@ fn the_send_button_runs_a_typed_slash_command_as_enter_does(cx: &mut TestAppCont
     ));
 }
 
-fn open_empty(cx: &mut TestAppContext) -> (Entity<Workbench>, &mut VisualTestContext) {
+pub(super) fn open_empty(cx: &mut TestAppContext) -> (Entity<Workbench>, &mut VisualTestContext) {
     cx.update(crate::app::bind_keys);
     let mut m = Model::new("/w");
     m.on_connected();
@@ -1569,7 +1575,7 @@ fn clear_on_an_empty_projects_new_chat_says_to_send_first(cx: &mut TestAppContex
     let (wb, vcx) = open_empty(cx);
     sent(&wb, vcx);
     let said = |vcx: &mut VisualTestContext| {
-        let m = wb.read_with(vcx, |t, _| t.slash.message.clone());
+        let m = wb.read_with(vcx, |t, _| t.slash.message());
         assert_eq!(m.as_deref(), Some(crate::chat::slash::SEND_FIRST));
     };
     let text = |vcx: &mut VisualTestContext| {
@@ -1653,7 +1659,7 @@ fn the_slash_list_owns_the_composer_keys_runs_model_and_sends_unknown_commands_a
             let s = w.composer_ui.as_ref().and_then(|c| c.suggest.clone());
             match s.map(|s| s.body) {
                 Some(SuggestBody::Rows { rows, cursor, .. }) => {
-                    let r = &rows[cursor];
+                    let r = &rows[cursor?];
                     Some((r.label.to_string(), r.matched.clone(), rows.len()))
                 }
                 Some(SuggestBody::Message(m)) => Some((m.to_string(), 0..0, 0)),
@@ -1886,6 +1892,50 @@ fn a_busy_refusal_of_slash_clear_says_why_and_changes_nothing(cx: &mut TestAppCo
 }
 
 #[gpui::test]
+fn a_busy_refusal_of_slash_clear_goes_when_the_turn_ends(cx: &mut TestAppContext) {
+    use clerse_protocol::{ErrorCode, NodeStatus, RpcError};
+    let (wb, cx) = open_live(cx);
+    cx.update(|w, _| w.activate_window());
+    let turn_is = |cx: &mut VisualTestContext, status| {
+        let mut node = node(2, Some(1), Role::Assistant);
+        node.status = status;
+        let e = Event::NodeUpdated { node };
+        incoming(&wb, cx, Incoming::msg(ServerMsg::event(e)));
+        draw(cx);
+    };
+    let says = |cx: &mut VisualTestContext| {
+        let view = wb.read_with(cx, |t, _| t.slash.view());
+        view.map(|v| match v.body {
+            SuggestBody::Message(m) => m.to_string(),
+            SuggestBody::Rows { .. } => "rows".into(),
+        })
+    };
+    turn_is(cx, NodeStatus::Streaming);
+    cx.simulate_keystrokes("enter");
+    cx.simulate_input("/clear");
+    cx.simulate_keystrokes("enter");
+    let clear = Call::ChatClear { node_id: 2 };
+    assert!(sent(&wb, cx).contains(&clear));
+    wb.update_in(cx, |t, w, cx| {
+        t.with_live(w, cx, |l| {
+            let busy = RpcError::new(ErrorCode::Busy, "busy");
+            l.model.on_response(&clear, Err(busy));
+        });
+    });
+    draw(cx);
+    assert_eq!(says(cx).as_deref(), Some(crate::chat::slash::CLEAR_BUSY));
+    turn_is(cx, NodeStatus::Done);
+    assert_eq!(says(cx), None);
+    assert_eq!(box_text(&wb, cx), "/clear");
+    assert!(
+        !sent(&wb, cx).contains(&clear),
+        "nothing is cleared by itself"
+    );
+    cx.simulate_keystrokes("enter");
+    assert!(sent(&wb, cx).contains(&clear));
+}
+
+#[gpui::test]
 fn a_refused_clear_stays_in_the_box_of_its_chat(cx: &mut TestAppContext) {
     use clerse_protocol::{ErrorCode, RpcError};
     for elsewhere in [false, true] {
@@ -1920,7 +1970,7 @@ fn a_refused_clear_stays_in_the_box_of_its_chat(cx: &mut TestAppContext) {
             });
         });
         draw(cx);
-        let said = wb.read_with(cx, |t, _| t.slash.message.clone());
+        let said = wb.read_with(cx, |t, _| t.slash.message());
         if elsewhere {
             assert_eq!((box_text(&wb, cx).as_str(), said), ("", None));
             go_to(cx, 2);
@@ -2020,6 +2070,7 @@ fn only_the_last_keystrokes_pause_asks_for_files(cx: &mut TestAppContext) {
         sent(&wb, cx),
         vec![Call::ProjectFiles {
             project_id: 1,
+            node_id: Some(1),
             query: "c".into(),
             limit: Some(50),
         }]
@@ -2045,7 +2096,7 @@ fn an_at_word_asks_for_files_after_a_pause_lists_them_in_order_and_a_pick_writes
                     rows.iter()
                         .map(|r| (r.label.to_string(), r.matched.clone()))
                         .collect::<Vec<_>>(),
-                    cursor,
+                    cursor?,
                 )),
                 SuggestBody::Message(_) => None,
             })
@@ -2054,6 +2105,7 @@ fn an_at_word_asks_for_files_after_a_pause_lists_them_in_order_and_a_pick_writes
     let answer = |cx: &mut VisualTestContext, q: &str, files: &[&str]| {
         let ask = Call::ProjectFiles {
             project_id: 1,
+            node_id: Some(1),
             query: q.into(),
             limit: Some(50),
         };
@@ -2076,6 +2128,7 @@ fn an_at_word_asks_for_files_after_a_pause_lists_them_in_order_and_a_pick_writes
     cx.run_until_parked();
     let ask = |q: &str| Call::ProjectFiles {
         project_id: 1,
+        node_id: Some(1),
         query: q.into(),
         limit: Some(50),
     };

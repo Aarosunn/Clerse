@@ -10,25 +10,30 @@ use crate::control::permissions::Verdict;
 use crate::data::store::now_ms;
 use crate::drivers::event::{AgentLine, AskId, BackgroundLine, DriverEvent};
 use crate::drivers::process::Life;
+use crate::drivers::remote::{Remote, Switches};
 use crate::drivers::{Gone, NotSent, Origin, Prompt, Purpose, Question, Session, Setup, Stop};
 use crate::features::agent_tools::Given;
+use crate::features::from_phone::{self, Read, Sessions};
 use crate::features::spawned::Calls;
 use clerse_protocol::{EndReason, ToolKind};
 use std::collections::{HashSet, VecDeque};
 use std::hash::{DefaultHasher, Hash, Hasher};
+use std::path::PathBuf;
 use std::sync::Arc;
 use std::time::Duration;
 use tokio::sync::mpsc::error::TryRecvError;
 use tokio::sync::watch;
-use tokio::time::Instant;
+use tokio::time::{Instant, timeout_at};
 
 const LAST_WRITE: Duration = Duration::from_secs(1);
 const LAST_WORDS: Duration = Duration::from_secs(1);
+const READ_WITHIN: Duration = Duration::from_secs(1);
 
 pub(crate) struct ClaudeSession {
     live: Live,
     opened_at: i64,
     talk: Talk,
+    switches: Switches,
     commands: Commands,
     last_line: Option<u64>,
     ends_by: Option<Instant>,
@@ -39,6 +44,8 @@ pub(crate) struct ClaudeSession {
     held: Option<Held>,
     killed_for: Option<&'static str>,
     agent_tools: Option<Given>,
+    sessions: Sessions,
+    phone_read_by: Option<Instant>,
 }
 
 pub(crate) type Held = Box<dyn Fn() -> bool + Send>;
@@ -53,6 +60,7 @@ impl ClaudeSession {
         name: Option<&str>,
         agent_tools: Option<Given>,
         held: Option<Held>,
+        projects: PathBuf,
     ) -> Result<Self, Gone> {
         let (cli, cwd) = (&setup.cli, setup.cwd());
         let (model, effort) = (setup.model.as_deref(), setup.effort.as_deref());
@@ -80,13 +88,16 @@ impl ClaudeSession {
             message: spawn_error(&setup.cli.bin, &e),
             log: None,
         })?;
+        let (remote, switches) = Remote::new();
         Ok(Self {
             live,
             opened_at,
             talk: Talk::new(
                 matches!(setup.purpose, Purpose::Chat { .. }),
+                remote,
                 Instant::now(),
             ),
+            switches,
             commands: Commands::default(),
             last_line: None,
             ends_by: None,
@@ -97,7 +108,40 @@ impl ClaudeSession {
             held,
             killed_for: None,
             agent_tools,
+            sessions: Sessions {
+                projects,
+                cwd: cwd.to_owned(),
+            },
+            phone_read_by: None,
         })
+    }
+
+    async fn read_phone(&mut self) -> bool {
+        let Some(message) = self.talk.phones() else {
+            return true;
+        };
+        let by = *(self.phone_read_by).get_or_insert_with(|| Instant::now() + READ_WITHIN);
+        *message = match from_phone::read(&self.sessions, message).await {
+            Read::NotFromPhone => {
+                self.talk.not_from_phone(Instant::now());
+                self.write();
+                self.phone_read_by = None;
+                return false;
+            }
+            Read::Part(_) if Instant::now() < by => {
+                match timeout_at(by, self.live.lines.recv()).await {
+                    Ok(Some(line)) => {
+                        self.hear(line);
+                        self.catch_up();
+                    }
+                    Ok(None) | Err(_) => self.phone_read_by = Some(Instant::now()),
+                }
+                return false;
+            }
+            Read::Part(message) | Read::Whole(message) => message,
+        };
+        self.phone_read_by = None;
+        true
     }
 
     pub(crate) fn opened_at(&self) -> i64 {
@@ -148,6 +192,7 @@ impl Commands {
                 self.0.insert(t.tool_use_id.clone())
             }
             DriverEvent::ToolEnd(t) => self.0.remove(&t.id),
+            DriverEvent::PhoneAnswered(_) => true,
             DriverEvent::Agent(AgentLine::ToolResult(t)) => self.0.remove(&t.tool_use_id),
             _ => false,
         }
@@ -168,6 +213,22 @@ async fn not_taken(
     None
 }
 
+fn new_uuid() -> Option<String> {
+    let hex = clerse_protocol::new_key().inspect_err(|e| {
+        eprintln!("clerse-daemon: a message goes to Claude without an id: {e}");
+    });
+    let hex = hex.ok()?;
+    let part = |from: usize, to: usize| hex.get(from..to);
+    Some(format!(
+        "{}-{}-4{}-8{}-{}",
+        part(0, 8)?,
+        part(8, 12)?,
+        part(12, 15)?,
+        part(15, 18)?,
+        part(18, 30)?
+    ))
+}
+
 fn yes_not_said(ask: AskId, why: &str) -> DriverEvent {
     DriverEvent::YesNotSaid {
         ask,
@@ -179,7 +240,11 @@ fn yes_not_said(ask: AskId, why: &str) -> DriverEvent {
 impl Session for ClaudeSession {
     async fn next(&mut self) -> Result<DriverEvent, Gone> {
         while !self.killed {
+            if !self.read_phone().await {
+                continue;
+            }
             if let Some(event) = self.talk.events.pop_front() {
+                self.talk.note_phone();
                 if matches!(event, DriverEvent::Opened { .. })
                     && self.held.take().is_some_and(|held| !held())
                 {
@@ -201,6 +266,7 @@ impl Session for ClaudeSession {
             let (wake, look) = (self.talk.wake_at(), self.live.look_at());
             tokio::select! {
                 biased;
+                Some(to) = self.switches.recv() => self.talk.switch_remote(to, Instant::now()),
                 line = self.live.lines.recv() => match line {
                     Some(line) => self.hear(line),
                     None => break,
@@ -255,7 +321,7 @@ impl Session for ClaudeSession {
             let end = format!("claude exited without a result ({status})");
             match self.live.stderr_tail().await.as_str() {
                 "" => end,
-                tail => format!("{end}. stderr: {tail}"),
+                tail => format!("{end}. stderr: {}", self.talk.remote.without_link(tail)),
             }
         };
         let gone = match self.killed_for {
@@ -279,7 +345,13 @@ impl Session for ClaudeSession {
             return Err(NotSent);
         }
         let content = lines::user_content(&prompt.text, &prompt.attachments);
-        self.talk.send(lines::user_line(&content), Instant::now());
+        let id = self.talk.is_reached().then(new_uuid).flatten();
+        let line = match &id {
+            Some(id) => lines::user_line_known_as(id, &content),
+            None => lines::user_line(&content),
+        };
+        self.talk.we_send(id);
+        self.talk.send(line, Instant::now());
         self.write();
         Ok(())
     }
@@ -344,7 +416,7 @@ impl Session for ClaudeSession {
 
     fn kill(&mut self) {
         self.killed = true;
-        (self.talk.events).retain(|e| matches!(e, DriverEvent::YesNotSaid { .. }));
+        (self.talk.events).retain(DriverEvent::outlives_the_process);
         self.live.kill();
     }
 
@@ -372,6 +444,10 @@ impl Session for ClaudeSession {
     fn agent_calls(&self) -> Option<&Arc<Calls>> {
         self.agent_tools.as_ref()?.calls.as_ref()
     }
+
+    fn remote(&self) -> Option<&Remote> {
+        Some(self.talk.remote.shown())
+    }
 }
 
 #[cfg(test)]
@@ -380,10 +456,14 @@ mod tests {
     use crate::App;
     use crate::control::permissions::Say;
     use crate::data::store::Store;
-    use crate::drivers::Folders;
+    use crate::drivers::event::Woke;
+    use crate::drivers::process::has_ended;
+    use crate::drivers::remote::Switch;
+    use crate::drivers::{Folders, PromptText};
     use crate::features::accounts::Cli;
     use crate::features::figures::HOW_TO_DRAW;
     use crate::features::folder::Folder;
+    use crate::features::transcripts;
     use crate::memory::counted;
     use clerse_protocol::{PermissionMode, Project, RulesGo};
     use serde_json::{Value, json};
@@ -417,9 +497,17 @@ mod tests {
             figures: false,
             own_settings: true,
         };
-        let mut session = ClaudeSession::open(&setup, &Origin::New, None, None, held).unwrap();
+        let mut session = ClaudeSession::open(
+            &setup,
+            &Origin::New,
+            None,
+            None,
+            held,
+            dir.path().join("projects"),
+        )
+        .unwrap();
         let prompt = Prompt {
-            text: "hi".into(),
+            text: PromptText::own("hi"),
             attachments: vec![],
         };
         session.send(&prompt, &setup).unwrap();
@@ -446,6 +534,69 @@ mod tests {
             "claude exited without a result (exit status: 3)"
         );
         assert!(said.contains(&DriverEvent::Text("Hi".into())), "{said:?}");
+    }
+
+    fn connect(session: &mut ClaudeSession) {
+        session.talk.switch_remote(Switch::On, Instant::now());
+        for (id, says) in [
+            (1, json!({"remote_control_available": true})),
+            (
+                2,
+                json!({"session_url": "https://claude.ai/code/session_6"}),
+            ),
+        ] {
+            let said = json!({"type": "control_response", "response": {"subtype": "success",
+                "request_id": format!("clerse-remote-{id}"), "response": says}});
+            session.talk.read(&said.to_string(), Instant::now());
+        }
+    }
+
+    #[tokio::test]
+    async fn the_words_from_the_phone_are_looked_for_again_when_the_cli_says_more() {
+        const ID: &str = "00000000-0000-4000-8000-000000000009";
+        let (state, row) = (
+            |state: &str| {
+                json!({"type": "command_lifecycle", "command_uuid": ID, "state": state,
+                "session_id": ID})
+            },
+            json!({"type": "user", "uuid": ID, "message": {"role": "user", "content": "Hi"}}),
+        );
+        let init = json!({"type": "system", "subtype": "init", "session_id": ID});
+        let answer = json!({"type": "assistant",
+            "message": {"content": [{"type": "text", "text": "Hello"}]}});
+        let (_dir, mut session) = said_hi_to(&format!(
+            "cd \"$(dirname \"$0\")\"\nmkfifo go\necho '{}'\necho '{}'\necho '{init}'\nread -r file < go\n\
+             mkdir -p \"$(dirname \"$file\")\"\necho '{row}' > \"$file\"\necho '{answer}'\nread -r more",
+            state("queued"),
+            state("started"),
+        ));
+        connect(&mut session);
+        let key = transcripts::cwd_key(session.sessions.cwd.to_str().unwrap());
+        let folder = session.sessions.projects.join(key);
+        let go = session.sessions.projects.with_file_name("go");
+        let is_looked_for = |line: &String| line.contains("not readable yet");
+        let mut told = vec![];
+        crate::log::take_said();
+        let mut has_gone = false;
+        while !told.contains(&DriverEvent::Text("Hello".into())) {
+            let mut next = std::pin::pin!(session.next());
+            let said = std::future::poll_fn(|cx| {
+                let next = next.as_mut().poll(cx);
+                if !has_gone && crate::log::take_said().iter().any(is_looked_for) {
+                    has_gone = true;
+                    let file = folder.join(format!("{ID}.jsonl"));
+                    std::fs::write(&go, format!("{}\n", file.display())).unwrap();
+                }
+                next
+            });
+            let said = tokio::time::timeout(Duration::from_secs(8), said).await;
+            told.push(said.expect("it says something").unwrap());
+        }
+        assert!(has_gone, "the first look finds nothing");
+        let Some(DriverEvent::Woken(Woke::Phone(message))) = told.first() else {
+            panic!("the message stands before its answer: {told:?}");
+        };
+        assert_eq!(message.text.as_deref(), Some("Hi"));
     }
 
     #[tokio::test]
@@ -519,6 +670,60 @@ exec sleep 60"#;
         assert!(session.next().await.is_err());
     }
 
+    #[tokio::test]
+    async fn an_answer_on_the_phone_is_told_by_a_killed_process_too() {
+        let (_dir, mut session) = said_hi_to("exec sleep 60");
+        let ask = AskId::next();
+        session.talk.events.extend([
+            DriverEvent::Text("gone with it".into()),
+            DriverEvent::PhoneAnswered(ask),
+        ]);
+        session.kill();
+        assert_eq!(session.next().await, Ok(DriverEvent::PhoneAnswered(ask)));
+        assert!(session.next().await.is_err());
+    }
+
+    #[tokio::test]
+    async fn a_command_allowed_on_the_phone_ends_with_a_claude_that_crashes() {
+        let ask = json!({"type": "control_request", "request_id": "r", "request": {
+            "subtype": "can_use_tool", "tool_name": "Bash", "input": {"command": "cargo build"}}});
+        let gone = json!({"type": "control_cancel_request", "request_id": "r"});
+        let (dir, mut session) = said_hi_to(&format!(
+            "cd \"$(dirname \"$0\")\"\nmkfifo go\necho '{ask}'\n\
+             setsid sleep 60 > /dev/null 2>&1 &\necho $! > command\necho '{gone}'\n\
+             read -r crash < go\nkill -9 $$"
+        ));
+        connect(&mut session);
+        let Ok(DriverEvent::Ask(ask)) = session.next().await else {
+            panic!("it asks");
+        };
+        assert_eq!(session.live.look_at(), None, "the looks are long over");
+        let answered = session.next().await;
+        assert_eq!(answered, Ok(DriverEvent::PhoneAnswered(ask.id)));
+        let first_look = session.live.look_at();
+        let looks = async {
+            while session.live.look_at() == first_look {
+                let more = tokio::time::timeout(Duration::from_millis(20), session.next()).await;
+                assert!(more.is_err(), "{more:?}");
+            }
+        };
+        let looked = tokio::time::timeout(Duration::from_secs(8), looks).await;
+        std::fs::write(dir.path().join("go"), "now\n").unwrap();
+        assert!(session.next().await.is_err());
+        drop(session);
+
+        let command = std::fs::read_to_string(dir.path().join("command")).unwrap();
+        let command: u32 = command.trim().parse().unwrap();
+        let ends = async {
+            while !has_ended(command) {
+                tokio::task::yield_now().await;
+            }
+        };
+        let ends = tokio::time::timeout(Duration::from_secs(5), ends).await;
+        assert!(ends.is_ok(), "it runs on without its Claude");
+        assert!(looked.is_ok());
+    }
+
     const EVERY_PURPOSE: [Purpose; 5] = [
         Purpose::Chat {
             mode: PermissionMode::Auto,
@@ -563,7 +768,15 @@ printf '%s\0' "$@" > "$0.args"
             figures,
             own_settings: own,
         };
-        let mut session = ClaudeSession::open(&setup, &Origin::New, None, None, None).unwrap();
+        let mut session = ClaudeSession::open(
+            &setup,
+            &Origin::New,
+            None,
+            None,
+            None,
+            dir.path().join("projects"),
+        )
+        .unwrap();
         let ended = tokio::time::timeout(Duration::from_secs(8), session.next()).await;
         assert!(ended.expect("it ends").is_err());
 

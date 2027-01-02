@@ -1,3 +1,4 @@
+use crate::data::store::Count;
 use clerse_protocol::{MessageId, Pause, Writer};
 
 #[derive(Debug, Clone, PartialEq, Eq)]
@@ -14,7 +15,7 @@ pub(crate) enum Next {
     Take {
         id: MessageId,
         along: Vec<MessageId>,
-        counts: bool,
+        counts: Count,
     },
 }
 
@@ -23,6 +24,8 @@ pub(crate) struct Waits {
     pub(crate) id: MessageId,
     pub(crate) writer: Writer,
     pub(crate) goes_along: bool,
+    pub(crate) is_of_command: bool,
+    pub(crate) is_scheduled: bool,
 }
 
 pub(crate) fn next(
@@ -44,14 +47,21 @@ pub(crate) fn next(
         LastReply::Stopped => return Next::Pause(Pause::Stopped, None),
         LastReply::Failed(why) => return Next::Pause(Pause::Failed, Some(why)),
     }
-    let counts = first.writer != Writer::Owner;
-    if counts && in_row >= most_in_row {
+    let counts = match first.writer {
+        Writer::Owner if first.is_scheduled => Count::Stays,
+        Writer::Owner => Count::Anew,
+        Writer::Chat | Writer::Clerse | Writer::Unknown => Count::OneMore,
+    };
+    if counts == Count::OneMore && in_row >= most_in_row {
         return Next::Pause(Pause::Row, None);
     }
-    let along = waiting.iter().filter(|m| m.goes_along).map(|m| m.id);
+    let goes_too = |m: &&Waits| {
+        let both_notes = (first.writer, m.writer) == (Writer::Clerse, Writer::Clerse);
+        m.goes_along || both_notes && m.id != first.id && !m.is_of_command
+    };
     Next::Take {
         id: first.id,
-        along: along.collect(),
+        along: waiting.iter().filter(goes_too).map(|m| m.id).collect(),
         counts,
     }
 }

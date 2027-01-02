@@ -194,6 +194,8 @@ pub fn run_ticker(window: &Window, cx: &mut Context<Workbench>) -> Task<()> {
                 }
                 v.tick_shells(cx);
                 v.look_at_docked_files(cx);
+                v.look_where_copies_go(cx);
+                v.look_for_erased();
                 v.keep_unsent(cx);
             });
             if ok.is_err() {

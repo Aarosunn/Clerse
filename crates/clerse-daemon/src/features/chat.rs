@@ -4,7 +4,7 @@ use crate::execution::reply;
 use crate::execution::start::check_options;
 use crate::features::agents::refuse_agents_chat;
 use crate::features::describe::shorten;
-use crate::features::{mode, plan, saved_prompts, views};
+use crate::features::{canvas_chats, mode, plan, remote, saved_prompts, schedules, views};
 use crate::{App, STOP_WAIT};
 use clerse_protocol::FIRST_ACCOUNT;
 use clerse_protocol::{
@@ -37,7 +37,7 @@ pub(super) fn not_found(what: &str, id: i64) -> RpcError {
 pub(crate) const UNKNOWN_STATE: &str = "state is \"active\" or \"archived\"";
 
 pub(crate) fn update_chat(
-    app: &Arc<App>,
+    app: &App,
     node_id: clerse_protocol::NodeId,
     p: ChatPatch,
 ) -> Result<Node, RpcError> {
@@ -222,7 +222,7 @@ pub(crate) fn dock_branch(app: &Arc<App>, node_id: NodeId, docked: bool) -> Resu
     Ok(node)
 }
 
-pub(crate) async fn delete_branch(app: &App, node_id: NodeId) -> Result<(), RpcError> {
+pub(crate) async fn delete_branch(app: &Arc<App>, node_id: NodeId) -> Result<(), RpcError> {
     let _in_turn = app.undo_order.lock().await;
     let first = app.store.first_attempt(node_id).map_err(internal)?;
     let node =
@@ -236,7 +236,7 @@ pub(crate) async fn delete_branch(app: &App, node_id: NodeId) -> Result<(), RpcE
     }
     let by = tokio::time::Instant::now() + STOP_WAIT;
     loop {
-        let running = {
+        let before = {
             let _order = app.clear_changes();
             app.find_windows()?;
             let attempts = app.store.attempts(node_id).map_err(internal)?;
@@ -249,7 +249,13 @@ pub(crate) async fn delete_branch(app: &App, node_id: NodeId) -> Result<(), RpcE
                     running.push(head);
                 }
             }
-            if running.is_empty() {
+            let is_under = |reply| ids.contains(&reply);
+            if !running.is_empty() {
+                Before::Stop(running)
+            } else if remote::is_on_among(app, is_under) {
+                Before::SwitchOff(ids)
+            } else {
+                app.stop_helpers(|reply| Ok(ids.contains(&reply)))?;
                 let prompts_went = saved_prompts::windows_among(app, node.project_id, &ids);
                 app.store.soft_delete_node(node_id).map_err(internal)?;
                 app.live.end_resting(|tip| ids.contains(&tip));
@@ -260,12 +266,23 @@ pub(crate) async fn delete_branch(app: &App, node_id: NodeId) -> Result<(), RpcE
                 for head in prompts_went {
                     saved_prompts::announce(app, node.project_id, head, vec![]);
                 }
+                schedules::windows_went_or_came(app, &ids);
                 return Ok(());
             }
-            running
         };
-        app.stop_turns(&running, by).await?;
+        match before {
+            Before::Stop(running) => app.stop_turns(&running, by).await?,
+            Before::SwitchOff(_) if by <= tokio::time::Instant::now() => {
+                return Err(remote::still_on());
+            }
+            Before::SwitchOff(ids) => remote::off_among(app, |reply| ids.contains(&reply)).await,
+        }
     }
+}
+
+enum Before {
+    Stop(Vec<NodeId>),
+    SwitchOff(HashSet<NodeId>),
 }
 
 fn nodes_under(app: &App, attempts: &[NodeId]) -> Result<Vec<Node>, RpcError> {
@@ -280,7 +297,8 @@ pub(crate) async fn restore_branch(app: &App, node_id: NodeId) -> Result<Vec<Nod
     let _in_turn = app.undo_order.lock().await;
     let node = (app.store.get_node(node_id).map_err(internal)?)
         .ok_or_else(|| not_found("node", node_id))?;
-    let _order = app.clear_changes();
+    let _canvas_order = app.canvases_stored();
+    let order = app.clear_changes();
     if !app.store.restore_node(node_id).map_err(internal)? {
         return Ok(vec![]);
     }
@@ -291,7 +309,7 @@ pub(crate) async fn restore_branch(app: &App, node_id: NodeId) -> Result<Vec<Nod
     for &a in &attempts {
         visible.extend(app.store.visible_under(a).map_err(internal)?);
     }
-    let back: Vec<Node> = (preorder(&nodes).into_iter())
+    let mut back: Vec<Node> = (preorder(&nodes).into_iter())
         .map(|(i, _)| nodes[i].clone())
         .filter(|n| visible.contains(&n.id))
         .collect();
@@ -302,7 +320,14 @@ pub(crate) async fn restore_branch(app: &App, node_id: NodeId) -> Result<Vec<Nod
     plan::announce_restored(app, &back);
     views::announce_calls(app, node.project_id, &under);
     saved_prompts::announce_restored(app, node.project_id, &under);
+    schedules::windows_went_or_came(app, &under);
     app.inbox_changed.notify_waiters();
+    drop(order);
+    if let Some(chat) = back.iter_mut().find(|n| n.is_chat()) {
+        canvas_chats::settle_around(app, chat.id)?;
+        let now = app.store.get_node(chat.id).map_err(internal)?;
+        *chat = now.ok_or_else(|| not_found("node", node_id))?;
+    }
     Ok(back)
 }
 

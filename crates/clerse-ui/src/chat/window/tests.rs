@@ -1,5 +1,6 @@
 use super::*;
 use crate::chat::pane::WindowKind;
+use clerse_theme::components::CommandPlace;
 
 #[test]
 fn messages_keep_a_centred_reading_column_and_full_screen_gives_it_80_percent() {
@@ -47,6 +48,7 @@ impl gpui::Render for Row {
                     rest: self.0,
                     counts: "",
                     note: "did not apply · User denied in Clerse 0.0s",
+                    command: None,
                 },
                 None,
                 ui::ToolMark::Failed,
@@ -100,6 +102,7 @@ fn only_a_path_is_cut_at_its_start(cx: &mut gpui::TestAppContext) {
                     rest: target,
                     counts: "",
                     note,
+                    command: None,
                 },
                 460.,
             )
@@ -130,6 +133,7 @@ fn a_long_command_keeps_its_start(cx: &mut gpui::TestAppContext) {
                     rest: target,
                     counts: "",
                     note: "3.2s",
+                    command: None,
                 },
                 460.,
             )
@@ -254,6 +258,7 @@ fn a_summary_lines_counts_stand_after_its_words(cx: &mut gpui::TestAppContext) {
         rest: "",
         counts: "+24 \u{2212}8",
         note: "3.1s",
+        command: None,
     };
     let (_, cx) = cx.add_window_view(|_, _| Line(texts, 520.));
     cx.run_until_parked();
@@ -279,6 +284,7 @@ fn a_narrow_line_keeps_its_counts(cx: &mut gpui::TestAppContext) {
                         rest: target,
                         counts: "",
                         note,
+                        command: None,
                     },
                     w,
                 )
@@ -458,7 +464,9 @@ fn a_new_permission_card_refollows() {
         active: true,
         title: String::new(),
         command: String::new(),
-        whole: false,
+        asked: None,
+        place: CommandPlace::Beside,
+        opening: None,
         seconds_left: Some(0),
         options: vec![],
         files: Default::default(),
@@ -852,7 +860,9 @@ impl gpui::Render for Ask {
                 clerse_theme::components::PermAsk {
                     title: &self.0.title,
                     command: &self.0.command,
-                    whole: self.0.whole,
+                    asked: self.0.asked.as_ref().map(|asked| &asked.shown),
+                    on_part: None,
+                    place: self.0.place,
                     time_left: "",
                     soon: false,
                     preview,
@@ -888,7 +898,9 @@ fn an_always_is_short_on_a_narrow_card_and_whole_in_its_tooltip(cx: &mut gpui::T
             title: "Claude wants to use mcp__docs__search".into(),
             command: "{}".into(),
             active: true,
-            whole: false,
+            asked: None,
+            place: CommandPlace::Beside,
+            opening: None,
             seconds_left: Some(41),
             options: vec![always],
             files: Default::default(),
@@ -935,7 +947,9 @@ fn the_time_of_a_card_does_not_run_into_its_title(cx: &mut gpui::TestAppContext)
             title: "Claude wants to run".into(),
             command: command.into(),
             active: false,
-            whole: false,
+            asked: None,
+            place: CommandPlace::Beside,
+            opening: None,
             seconds_left: Some(41),
             options: vec![],
             files: Default::default(),
@@ -964,7 +978,9 @@ fn a_whole_command_takes_the_rows_it_needs(cx: &mut gpui::TestAppContext) {
             active: true,
             title: "Codex wants to run".into(),
             command,
-            whole: true,
+            asked: None,
+            place: CommandPlace::Below,
+            opening: None,
             seconds_left: Some(0),
             options: vec![],
             files: Default::default(),
@@ -984,6 +1000,88 @@ fn a_whole_command_takes_the_rows_it_needs(cx: &mut gpui::TestAppContext) {
     assert!(height(cx, "a\nb\nc\nd\ne\nf\ng\nh".into()) > row * 4.);
 }
 
+fn opens_a_chat(folder: &str) -> crate::canvas::scene::PermissionCard {
+    use clerse_theme::components::{PermOpening, PermOpeningRow};
+    let row = |label, place: &str| PermOpeningRow {
+        label,
+        place: place.to_owned().into(),
+        is_path: true,
+    };
+    crate::canvas::scene::PermissionCard {
+        request_id: String::new(),
+        question: 0,
+        active: true,
+        title: "Claude wants to open a new chat".into(),
+        command: "\u{201c}Look at the drawings.\u{201d}".into(),
+        asked: None,
+        place: CommandPlace::Quote,
+        opening: Some(PermOpening {
+            rows: vec![row("Folder", folder), row("Repo", "/tmp/designs")],
+            says: vec!["Starts at once".into(), "Uses the quota".into()],
+        }),
+        seconds_left: Some(41),
+        options: vec![],
+        files: Default::default(),
+        open: false,
+        details: vec!["one more line".into()],
+    }
+}
+
+#[gpui::test]
+fn what_an_opening_says_stands_beside_its_places_or_below_them(cx: &mut gpui::TestAppContext) {
+    for (width, folder, is_beside) in [
+        (680., "/tmp/shop".to_owned(), true),
+        (680., "/tmp/shop".repeat(12), true),
+        (420., "/tmp/shop".to_owned(), false),
+        (240., "/tmp/shop".repeat(12), false),
+    ] {
+        let card = opens_a_chat(&folder);
+        let (_, cx) = cx.add_window_view(|_, _| Ask(card, width, Rc::default()));
+        cx.run_until_parked();
+        let mut of = |name| cx.debug_bounds(name).expect(name);
+        let (card, quote) = (of("perm-card"), of("perm-quote"));
+        let [first, second] = ["perm-opening-0", "perm-opening-1"].map(&mut of);
+        let (says, more) = (of("perm-opening-says"), of("perm-detail-0"));
+        let case = format!("{width} {folder}");
+        assert!(first.top() > quote.bottom(), "{case}");
+        assert!(second.top() >= first.bottom(), "{case}");
+        assert_eq!(says.top() == first.top(), is_beside, "{case}");
+        assert_eq!(says.left() >= first.right(), is_beside, "{case}");
+        assert_eq!(says.top() >= second.bottom(), !is_beside, "{case}");
+        assert!(more.top() >= second.bottom().max(says.bottom()), "{case}");
+        assert!(more.bottom() < card.bottom(), "{case}");
+        for part in [quote, first, second, says] {
+            assert!(
+                part.left() > card.left() && part.right() < card.right(),
+                "{case}"
+            );
+        }
+        let is_long = folder.len() > 20;
+        let wraps = first.size.height > second.size.height * 1.5;
+        assert_eq!(wraps, is_long, "{case}");
+    }
+}
+
+#[gpui::test]
+fn a_card_that_opens_a_chat_elsewhere_is_a_new_one(cx: &mut gpui::TestAppContext) {
+    let with = |folder| {
+        let mut win = one_turn(WindowKind::Chat);
+        let Body::Thread { items, .. } = &mut win.body else {
+            panic!("a chat");
+        };
+        items.push(Item::Permission(opens_a_chat(folder)));
+        win
+    };
+    let (_, t, cx) = draw_alone(with("/tmp/shop"), cx);
+    t.update(cx, |t, _| {
+        for (folder, is_new) in [("/tmp/shop", false), ("/tmp/other", true)] {
+            (t.follow_tail, t.card_first) = (false, false);
+            t.swap_win(&with(folder));
+            assert_eq!((t.follow_tail, t.card_first), (is_new, is_new), "{folder}");
+        }
+    });
+}
+
 #[gpui::test]
 fn the_card_draws_every_detail_and_every_file(cx: &mut gpui::TestAppContext) {
     let file = |path: &str| crate::canvas::scene::AskFile {
@@ -999,7 +1097,9 @@ fn the_card_draws_every_detail_and_every_file(cx: &mut gpui::TestAppContext) {
         active: true,
         title: "Codex wants to edit".into(),
         command: "2 files".into(),
-        whole: false,
+        asked: None,
+        place: CommandPlace::Beside,
+        opening: None,
         seconds_left: Some(0),
         options: vec![],
         open: false,
@@ -1045,7 +1145,9 @@ fn the_card_shows_every_line_of_a_change(cx: &mut gpui::TestAppContext) {
             active: true,
             title: "Codex wants to edit".into(),
             command: "1 file".into(),
-            whole: false,
+            asked: None,
+            place: CommandPlace::Beside,
+            opening: None,
             seconds_left: Some(0),
             options: vec![],
             files: [file].into(),
@@ -1100,7 +1202,7 @@ fn rows_of_all_kinds() -> Vec<clerse_theme::components::DiffLine> {
     let kinds = [K::Context, K::Removed, K::Added, K::Added];
     let row = |i: usize| {
         if i % 13 == 12 {
-            return diff_line(None, "\u{22ef} 12 unchanged lines", K::Gap);
+            return diff_line(None, "\u{2026} 12 unchanged lines", K::Gap);
         }
         let text = &texts[i % texts.len()];
         let number = (!i.is_multiple_of(3)).then_some(i as u32 + 1);

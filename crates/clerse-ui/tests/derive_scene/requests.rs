@@ -1,4 +1,5 @@
 use super::*;
+use clerse_theme::components::{CommandPlace, PermOpening, PermOpeningRow};
 
 #[test]
 fn pending_request_is_a_card_in_its_thread() {
@@ -171,7 +172,7 @@ fn a_question_that_takes_no_answer_can_only_be_declined() {
     };
     assert_eq!(card.title, "Codex asks");
     assert_eq!(card.command, "Password\u{fffd}?\nAnd\nthe user?");
-    assert!(card.whole);
+    assert_eq!(card.place, CommandPlace::Below);
     assert_eq!(card.details, ["asks for a secret"]);
     let keys: Vec<_> = card.options.iter().map(|o| o.key.as_str()).collect();
     assert_eq!(keys, ["n"]);
@@ -474,6 +475,134 @@ fn an_answered_question_shows_the_choice() {
     }
 }
 
+fn asked_which_db(outcome: PermissionOutcome, answers: Option<Value>) -> Node {
+    let mut reply = a(4, 3);
+    reply.status = match outcome {
+        PermissionOutcome::Cancelled => NodeStatus::Error,
+        _ => NodeStatus::Streaming,
+    };
+    let mut input = json!({"questions": [{"question": "Which DB?", "optional": true,
+        "options": [{"label": "SQLite"}, {"label": "Postgres"}]}]});
+    if let Some(answers) = answers {
+        input["answers"] = answers;
+    }
+    let mut ask = tool("AskUserQuestion", input, None, false);
+    ask.permission = Some(ToolPermission {
+        outcome,
+        requested_at: NOW,
+        resolved_at: None,
+        message: None,
+    });
+    reply.content.tools = vec![ask];
+    reply
+}
+
+fn picked_sqlite() -> (Model, Call) {
+    let mut nodes = chain();
+    nodes[3] = asked_which_db(PermissionOutcome::Pending, None);
+    let ask = nodes[3].content.tools[0].clone();
+    let mut m = model(nodes);
+    let mut req = request("r1", 1, 4, "AskUserQuestion", ask.input);
+    req.tool_use_id = Some(ask.id);
+    m.apply(Event::ControlRequest(req));
+    let calls = m.key("1");
+    let [call @ Call::PermissionRespond { .. }] = &calls[..] else {
+        panic!("{calls:?}")
+    };
+    (m, call.clone())
+}
+
+fn question_row(m: &Model) -> (String, String) {
+    let d = run(m, &UiState::default());
+    let row = items(&d, 1).iter().rev().find_map(|i| match i {
+        Item::Tool(r) => Some((r.verb.clone(), r.target.clone())),
+        _ => None,
+    });
+    row.expect("a row for the question")
+}
+
+fn resolved(outcome: PermissionOutcome) -> Event {
+    Event::PermissionResolved {
+        request_id: "r1".into(),
+        allowed: outcome == PermissionOutcome::Allowed,
+        reason: String::new(),
+        tool_use_id: Some("t-AskUserQuestion".into()),
+        node_id: Some(4),
+        agent_id: None,
+        outcome: Some(outcome),
+        resolved_at: Some(NOW),
+        message: None,
+    }
+}
+
+fn asked_row() -> (String, String) {
+    ("Asked:".into(), "Which DB?".into())
+}
+
+fn chose_row(what: &str) -> (String, String) {
+    ("You chose:".into(), what.into())
+}
+
+#[test]
+fn an_answer_lost_with_the_daemon_is_not_shown_as_chosen() {
+    let (mut m, call) = picked_sqlite();
+    m.on_lost(9, &call);
+    m.on_closed("socket closed");
+    m.on_connected();
+    m.on_response(&Call::EventsSubscribe { project_id: 1 }, Ok(json!([])));
+    let mut nodes = chain();
+    nodes[3] = asked_which_db(PermissionOutcome::Cancelled, None);
+    m.on_response(&Call::NodeList { project_id: 1 }, Ok(json!(nodes)));
+    assert!(m.permissions.is_empty());
+    assert_eq!(question_row(&m), asked_row());
+}
+
+#[test]
+fn a_pick_after_an_answer_on_the_phone_is_not_shown_as_chosen() {
+    use PermissionOutcome::Unknown;
+    let not_found =
+        || clerse_protocol::RpcError::new(clerse_protocol::ErrorCode::NotFound, "not pending");
+    for refused in [true, false] {
+        let (mut m, call) = picked_sqlite();
+        match refused {
+            true => m.on_response(&call, Err(not_found())),
+            false => m.on_response(&call, Ok(Value::Null)),
+        };
+        m.apply(resolved(Unknown));
+        m.apply(Event::NodeUpdated {
+            node: asked_which_db(Unknown, None),
+        });
+        assert_eq!(question_row(&m), asked_row(), "refused: {refused}");
+    }
+}
+
+#[test]
+fn a_question_shows_the_answer_the_daemon_holds_and_not_the_click() {
+    use PermissionOutcome::{Allowed, Cancelled};
+    let (mut m, call) = picked_sqlite();
+    m.on_response(&call, Ok(Value::Null));
+    m.apply(resolved(Allowed));
+    for what in ["SQLite", "Postgres"] {
+        m.apply(Event::NodeUpdated {
+            node: asked_which_db(Allowed, Some(json!({"Which DB?": what}))),
+        });
+        assert_eq!(question_row(&m), chose_row(what));
+    }
+    m.apply(resolved(Cancelled));
+    m.apply(Event::NodeUpdated {
+        node: asked_which_db(Cancelled, None),
+    });
+    assert_eq!(question_row(&m), asked_row(), "the CLI never heard it");
+}
+
+#[test]
+fn a_question_left_empty_says_so_after_a_restart_too() {
+    let mut nodes = chain();
+    let left = json!({"Which DB?": null});
+    nodes[3] = asked_which_db(PermissionOutcome::Allowed, Some(left));
+    assert_eq!(question_row(&model(nodes)), chose_row("leave it empty"));
+}
+
 #[test]
 fn codex_chats_do_not_name_claude() {
     let mut m = codex_model(chain());
@@ -517,4 +646,148 @@ fn a_question_that_timed_out_can_still_be_read() {
     assert_eq!(r.target, "Which DB? And which port?");
     assert_eq!(r.stat.as_deref(), Some("timed out"));
     assert_eq!(r.state, ToolState::Failed);
+}
+
+fn opens_a_chat(tool: &str, opens: Value) -> PermissionRequest {
+    let input = json!({"text": opens["text"], "folder": "/tmp/asked"});
+    let mut req = serde_json::to_value(request("r1", 1, 4, tool, input)).unwrap();
+    req["allow"] = json!("once");
+    req["opens"] = opens;
+    serde_json::from_value(req).unwrap()
+}
+
+#[test]
+fn a_card_that_opens_a_chat_says_so_in_words() {
+    let starts = json!({"starts": {"folder": "/tmp/shop", "account": "Claude"}});
+    let new = json!({"kind": "new", "text": "List what is missing.", "outcome": starts});
+    let starts = json!({"starts": {"account": "Claude"}});
+    let branch = json!({"kind": "branch", "text": "Try it.", "outcome": starts});
+    for (tool, opens, title, words) in [
+        (
+            "mcp__clerse__open_chat",
+            new,
+            "Claude wants to open a new chat",
+            "\u{201c}List what is missing.\u{201d}",
+        ),
+        (
+            "mcp__clerse__branch_chat",
+            branch,
+            "Claude wants to open a branch of this chat",
+            "\u{201c}Try it.\u{201d}",
+        ),
+    ] {
+        let card = ask_card(opens_a_chat(tool, opens));
+        assert_eq!((&card.title[..], &card.command[..]), (title, words));
+        assert_eq!(card.details, [""; 0]);
+        let keys: String = card.options.iter().map(|o| o.key.as_str()).collect();
+        assert_eq!(keys, "yndr");
+    }
+}
+
+#[test]
+fn the_rows_of_an_opening_say_where_and_on_whose_quota() {
+    let says = |account: &str| {
+        let quota = format!("Uses the quota of \u{201c}{account}\u{201d}");
+        vec!["Starts at once, in Auto mode".into(), quota.into()]
+    };
+    let row = |label, place: &str, is_path| PermOpeningRow {
+        label,
+        place: place.to_owned().into(),
+        is_path,
+    };
+    let repos = json!(["/tmp/designs", "/tmp/a\u{202e}b"]);
+    let in_words = "a new folder of Clerse";
+    for (kind, starts, rows, account) in [
+        (
+            "new",
+            json!({"folder": "/tmp/shop", "repos": repos, "account": "Claude"}),
+            vec![
+                row("Folder", "/tmp/shop", true),
+                row("Repo", "/tmp/designs", true),
+                row("Repo", "/tmp/a\u{fffd}b", true),
+            ],
+            "Claude",
+        ),
+        (
+            "new",
+            json!({"account": "Wo\u{200b}rk"}),
+            vec![row("Folder", in_words, false)],
+            "Wo\u{fffd}rk",
+        ),
+        ("branch", json!({"account": "Claude"}), vec![], "Claude"),
+    ] {
+        let opens = json!({"kind": kind, "text": "t", "outcome": {"starts": starts}});
+        let card = ask_card(opens_a_chat("mcp__clerse__open_chat", opens));
+        let says = says(account);
+        assert_eq!(card.opening, Some(PermOpening { rows, says }), "{kind}");
+    }
+}
+
+#[test]
+fn a_card_that_opens_nothing_keeps_the_message_and_says_why() {
+    let why = "Clerse has no folder /p\u{430}y\u{200b}: only the user can add one";
+    let outcome = json!({"nothing": {"why": why}});
+    let opens = json!({"kind": "new", "text": " Look\n\tat \u{202e}it. ", "outcome": outcome});
+    let card = ask_card(opens_a_chat("mcp__clerse__open_chat", opens));
+    assert_eq!(card.title, "Claude wants to open a new chat");
+    let words = "\u{201c}Look\n    at \u{fffd}it.\u{201d}";
+    assert_eq!(
+        (&card.command[..], card.place),
+        (words, CommandPlace::Quote)
+    );
+    assert_eq!(card.opening, None);
+    let looks_like =
+        "\u{201c}p\u{430}y\u{201d} mixes Latin letters with others that can look the same";
+    let nothing =
+        "nothing will open: Clerse has no folder /p\u{430}y\u{fffd}: only the user can add one";
+    assert_eq!(card.details, [nothing, looks_like]);
+}
+
+#[test]
+fn a_place_that_only_looks_like_another_is_named_on_the_card() {
+    let other = "p\u{430}y";
+    let word =
+        format!("\u{201c}{other}\u{201d} mixes Latin letters with others that can look the same");
+    for starts in [
+        json!({"folder": other, "account": "a"}),
+        json!({"folder": "/a", "repos": [other], "account": "a"}),
+        json!({"account": other}),
+    ] {
+        let opens = json!({"kind": "new", "text": "t", "outcome": {"starts": starts}});
+        let card = ask_card(opens_a_chat("mcp__clerse__open_chat", opens));
+        assert_eq!(card.details, [&word[..]], "{starts}");
+    }
+}
+
+#[test]
+fn a_question_that_opens_a_chat_shows_the_chat_and_can_only_be_declined() {
+    let outcome = json!({"starts": {"folder": "/tmp/shop", "account": "Work"}});
+    let opens = json!({"kind": "new", "text": "Look.", "outcome": outcome});
+    let mut req = opens_a_chat("question", opens);
+    req.kind = clerse_protocol::ToolKind::Question;
+    req.driver = clerse_protocol::Driver::Codex;
+    req.allow = clerse_protocol::Allow::No;
+    let words = "Allow clerse to run tool \"open_chat\"?";
+    req.input = json!({"questions": [{"question": words, "options": [{"label": "Allow"}]}]});
+    let card = ask_card(req);
+    assert_eq!(card.title, "Codex wants to open a new chat");
+    assert_eq!(card.command, "\u{201c}Look.\u{201d}");
+    assert!(card.opening.is_some());
+    let options: Vec<_> = (card.options.iter())
+        .map(|o| (o.key.as_str(), o.label.as_str()))
+        .collect();
+    assert_eq!(options, [("n", "decline")]);
+}
+
+#[test]
+fn a_request_that_does_not_say_what_opens_looks_like_any_other() {
+    let input = json!({"text": "Look."});
+    for opens in [Value::Null, json!({"kind": "of_a_newer_clerse"})] {
+        let mut req = opens_a_chat("mcp__clerse__open_chat", opens);
+        req.input = input.clone();
+        let card = ask_card(req);
+        assert_eq!(card.title, "Claude wants to use mcp__clerse__open_chat");
+        assert_eq!(card.command, input.to_string());
+        assert_eq!((card.place, card.opening), (CommandPlace::Beside, None));
+    }
 }

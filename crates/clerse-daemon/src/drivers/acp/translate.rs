@@ -1,9 +1,10 @@
-//! One session's messages as neutral events. Pure. Every [`Event::ToolStart`] gets exactly one
-//! [`Event::ToolEnd`], before the turn's [`Event::TurnEnd`]; what the agent does while no turn is
-//! running is one [`Event::SelfTurn`] and nothing more.
+//! One session's messages as neutral events. Pure. Every tool that starts gets one [`Event::ToolEnd`],
+//! before the turn's [`Event::TurnEnd`]; one of ours starts again when its input changes. What the
+//! agent does while no turn is running is one [`Event::SelfTurn`] and nothing more.
 
 use super::connection::{AskNumber, Message, Said};
 use super::diff::{asked_patches, file_patches};
+use super::shared::NAME;
 use super::wire::{
     AgentRequest, Chunk, Diff, Field, FieldKind, FormAsk, Kind, Location, NO, PermissionAsk,
     PromptReply, RpcError, SIGNED_OUT, Settings, Shown, StopReason, ToolChange, ToolContent,
@@ -11,6 +12,7 @@ use super::wire::{
 };
 use crate::drivers::claude::{kept_and_whole, truncate};
 use crate::drivers::rpc::event::{AskedPatch, ChangeKind, MAX_OUTPUT_BYTES};
+use crate::features::agent_tools;
 use clerse_protocol::{FileChange, FilePatch};
 use serde_json::{Map, Value, json};
 use std::collections::VecDeque;
@@ -24,8 +26,11 @@ pub(super) use crate::drivers::rpc::event::{
 pub(super) use clerse_protocol::ToolKind;
 
 const ENDED_KEPT: usize = 64;
+const LAZY_CALL: &str = "call_mcp_tool";
+const LAZY_FIELDS: [&str; 3] = ["ServerName", "ToolName", "Arguments"];
 
 pub(super) struct Translator {
+    has_our_tools: bool,
     turns: u64,
     running: bool,
     woke: bool,
@@ -63,6 +68,8 @@ impl WaitingAsk {
 #[derive(Default)]
 struct Tool {
     id: String,
+    may_be_ours: bool,
+    told_as_ours: Option<ToolStart>,
     title: String,
     kind: Kind,
     text: String,
@@ -80,8 +87,9 @@ struct Tool {
 }
 
 impl Translator {
-    pub(super) fn new(settings: &Settings) -> Self {
+    pub(super) fn new(settings: &Settings, has_our_tools: bool) -> Self {
         Self {
+            has_our_tools,
             turns: 0,
             running: false,
             woke: false,
@@ -240,6 +248,7 @@ impl Translator {
         (self.open.iter().position(|t| t.id == id)).unwrap_or_else(|| {
             self.open.push(Tool {
                 id: id.to_owned(),
+                may_be_ours: self.has_our_tools,
                 sent: Some(0),
                 ..Tool::default()
             });
@@ -313,7 +322,7 @@ impl Translator {
                 let details = json!({
                     "title": tool.title,
                     "text": tool.text,
-                    "input": tool.input,
+                    "input": tool.input_as_said(),
                     "paths": tool.paths().collect::<Vec<_>>(),
                     "allow": allow,
                     "output": tool.output,
@@ -457,6 +466,9 @@ impl Tool {
         let repeats_input = |name: &str, value: &Value| name == "args" && *value == self.input;
         let mut unknown = self.rest.clone();
         unknown.retain(|name, value| !repeats_input(name, value));
+        if self.our_call().is_some() {
+            unknown.remove("name");
+        }
         if let Kind::Unknown(kind) = &self.kind {
             unknown.insert("kind".into(), json!(kind));
         }
@@ -476,15 +488,21 @@ impl Tool {
     }
 
     fn start(&mut self, out: &mut VecDeque<Event>) {
-        if std::mem::replace(&mut self.started, true) {
+        let is_ours = self.our_call().is_some();
+        if std::mem::replace(&mut self.started, true) && !is_ours && self.told_as_ours.is_none() {
             return;
         }
-        out.push_back(Event::ToolStart(ToolStart {
+        let start = ToolStart {
             id: self.id.clone(),
             kind: self.tool_kind(),
             name: self.name(),
             input: self.input_of_row(),
-        }));
+        };
+        if self.told_as_ours.as_ref() == Some(&start) {
+            return;
+        }
+        self.told_as_ours = is_ours.then(|| start.clone());
+        out.push_back(Event::ToolStart(start));
     }
 
     fn live_output(&mut self, out: &mut VecDeque<Event>) {
@@ -540,8 +558,36 @@ impl Tool {
         self.paths().map(file).collect()
     }
 
+    fn our_call(&self) -> Option<(&str, &Value)> {
+        let name = self.rest.get("name").filter(|_| self.may_be_ours)?;
+        let (tool, input) = match name.as_str()? {
+            LAZY_CALL => {
+                let [server, tool, input] = LAZY_FIELDS.map(|field| &self.input[field]);
+                (
+                    tool.as_str().filter(|_| server == agent_tools::SERVER)?,
+                    input,
+                )
+            }
+            name => {
+                let name = name.strip_prefix("mcp_")?;
+                let tool = name.strip_prefix(agent_tools::SERVER)?.strip_prefix('_')?;
+                (tool, &self.input)
+            }
+        };
+        agent_tools::row(tool, &Value::Null).map(|_| (tool, input))
+    }
+
+    fn input_as_said(&self) -> Value {
+        let mut input = self.input.clone();
+        if let (Some(_), Some(input)) = (self.our_call(), input.as_object_mut()) {
+            input.retain(|name, _| !LAZY_FIELDS.contains(&name.as_str()));
+        }
+        input
+    }
+
     fn tool_kind(&self) -> ToolKind {
         match &self.kind {
+            _ if self.our_call().is_some() => ToolKind::Other,
             Kind::Read => ToolKind::Read,
             Kind::Edit | Kind::Delete | Kind::Move => ToolKind::Edit,
             Kind::Search => ToolKind::Search,
@@ -553,9 +599,14 @@ impl Tool {
     }
 
     fn name(&self) -> String {
-        match self.title.is_empty() {
-            true => "tool".into(),
-            false => self.title.clone(),
+        let is_like_ours = |title: &str| {
+            agent_tools::ours(title).is_some() || agent_tools::acting_tool_of(title).is_some()
+        };
+        match (self.our_call(), &self.title[..]) {
+            (Some((tool, _)), _) => agent_tools::full_name(tool),
+            (None, "") => "tool".into(),
+            (None, title) if is_like_ours(title) => format!("{NAME}: {title}"),
+            (None, title) => title.to_owned(),
         }
     }
 
@@ -570,10 +621,13 @@ impl Tool {
     }
 
     fn cwd(&self) -> Option<&str> {
-        self.input_text(&["cwd", "Cwd", "working_directory"])
+        self.input_text(&super::COMMAND_FOLDER)
     }
 
     fn shown_input(&self) -> Value {
+        if let Some((_, input)) = self.our_call() {
+            return input.clone();
+        }
         let mut input = match &self.input {
             Value::Object(fields) => fields.clone(),
             Value::Null => Default::default(),
@@ -638,6 +692,14 @@ impl Tool {
 
     fn asked(&self) -> (AskKind, bool) {
         let named = !self.title.trim().is_empty();
+        let tool = || AskKind::Tool {
+            kind: self.tool_kind(),
+            name: self.name(),
+            input: self.shown_input(),
+        };
+        if self.our_call().is_some() {
+            return (tool(), self.diffs.is_empty());
+        }
         if self.kind == Kind::Execute {
             let command = self.command();
             let whole = match command {
@@ -668,12 +730,7 @@ impl Tool {
             };
             return (kind, whole);
         }
-        let kind = AskKind::Tool {
-            kind: self.tool_kind(),
-            name: self.name(),
-            input: self.shown_input(),
-        };
-        (kind, named)
+        (tool(), named)
     }
 }
 

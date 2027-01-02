@@ -1,5 +1,8 @@
+use super::content::{sent_name, text_glyph, text_name};
+use super::copies::{AFTER_FOLDERS, CopiesHandler, copy_pill};
 use super::error_words::ErrorWords;
 use super::folders::{FolderHandler, ICON_ONLY_W};
+use super::later::{LaterMenu, later_clock, missed};
 use super::model_picker::LONG_NAME;
 use super::*;
 use crate::icons::{Icon, icon};
@@ -23,7 +26,8 @@ fn refused_words(words: &str, key: Option<&str>) -> StyledText {
 
 fn status_line(said: &ComposerStatus) -> impl IntoElement + use<> {
     let status = match &said.tone {
-        Tone::Said | Tone::News => composer_status(StyledText::new(said.words.clone())),
+        Tone::Said => composer_status(StyledText::new(said.words.clone())),
+        Tone::News => news_status(&said.words),
         Tone::AlsoOpen => {
             let words = div().whitespace_normal().child(said.words.clone());
             whole_status(words).text_right()
@@ -94,6 +98,12 @@ pub fn composer_status(words: StyledText) -> Div {
         )
 }
 
+fn news_status(words: &str) -> Div {
+    let line = |line: &str| composer_status(StyledText::new(line.to_owned())).flex_none();
+    let lines = div().flex_1().min_w_0().flex().flex_col();
+    lines.children(words.lines().map(line))
+}
+
 fn whole_status(words: impl IntoElement) -> Div {
     div()
         .debug_selector(|| "composer-status".into())
@@ -133,6 +143,8 @@ pub enum ComposerHit {
     QueueEdit,
     QueueClear,
     Chip(usize),
+    OpenChip(usize),
+    PressChips,
     Attach,
     Model,
     Context,
@@ -140,7 +152,7 @@ pub enum ComposerHit {
     Picker(PickAt),
     PickerHover(PickAt),
     Dismiss,
-    Suggest(usize),
+    Suggest(SuggestHit),
     BranchHere,
     SendAnyway,
     Press,
@@ -152,11 +164,12 @@ pub enum ComposerMenu {
     Attach,
     Context,
     Folders,
+    Copies,
 }
 
 #[derive(Clone, Debug, PartialEq)]
 pub enum ChipMark {
-    File,
+    File { open: Option<TextPanel> },
     Picture(Option<Arc<RenderImage>>),
 }
 
@@ -178,7 +191,7 @@ pub struct FullComposer {
     pub effort: SharedString,
     pub busy: bool,
     pub turn: bool,
-    pub agents: usize,
+    pub agents: Ends,
     pub quiet: bool,
     pub status: Option<ComposerStatus>,
 }
@@ -262,6 +275,9 @@ pub struct Composer {
     empty: Option<f32>,
     off: bool,
     folders: Option<(Rc<[Folder]>, FolderHandler)>,
+    later: Option<(LaterMark, Option<LaterView>, OnLater)>,
+    missed: Option<Div>,
+    copies: Option<(Rc<Copies>, CopiesHandler)>,
 }
 
 pub fn composer_cue(words: impl Into<SharedString>) -> Div {
@@ -289,6 +305,9 @@ impl Composer {
             empty: None,
             off: false,
             folders: None,
+            later: None,
+            missed: None,
+            copies: None,
         }
     }
     pub fn folders(
@@ -297,6 +316,23 @@ impl Composer {
         on: impl Fn(FolderHit, &mut Window, &mut App) + 'static,
     ) -> Self {
         self.folders = Some((folders, Rc::new(on)));
+        self
+    }
+    pub fn later(mut self, mark: LaterMark, menu: Option<LaterView>, on: OnLater) -> Self {
+        self.later = Some((mark, menu, on));
+        self
+    }
+    pub fn missed(mut self, rows: Missed, on: &OnLater) -> Self {
+        let pads = (COMPOSER_PAD_X, COMPOSER_PAD_TOP, COMPOSER_GAP);
+        self.missed = Some(missed(rows, pads, on));
+        self
+    }
+    pub fn copies(
+        mut self,
+        copies: Rc<Copies>,
+        on: impl Fn(CopiesHit, &mut Window, &mut App) + 'static,
+    ) -> Self {
+        self.copies = Some((copies, Rc::new(on)));
         self
     }
     pub fn empty(mut self, grown: f32) -> Self {
@@ -415,10 +451,27 @@ fn pressable(
 
 const SEND_PRESS_SCALE: f32 = 0.9;
 
-fn stop_tip(turn: bool, agents: usize) -> Option<String> {
-    let s = if agents == 1 { "" } else { "s" };
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
+pub struct Ends {
+    pub helpers: usize,
+    pub agents: usize,
+}
+
+impl Ends {
+    pub fn all(self) -> usize {
+        self.helpers + self.agents
+    }
+}
+
+fn stop_tip(turn: bool, ends: Ends) -> Option<String> {
+    let some = |n: usize, one: &str| {
+        let s = if n == 1 { "" } else { "s" };
+        (n > 0).then(|| format!("{n} {one}{s}"))
+    };
     let what = if turn { "Stop, also ends" } else { "Stop" };
-    (agents > 0).then(|| format!("{what} {agents} agent{s}"))
+    let of = [some(ends.helpers, "helper"), some(ends.agents, "agent")];
+    let of: Vec<_> = of.into_iter().flatten().collect();
+    (!of.is_empty()).then(|| format!("{what} {}", of.join(" and ")))
 }
 
 fn send_button_full(busy: bool, fill: u32, ink: u32) -> Div {
@@ -442,8 +495,20 @@ fn send_button_full(busy: bool, fill: u32, ink: u32) -> Div {
         .child(mark)
 }
 
-fn chip_row(chips: Vec<FileChip>, agent: AgentLook, on: &Option<HitHandler>) -> Div {
+fn chip_row(mut chips: Vec<FileChip>, agent: AgentLook, on: &Option<HitHandler>) -> Div {
+    let open = chips.iter_mut().find_map(|chip| match &mut chip.mark {
+        ChipMark::File { open } => open.take(),
+        ChipMark::Picture(_) => None,
+    });
+    let presses = on.clone().filter(|_| open.is_some());
     div()
+        .when_some(presses, |d, on| {
+            d.capture_any_mouse_down(move |e, w, cx| {
+                if e.button == gpui::MouseButton::Left {
+                    on(ComposerHit::PressChips, w, cx);
+                }
+            })
+        })
         .flex()
         .flex_wrap()
         .gap(u(6.))
@@ -477,8 +542,16 @@ fn chip_row(chips: Vec<FileChip>, agent: AgentLook, on: &Option<HitHandler>) -> 
                         None => x.into_any_element(),
                     };
                     let glyph = |i| icon(i, u(11.), color(TEXT_PLACEHOLDER));
+                    let opens = on
+                        .as_ref()
+                        .filter(|_| matches!(mark, ChipMark::File { .. }));
+                    let file_glyph = text_glyph(&name);
+                    let name = match &mark {
+                        ChipMark::File { .. } => text_name(&name),
+                        ChipMark::Picture(_) => sent_name(TYPE_META, TEXT, name),
+                    };
                     let (pad_left, mark) = match mark {
-                        ChipMark::File => (8., glyph(Icon::File).into_any_element()),
+                        ChipMark::File { .. } => (8., glyph(file_glyph).into_any_element()),
                         ChipMark::Picture(thumb) => {
                             let square = div()
                                 .debug_selector(move || format!("composer-chip-thumb-{i}"))
@@ -500,6 +573,12 @@ fn chip_row(chips: Vec<FileChip>, agent: AgentLook, on: &Option<HitHandler>) -> 
                     };
                     div()
                         .id(("composer-chip", i))
+                        .debug_selector(move || format!("composer-chip-{i}"))
+                        .when_some(opens.cloned(), |d, h| {
+                            on_press(d, ComposerHit::Press, &h)
+                                .cursor_pointer()
+                                .on_click(move |_, w, cx| h(ComposerHit::OpenChip(i), w, cx))
+                        })
                         .group(group)
                         .h(u(24.))
                         .flex()
@@ -510,16 +589,11 @@ fn chip_row(chips: Vec<FileChip>, agent: AgentLook, on: &Option<HitHandler>) -> 
                         .rounded(u(6.))
                         .bg(color(agent.grey(CHAT_CONTROL)))
                         .child(mark)
-                        .child(
-                            mono(TYPE_META, TEXT)
-                                .max_w(u(180.))
-                                .overflow_hidden()
-                                .text_ellipsis()
-                                .child(name),
-                        )
+                        .child(name)
                         .child(x)
                 }),
         )
+        .children(open.map(|panel| panel.agent(agent)))
 }
 
 pub const QUEUE_EDIT_TIP: &str = "Edit (\u{2191} in an empty box)";
@@ -631,6 +705,15 @@ fn queue_tray(
         motion::QUEUE_IN,
         |d, t| d.top(u(motion::QUEUE_IN_RISE * (1. - t))).opacity(t),
     )
+}
+
+const LATER_GAP: f32 = 11.;
+
+fn box_fill(mode: &str) -> Grey {
+    match mode {
+        "insert" => PILL_FOCUS,
+        _ => CHAT_BOX,
+    }
 }
 
 const COMPOSER_PAD_X: f32 = 18.;
@@ -761,13 +844,17 @@ struct Controls {
     effort: SharedString,
     busy: bool,
     turn: bool,
-    agents: usize,
+    agents: Ends,
     quiet: bool,
     off: bool,
     on: Option<HitHandler>,
     folders: Option<Rc<[Folder]>>,
     on_folder: Option<FolderHandler>,
+    later: Option<(LaterMark, OnLater)>,
+    copies: Option<Rc<Copies>>,
+    on_copy: Option<CopiesHandler>,
     meter: Rc<Cell<Pixels>>,
+    boxed: Rc<Cell<Bounds<Pixels>>>,
 }
 
 impl PartialEq for Controls {
@@ -782,6 +869,8 @@ impl PartialEq for Controls {
             && self.model == other.model
             && self.effort == other.effort
             && self.folders == other.folders
+            && self.later.as_ref().map(|l| l.0) == other.later.as_ref().map(|l| l.0)
+            && self.copies == other.copies
     }
 }
 
@@ -789,7 +878,7 @@ fn controls(
     st: &Controls,
     attach: Option<(Vec<PopoverRow>, Option<usize>)>,
     picker: Option<PickerView>,
-    folders_open: bool,
+    open: Option<ComposerMenu>,
 ) -> Div {
     let gap = |w: f32| div().flex_basis(u(w)).flex_shrink_1().min_w_0();
     let (off, on) = (st.off, st.on.clone());
@@ -927,7 +1016,12 @@ fn controls(
         None => plus,
     };
     let folders = st.folders.clone().map(|folders| {
-        let pill = folder_pill("composer-folders", folders, folders_open, agent);
+        let pill = folder_pill(
+            "composer-folders",
+            folders,
+            open == Some(ComposerMenu::Folders),
+            agent,
+        );
         let pill = match st.on_folder.clone() {
             Some(f) => pill.on_hit(move |hit, w, cx| f(hit, w, cx)),
             None => pill,
@@ -938,6 +1032,38 @@ fn controls(
             Some(on) => on_press(gives_way, ComposerHit::Press, on),
             None => gives_way,
         }
+    });
+    let later = st.later.as_ref().map(|(mark, on_later)| {
+        let ring = agent.grey(box_fill(&st.mode));
+        let clock = div().child(later_clock(*mark, ring, agent, on_later));
+        match &on {
+            Some(on) => on_press(clock, ComposerHit::Press, on),
+            None => clock,
+        }
+    });
+    let to_send = match later {
+        Some(clock) => [
+            Some(gap(LATER_GAP)),
+            Some(div().flex_none().child(clock)),
+            Some(gap(LATER_GAP)),
+        ],
+        None => [Some(gap(18.)), None, None],
+    };
+    let copies = st.copies.clone().map(|copies| {
+        let open = open == Some(ComposerMenu::Copies);
+        let (boxed, on_copy) = (st.boxed.clone(), st.on_copy.clone());
+        let pill = copy_pill("composer-copies", copies, open, agent, boxed, on_copy);
+        let pill = div().flex_none().child(pill);
+        match &on {
+            Some(on) => on_press(pill, ComposerHit::Press, on),
+            None => pill,
+        }
+    });
+    let after = |w: f32| div().flex_none().w(u(w));
+    let beside = after(if folders.is_some() {
+        AFTER_FOLDERS
+    } else {
+        12.
     });
     let mode = st.mode.clone();
     let mode_tip = match mode.as_ref() {
@@ -961,6 +1087,7 @@ fn controls(
         .child(gap(12.))
         .child(plus)
         .children(folders.map(|pill| [gap(12.), pill]).into_iter().flatten())
+        .children(copies.map(|pill| [beside, pill]).into_iter().flatten())
         .child(div().flex_1().min_w(u(8.)))
         .child(
             div()
@@ -971,7 +1098,7 @@ fn controls(
         )
         .child(gap(16.))
         .child(model)
-        .child(gap(18.))
+        .children(to_send.into_iter().flatten())
         .child(send)
 }
 
@@ -981,9 +1108,10 @@ impl RenderOnce for Composer {
         let st = self.full;
         let off = self.off;
         let on = self.on_hit.filter(|_| !off);
-        let typing = st.mode.as_ref() == "insert";
+        let fill = box_fill(&st.mode);
         let ctx_open = matches!(&self.menu, Some((ComposerMenu::Context, _, _)));
-        let folders_open = matches!(&self.menu, Some((ComposerMenu::Folders, _, _)));
+        let listed = (self.menu.as_ref().map(|(menu, ..)| *menu))
+            .filter(|menu| matches!(menu, ComposerMenu::Folders | ComposerMenu::Copies));
         let geo = window
             .use_keyed_state("composer-geo", cx, |_, _| Geo::default())
             .read(cx)
@@ -1006,7 +1134,8 @@ impl RenderOnce for Composer {
         };
         let attach = match self.menu {
             Some((ComposerMenu::Attach, rows, cursor)) => Some((rows, cursor)),
-            Some((ComposerMenu::Context | ComposerMenu::Folders, ..)) | None => None,
+            Some((ComposerMenu::Context | ComposerMenu::Folders | ComposerMenu::Copies, ..))
+            | None => None,
         };
         let kept_on = on.clone().map(|on| {
             let through = |cell: Rc<std::cell::RefCell<HitHandler>>| -> HitHandler {
@@ -1016,6 +1145,16 @@ impl RenderOnce for Composer {
                 })
             };
             newest_handler("composer-on".into(), on, through, window)
+        });
+        let later_on = self.later.filter(|_| !off).map(|(mark, menu, on)| {
+            let through = |cell: Rc<std::cell::RefCell<OnLater>>| -> OnLater {
+                Rc::new(move |hit, w, cx| {
+                    let on = cell.borrow().clone();
+                    on(hit, w, cx);
+                })
+            };
+            let on = newest_handler("composer-later-on".into(), on, through, window);
+            (mark, menu, on)
         });
         let shows = Controls {
             mode: st.mode,
@@ -1042,12 +1181,24 @@ impl RenderOnce for Composer {
                 };
                 newest_handler("composer-folders-on".into(), on, through, window)
             }),
+            later: later_on.as_ref().map(|(mark, _, on)| (*mark, on.clone())),
+            copies: self.copies.as_ref().map(|(copies, _)| copies.clone()),
+            on_copy: self.copies.filter(|_| !off).map(|(_, on)| {
+                let through = |cell: Rc<std::cell::RefCell<CopiesHandler>>| -> CopiesHandler {
+                    Rc::new(move |hit, w, cx| {
+                        let on = cell.borrow().clone();
+                        on(hit, w, cx);
+                    })
+                };
+                newest_handler("composer-copies-on".into(), on, through, window)
+            }),
             meter: geo.meter.clone(),
+            boxed: geo.boxed.clone(),
         };
-        let opened = (attach.is_some() || self.picker.is_some() || folders_open)
-            .then(|| controls(&shows, attach, self.picker, folders_open).into_any_element());
+        let opened = (attach.is_some() || self.picker.is_some() || listed.is_some())
+            .then(|| controls(&shows, attach, self.picker, listed).into_any_element());
         let mut controls = gpui::kept("composer-controls", gpui::px(0.), shows, |shows, _, _| {
-            controls(shows, None, None, false).into_any_element()
+            controls(shows, None, None, None).into_any_element()
         });
         if let Some(opened) = opened {
             controls = controls.instead(opened);
@@ -1101,17 +1252,14 @@ impl RenderOnce for Composer {
                                 .rounded_bl(u(COMPOSER_RADIUS))
                         }
                     })
-                    .bg(color(st.agent.grey(if typing {
-                        PILL_FOCUS
-                    } else {
-                        CHAT_BOX
-                    })))
+                    .bg(color(st.agent.grey(fill)))
                     .when(off, |d| d.cursor(gpui::CursorStyle::OperationNotAllowed))
                     .when_some(on.clone(), |d, on| on_press(d, ComposerHit::Type, &on))
                     .debug_selector(|| "composer-box".into())
                     .relative()
                     .child(probe(geo.boxed))
                     .children(below)
+                    .children(self.missed)
                     .children(
                         (!self.queue.is_empty())
                             .then(|| queue_tray(self.queue, self.queue_stays, st.agent, &on)),
@@ -1129,6 +1277,11 @@ impl RenderOnce for Composer {
                             .child(self.text_area),
                     )
                     .child(controls)
+                    .children(later_on.map(|(_, view, on)| LaterMenu {
+                        view,
+                        agent: st.agent,
+                        on: Some(on),
+                    }))
                     .children(self.context.filter(|_| ctx_open).map(|data| {
                         let mut popup =
                             context_popup("composer-context-menu", data, ctx_open, ctx_at)
@@ -1164,9 +1317,13 @@ mod tests {
 
     #[test]
     fn stop_names_what_else_it_ends() {
-        assert_eq!(stop_tip(true, 0), None);
-        assert_eq!(stop_tip(true, 1).unwrap(), "Stop, also ends 1 agent");
-        assert_eq!(stop_tip(true, 2).unwrap(), "Stop, also ends 2 agents");
-        assert_eq!(stop_tip(false, 2).unwrap(), "Stop 2 agents");
+        let tip = |turn, helpers, agents| stop_tip(turn, Ends { helpers, agents });
+        assert_eq!(tip(true, 0, 0), None);
+        assert_eq!(tip(true, 0, 1).unwrap(), "Stop, also ends 1 agent");
+        assert_eq!(tip(true, 0, 2).unwrap(), "Stop, also ends 2 agents");
+        assert_eq!(tip(false, 0, 2).unwrap(), "Stop 2 agents");
+        assert_eq!(tip(true, 2, 0).unwrap(), "Stop, also ends 2 helpers");
+        assert_eq!(tip(false, 1, 0).unwrap(), "Stop 1 helper");
+        assert_eq!(tip(false, 2, 1).unwrap(), "Stop 2 helpers and 1 agent");
     }
 }

@@ -995,7 +995,7 @@ fn a_clear_moves_the_window_epoch_once_and_a_busy_refusal_changes_nothing() {
     );
     m.on_response(&clear, Err(RpcError::new(ErrorCode::Busy, "busy")));
     assert_eq!(m.returned, [(1, "/clear".into())]);
-    assert_eq!(m.take_clear_busy(), Some(1));
+    assert_eq!(m.take_clear_busy().map(|(node, _)| node), Some(1));
     assert_eq!(m.take_clear_busy(), None, "told once");
     assert_eq!((epoch(&m), m.status.as_str()), (Some(1), ""));
 }
@@ -1029,7 +1029,6 @@ fn switching_projects_clears_per_project_node_maps() {
             categories: None,
         },
     );
-    m.question_answers.insert("q1".into(), "yes".into());
     m.apply(Event::ChatModeUpdated {
         node_id: 10,
         mode: clerse_protocol::PermissionMode::Bypass,
@@ -1043,7 +1042,6 @@ fn switching_projects_clears_per_project_node_maps() {
     m.open_project(2);
     assert_eq!(m.project, Some(2));
     assert!(m.context.is_empty());
-    assert!(m.question_answers.is_empty());
     assert_eq!(
         m.permission_mode(10),
         clerse_protocol::PermissionMode::default()
@@ -2041,4 +2039,55 @@ fn u_takes_back_a_new_note() {
     assert_eq!(m.undo(), [Call::ViewDelete { view_id: 7 }]);
     assert_eq!(m.status, "undid new note");
     assert_eq!(m.redo(), [Call::ViewRestore { view_id: 7 }]);
+}
+
+#[test]
+fn a_request_answered_on_the_phone_goes_and_the_chat_says_where_it_was_answered() {
+    const SAID: &str = "answered on your phone";
+    let elsewhere = |id: &str, node: NodeId| Event::PermissionResolved {
+        request_id: id.into(),
+        node_id: Some(node),
+        agent_id: None,
+        allowed: false,
+        reason: SAID.into(),
+        tool_use_id: None,
+        outcome: Some(clerse_protocol::PermissionOutcome::Unknown),
+        resolved_at: Some(5),
+        message: None,
+    };
+    let asked = || {
+        let mut m = model();
+        for id in ["r1", "r2"] {
+            m.apply(Event::ControlRequest(permission(id, "Bash", json!({}))));
+        }
+        m
+    };
+    let says = |m: &Model| (m.status.clone(), m.status_scope());
+    let told = (SAID.to_owned(), Some(2));
+
+    let mut m = asked();
+    m.apply(elsewhere("r1", 2));
+    assert_eq!(says(&m), told);
+    assert_eq!(m.front_request(), Some("r2"));
+    m.on_response(&respond_call("r1"), Err(rpc(ErrorCode::NotFound)));
+    assert_eq!(says(&m), told, "a click that came too late");
+    assert!(!m.status_is_error());
+    m.on_response(&respond_call("r2"), Err(rpc(ErrorCode::NotFound)));
+    assert!(m.status_is_error(), "nobody has said why this one is gone");
+
+    let mut m = asked();
+    m.on_response(&respond_call("r1"), Err(rpc(ErrorCode::NotFound)));
+    m.apply(elsewhere("r1", 2));
+    assert_eq!(says(&m), told, "the event after the refusal");
+
+    let mut m = asked();
+    m.on_response(&respond_call("r1"), Ok(json!(null)));
+    m.apply(elsewhere("r1", 2));
+    assert_eq!(says(&m), told, "our answer came second");
+
+    let mut m = asked();
+    let before = says(&m);
+    m.apply(elsewhere("r9", 99));
+    assert_eq!(says(&m), before, "a chat that is not here");
+    assert_eq!(m.permissions.len(), 2);
 }

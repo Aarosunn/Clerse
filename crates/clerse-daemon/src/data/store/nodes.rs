@@ -1,8 +1,10 @@
+use super::clear::window_head;
 use super::erased_plans::{ROOT_BRANCHES, messages_of_chat};
 use super::views::keep_newest_for_cards_under;
+use super::wipe::{Leaves, leaves_on};
 use super::{
     DbResult, FirstRepos, LiveText, Snapshot, Store, Unsaved, attempts, chat_of, enum_from_row,
-    enum_str, mark_head_on, now_ms, overlaid, repos, to_json, why_unsaved,
+    enum_str, mark_head_on, now_ms, overlaid, projects, repos, to_json, why_unsaved,
 };
 use clerse_protocol::{
     AccountId, AgentId, ChatNodes, FIRST_ACCOUNT, Node, NodeContent, NodeId, NodeStatus,
@@ -10,6 +12,7 @@ use clerse_protocol::{
 };
 use rusqlite::{Connection, OptionalExtension, Row, params};
 use std::collections::HashSet;
+use std::path::PathBuf;
 
 const SESSION_COST_BASE: &str = "SELECT (
     SELECT json_extract(content_json, '$.session_cost_usd') AS total
@@ -81,6 +84,9 @@ impl Store {
 
     pub(crate) fn save_node(&self, node: &Node) -> DbResult<()> {
         let db = self.db();
+        if self.is_erased_node(node.id) {
+            return Ok(());
+        }
         let saved = save_node_on(&db, node);
         match &saved {
             Ok(()) => {
@@ -125,7 +131,7 @@ impl Store {
         f: impl FnOnce(&mut Node) -> Result<(), E>,
     ) -> DbResult<Option<Result<Node, E>>> {
         let db = self.db();
-        if require_visible && is_hidden_db(&db, id)? {
+        if self.is_erased_node(id) || require_visible && is_hidden_db(&db, id)? {
             return Ok(None);
         }
         let Some(mut node) = db
@@ -171,16 +177,6 @@ impl Store {
     /// The CLI's total is the session's, and a fork takes it over (ADR 0009, 0045). `None`: not known.
     pub(crate) fn session_cost_base(&self, sid: &str) -> DbResult<Option<f64>> {
         self.db().query_row(SESSION_COST_BASE, [sid], |r| r.get(0))
-    }
-
-    pub(crate) fn known_sessions(&self) -> DbResult<HashSet<String>> {
-        let db = self.db();
-        let mut stmt = db.prepare(
-            "SELECT claude_session_id FROM nodes WHERE claude_session_id IS NOT NULL
-             UNION SELECT claude_session_id FROM asides WHERE claude_session_id IS NOT NULL
-             UNION SELECT session_id FROM replaced_sessions",
-        )?;
-        stmt.query_map([], |r| r.get(0))?.collect()
     }
 
     pub(crate) fn get_node(&self, id: NodeId) -> DbResult<Option<Node>> {
@@ -234,6 +230,43 @@ impl Store {
         let mut nodes = Vec::with_capacity(ids.len());
         snapshot.each_node(&ids, |n| nodes.push(n))?;
         Ok(Some(ChatNodes { chat_id, nodes }))
+    }
+
+    pub(crate) fn each_reply_that_names(
+        &self,
+        names: &[String],
+        mut f: impl FnMut(NodeId, Node, PathBuf),
+    ) -> DbResult<()> {
+        let snapshot = self.snapshot()?;
+        let db = &snapshot.db;
+        let ids: Vec<NodeId> = (db.prepare(REPLIES_THAT_NAME)?)
+            .query_map([to_json(&names)], |r| r.get(0))?
+            .collect::<DbResult<_>>()?;
+        let mut failed = Ok(());
+        snapshot.each_node(&ids, |reply| match chat_and_folder(db, &reply) {
+            Ok(Some((chat, folder))) => f(chat, reply, folder),
+            Ok(None) => {}
+            Err(e) => failed = Err(e),
+        })?;
+        failed
+    }
+
+    pub(crate) fn each_reply_at_work(
+        &self,
+        mut f: impl FnMut(Option<NodeId>, Node, PathBuf),
+    ) -> DbResult<()> {
+        let snapshot = self.snapshot()?;
+        let db = &snapshot.db;
+        let ids: Vec<NodeId> = (db.prepare(REPLIES_AT_WORK)?)
+            .query_map([], |r| r.get(0))?
+            .collect::<DbResult<_>>()?;
+        let mut failed = Ok(());
+        let of = |reply: &Node| Ok((window_of(db, reply)?, folder_of(db, reply)?));
+        snapshot.each_node(&ids, |reply| match of(&reply) {
+            Ok((chat, folder)) => f(chat, reply, folder),
+            Err(e) => failed = Err(e),
+        })?;
+        failed
     }
 
     pub(crate) fn running_since(&self, project_id: ProjectId) -> DbResult<Option<i64>> {
@@ -296,10 +329,10 @@ impl Store {
 
     pub(crate) fn restore_node(&self, id: NodeId) -> DbResult<bool> {
         let db = self.db();
-        let is_wiped = "SELECT EXISTS (SELECT 1 FROM wipes WHERE chat_id = ?1)";
-        let is_wiped: bool =
-            db.query_row(is_wiped, [attempts::first_attempt(&db, id)?], |r| r.get(0))?;
-        if is_wiped {
+        let only_undo = "SELECT EXISTS (SELECT 1 FROM wipes WHERE chat_id = ?1)";
+        let first = attempts::first_attempt(&db, id)?;
+        let only_undo: bool = db.query_row(only_undo, [first], |r| r.get(0))?;
+        if only_undo || leaves_on(&db, first)? == Leaves::Nothing {
             return Ok(false);
         }
         restore_on(&db, id)
@@ -353,6 +386,26 @@ fn visible_in_preorder(db: &Connection, project_id: ProjectId) -> DbResult<Vec<N
     Ok(in_order.into_iter().map(|(i, _)| ids[i].0).collect())
 }
 
+fn chat_and_folder(db: &Connection, reply: &Node) -> DbResult<Option<(NodeId, PathBuf)>> {
+    let folder = folder_of(db, reply)?;
+    Ok(window_of(db, reply)?.map(|chat| (chat, folder)))
+}
+
+fn window_of(db: &Connection, reply: &Node) -> DbResult<Option<NodeId>> {
+    let mut started_by = reply.id;
+    while let Some(agent) = agent_of(db, started_by)? {
+        let starter = "SELECT parent_node_id FROM agents WHERE id = ?1";
+        started_by = db.query_row(starter, [agent], |r| r.get(0))?;
+    }
+    window_head(db, started_by)
+}
+
+fn folder_of(db: &Connection, reply: &Node) -> DbResult<PathBuf> {
+    let project = projects::project_on(db, reply.project_id)?;
+    let repos = repos::asked_with(db, reply.id)?;
+    Ok(repos::works_in(&project, repos.as_deref()).to_owned())
+}
+
 pub(super) const NODE_SELECT: &str = "SELECT id, project_id, parent_id, role, status, content_json,
     claude_session_id, created_at, session_epoch,
     (SELECT we.session_epoch FROM window_epochs we WHERE we.window_head = nodes.id), account_id,
@@ -361,6 +414,26 @@ pub(super) const NODE_SELECT: &str = "SELECT id, project_id, parent_id, role, st
 const GONE: &str = "WITH RECURSIVE gone(id) AS (
     SELECT id FROM nodes WHERE project_id = ?1 AND deleted_at IS NOT NULL
     UNION SELECT n.id FROM nodes n JOIN gone g ON n.parent_id = g.id)";
+
+const REPLIES_THAT_NAME: &str = "WITH RECURSIVE gone(id) AS (
+    SELECT id FROM nodes WHERE deleted_at IS NOT NULL
+    UNION SELECT n.id FROM gone g JOIN nodes n ON n.parent_id = g.id
+    UNION SELECT n.id FROM gone g JOIN agents a ON a.parent_node_id = g.id
+                                  JOIN nodes n ON n.agent_id = a.id),
+    names(name, in_json) AS (
+        SELECT value, substr(json_quote(value), 2, length(json_quote(value)) - 2) FROM json_each(?1))
+    SELECT reply.id FROM nodes reply
+        JOIN projects ON projects.id = reply.project_id
+        LEFT JOIN nodes message ON message.id = reply.parent_id
+    WHERE reply.role = 'assistant' AND reply.id NOT IN gone AND EXISTS (
+        SELECT 1 FROM names WHERE instr(reply.content_json, in_json)
+            OR instr(message.content_json, in_json) OR instr(projects.path, name))
+    ORDER BY reply.id";
+
+const REPLIES_AT_WORK: &str =
+    "SELECT id FROM nodes WHERE role = 'assistant' AND status = 'streaming'
+    UNION SELECT parent_node_id FROM shells WHERE status = 'running'
+    UNION SELECT parent_node_id FROM agents WHERE status = 'running'";
 
 const VISIBLE_UNDER: &str = "WITH RECURSIVE sub(id) AS (
     SELECT ?1 UNION ALL SELECT n.id FROM sub JOIN nodes n ON n.parent_id = sub.id

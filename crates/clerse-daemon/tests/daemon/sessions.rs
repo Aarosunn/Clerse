@@ -1,10 +1,13 @@
 use crate::harness::{
-    Client, Env, assistant_text_line, command_gone, give_command, init_line, last_stdin,
+    Client, Env, PNG_B64, assistant_text_line, command_gone, give_command, init_line, last_stdin,
     result_line, setting, sid_of, spawns, tool_use_line, wire_code,
 };
 use crate::messages::{inbox, reply_to, sent_as};
+use crate::repos::{blank, folders, last_start, made, named, note_folders};
 use crate::{agy_chats, codex_chats, shells, spawned};
-use clerse_protocol::{EndReason, ErrorCode, Event, Node, NodeStatus, PermissionOutcome};
+use clerse_protocol::{
+    Author, EndReason, ErrorCode, Event, Node, NodeStatus, PermissionOutcome, SessionNote,
+};
 use serde_json::{Value, json};
 use std::io::Write;
 use std::os::unix::fs::PermissionsExt;
@@ -260,6 +263,8 @@ async fn the_live_settings_are_checked() {
         ("agents_may_write", json!(1)),
         ("agents_may_open", json!("yes")),
         ("agents_may_branch", json!([])),
+        ("agents_may_list", json!("on")),
+        ("agents_may_read", json!(0)),
     ] {
         let e = c
             .try_call(
@@ -1523,6 +1528,142 @@ async fn a_branch_is_open_elsewhere_by_its_own_session() {
 }
 
 #[tokio::test]
+async fn a_branch_of_a_chat_open_in_a_terminal_begins_in_a_copy() {
+    let env = Env::new("allow").await;
+    let mut c = env.client().await;
+    let (pid, root) = c.setup(&env.proj()).await;
+    let first = c.turn(root, "one").await;
+    let session = sid_of(&c.nodes(pid).await, first);
+    let terminal = Terminal::start();
+    write_open(env.dir.path(), 7, &terminal.has_open(&session).to_string());
+    assert!(is_open(&mut c, root).await);
+
+    let draft = draft_below(&mut c, pid, first).await;
+    let (branch, of_branch) = c.turn_with(draft, "another way", json!({})).await;
+    assert_eq!(spawns(&env), 2, "log:\n{}", env.log());
+    let argv = env.argv(1);
+    assert!(argv.contains(&format!("--resume {session} ")), "{argv}");
+    assert!(argv.contains("--fork-session"), "{argv}");
+    let own = sid_of(&c.nodes(pid).await, of_branch);
+    assert_ne!(own, session);
+    assert!(!is_open(&mut c, branch).await, "no terminal has the copy");
+    assert!(is_open(&mut c, root).await);
+
+    let next = c.turn(of_branch, "and on").await;
+    let anyway = c.turn(first, "send anyway").await;
+    let nodes = c.nodes(pid).await;
+    assert_eq!(sid_of(&nodes, next), own);
+    assert_eq!(sid_of(&nodes, anyway), session);
+    assert_eq!(spawns(&env), 2, "each goes on in its own process");
+}
+
+#[tokio::test]
+async fn a_branch_takes_the_chats_process_over_only_when_no_terminal_can_have_its_session() {
+    for (what, processes) in [("a file that cannot be read", 2), ("another session", 1)] {
+        let env = Env::new("allow").await;
+        let mut c = env.client().await;
+        let (pid, root) = c.setup(&env.proj()).await;
+        let first = c.turn(root, "one").await;
+        let terminal = Terminal::start();
+        let entry = match what {
+            "another session" => terminal.has_open(FIRST).to_string(),
+            _ => "{\"pid\": 7, \"sess".to_owned(),
+        };
+        write_open(env.dir.path(), terminal.0.id(), &entry);
+        let draft = draft_below(&mut c, pid, first).await;
+        let of_branch = c.turn(draft, "another way").await;
+        assert_eq!(spawns(&env), processes, "{what}: {}", env.log());
+        let nodes = c.nodes(pid).await;
+        let shares = sid_of(&nodes, of_branch) == sid_of(&nodes, first);
+        assert_eq!(shares, processes == 1, "{what}");
+    }
+}
+
+#[tokio::test]
+async fn a_branch_begins_in_a_copy_after_a_closed_terminal_and_the_chat_gets_its_messages() {
+    let env = with_uuids("allow", "").await;
+    let mut c = env.client().await;
+    let (pid, _, a1, mut file) = chat_with_a_file(&env, &mut c).await;
+    file.terminal("two", "second");
+
+    let draft = draft_below(&mut c, pid, a1).await;
+    let of_branch = c.turn(draft, "another way").await;
+    assert_eq!(spawns(&env), 2, "log:\n{}", env.log());
+    let argv = env.argv(1);
+    assert!(
+        argv.contains(&format!("--resume {} ", file.session)),
+        "{argv}"
+    );
+    assert!(argv.contains("--fork-session"), "{argv}");
+    assert_ne!(sid_of(&c.nodes(pid).await, of_branch), file.session);
+
+    let a3 = c.turn(a1, "three").await;
+    assert_eq!(said(&mut c, pid, a3).await, WITH_THE_TERMINAL);
+    assert_eq!(sid_of(&c.nodes(pid).await, a3), file.session);
+    goes_on_in(&env.argv(2), &file.session);
+}
+
+#[tokio::test]
+async fn a_branch_begins_in_a_copy_when_the_session_file_leaves_a_doubt() {
+    for doubt in [
+        "a damaged line",
+        "our reply is off the newest line",
+        "the file cannot be read",
+        "a late result of the terminal's tool",
+    ] {
+        let env = with_uuids("allow", "").await;
+        let mut c = env.client().await;
+        let (pid, _, a1, mut file) = chat_with_a_file(&env, &mut c).await;
+        let mut tip = a1;
+        match doubt {
+            "a damaged line" => file.add("{\"type\":\"user\",\"message\":{\"content\":\"Ty\n"),
+            "our reply is off the newest line" => {
+                file.last = None;
+                file.asks("cli", "start over");
+            }
+            "the file cannot be read" => {
+                std::fs::remove_file(&file.path).unwrap();
+                std::fs::create_dir(&file.path).unwrap();
+            }
+            _ => {
+                let call = json!({"type": "tool_use", "id": "t1", "name": "Bash", "input": {}});
+                file.asks("cli", "two");
+                let calls = json!({"role": "assistant", "id": "m2", "content": [call]});
+                file.row("cli", "a2", calls);
+                tip = c.turn(a1, "three").await;
+                file.ours(&env, "three", tip);
+                let result = json!({"type": "tool_result", "tool_use_id": "t1", "content": "ok"});
+                let message = json!({"role": "user", "content": [result]});
+                let row = json!({"type": "user", "uuid": "r2", "parentUuid": "a2",
+                    "sessionId": file.session, "timestamp": "2026-12-25T10:30:00.000Z",
+                    "entrypoint": "cli", "message": message});
+                file.add(&format!("{row}\n"));
+            }
+        }
+        let before = spawns(&env);
+        let draft = draft_below(&mut c, pid, tip).await;
+        let of_branch = c.turn(draft, "another way").await;
+        assert_eq!(spawns(&env), before + 1, "{doubt}: {}", env.log());
+        let argv = env.argv(before);
+        assert!(argv.contains("--fork-session"), "{doubt}: {argv}");
+        let own = sid_of(&c.nodes(pid).await, of_branch);
+        assert_ne!(own, file.session, "{doubt}");
+    }
+}
+
+#[tokio::test]
+async fn a_branch_takes_the_process_over_when_the_file_holds_nothing_from_elsewhere() {
+    let env = with_uuids("allow", "").await;
+    let mut c = env.client().await;
+    let (pid, _, a1, mut file) = chat_with_a_file(&env, &mut c).await;
+    file.asks("clerse", "a turn of our own process");
+    let draft = draft_below(&mut c, pid, a1).await;
+    let of_branch = c.turn(draft, "another way").await;
+    assert_eq!(spawns(&env), 1, "log:\n{}", env.log());
+    assert_eq!(sid_of(&c.nodes(pid).await, of_branch), file.session);
+}
+
+#[tokio::test]
 async fn a_window_without_a_claude_session_has_no_line_and_is_not_open_elsewhere() {
     let mut env = Env::new("allow").await;
     let codex = codex_chats::script(&[codex_chats::START, codex_chats::SAYS_PINEAPPLE]);
@@ -2194,6 +2335,7 @@ fn costs(total: f64) -> String {
 async fn with_totals(totals: [f64; 3]) -> Env {
     let dir = tempfile::tempdir().unwrap();
     let at = dir.path().display().to_string();
+    std::fs::write(dir.path().join("fake.log"), "").unwrap();
     for (n, total) in totals.into_iter().enumerate() {
         std::fs::write(dir.path().join(format!("total_{n}")), costs(total)).unwrap();
     }
@@ -2570,4 +2712,577 @@ async fn a_session_that_can_be_resumed_without_its_file_keeps_its_cost() {
     goes_on_in(&env.argv(1), &file.session);
     let cost = content(&mut c, pid, a2).await["cost_usd"].as_f64().unwrap();
     assert!((cost - 0.04).abs() < 1e-9, "{cost}");
+}
+
+fn session_file(env: &Env, id: &str) -> SessionFile {
+    let projects = env.dir.path().join("transcripts");
+    SessionFile {
+        path: session_path(&projects, &env.proj(), id),
+        session: id.to_owned(),
+        last: None,
+        rows: 0,
+    }
+}
+
+async fn open(c: &mut Client, pid: i64, id: &str) -> Result<Value, (String, String)> {
+    let ask = json!({"project_id": pid, "account_id": 1, "session_id": id});
+    c.try_ask("session.open", ask).await
+}
+
+async fn opened(c: &mut Client, pid: i64, id: &str) -> i64 {
+    let answer = open(c, pid, id).await.unwrap();
+    let chat = answer["chat_id"].as_i64().unwrap();
+    assert_eq!(answer, json!({"chat_id": chat}));
+    chat
+}
+
+async fn messages(c: &mut Client, node: i64) -> Vec<Node> {
+    let chat = c.ask("chat.nodes", json!({"node_id": node})).await;
+    assert_eq!(chat["chat_id"], node);
+    serde_json::from_value(chat["nodes"].clone()).unwrap()
+}
+
+async fn on_canvas(c: &mut Client, pid: i64) -> Vec<i64> {
+    let canvas = c.ask("canvas.chats", json!({"project_id": pid})).await;
+    let chats = canvas["chats"].as_array().unwrap().iter();
+    chats.map(|c| c["chat_id"].as_i64().unwrap()).collect()
+}
+
+const WRITES_SEEN: &str = "PRAGMA data_version";
+
+#[tokio::test]
+async fn an_opened_session_is_a_chat_with_all_that_its_file_holds_and_starts_no_reply() {
+    let env = Env::new("allow").await;
+    let mut c = env.client().await;
+    let (pid, _) = c.setup(&env.proj()).await;
+    let mut file = session_file(&env, FIRST);
+    let source = json!({"type": "base64", "media_type": "image/png", "data": PNG_B64});
+    let look = json!([{"type": "text", "text": "look"}, {"type": "image", "source": source}]);
+    file.row("cli", "look", json!({"role": "user", "content": look}));
+    let call = json!({"type": "tool_use", "id": "call", "name": "Bash",
+        "input": {"command": "ls"}});
+    let calls = json!({"role": "assistant", "id": "m", "model": "m", "content": [call]});
+    file.row("cli", "calls", calls);
+    let output = "all of it\n".repeat(10_000);
+    let result = json!([{"type": "tool_result", "tool_use_id": "call", "content": output}]);
+    file.row("cli", "result", json!({"role": "user", "content": result}));
+    file.says("cli", "seen", "seen");
+    file.terminal("two", "second");
+    let written = std::fs::read(&file.path).unwrap();
+    assert_eq!(listed(&mut c, pid).await[0]["session_id"], FIRST);
+
+    let chat = opened(&mut c, pid, FIRST).await;
+    let nodes = messages(&mut c, chat).await;
+    let said: Vec<_> = (nodes.iter())
+        .map(|n| (&*n.content.text, (n.created_at - TEN_O_CLOCK) / 60_000))
+        .collect();
+    assert_eq!(said, [("look", 1), ("seen", 2), ("two", 5), ("second", 6)]);
+    let of_call = json!({"node_id": nodes[1].id, "tool_use_id": "call"});
+    let whole = c.ask("tool.output", of_call).await;
+    assert_eq!(whole["text"], output);
+    let picture = json!({"id": nodes[0].content.attachments[0].id});
+    assert_eq!(c.ask("attachment.get", picture).await["data"], PNG_B64);
+
+    assert_eq!(listed(&mut c, pid).await, json!([]), "it is a chat now");
+    assert!(on_canvas(&mut c, pid).await.contains(&chat));
+    assert_eq!(env.log(), "", "no CLI was started");
+    assert_eq!(std::fs::read(&file.path).unwrap(), written);
+}
+
+#[tokio::test]
+async fn a_message_of_only_a_picture_is_asked_again_with_just_its_picture() {
+    let env = Env::new("allow").await;
+    let mut c = env.client().await;
+    let (pid, _) = c.setup(&env.proj()).await;
+    let mut file = session_file(&env, FIRST);
+    let source = json!({"type": "base64", "media_type": "image/png", "data": PNG_B64});
+    let look = json!([{"type": "image", "source": source}]);
+    file.row("cli", "look", json!({"role": "user", "content": look}));
+    file.says("cli", "seen", "seen");
+    let chat = opened(&mut c, pid, FIRST).await;
+
+    let blank = json!({"node_id": chat, "prompt": " "});
+    let refused = c.try_call("turn.resend", blank).await.unwrap_err();
+    assert_eq!(refused.0, "bad_request", "an edit has words");
+    c.resent(json!({"node_id": chat})).await;
+    let sent = last_stdin(&env);
+    let sent: Value = serde_json::from_str(sent.strip_prefix("stdin ").unwrap()).unwrap();
+    assert_eq!(sent["message"]["content"], look);
+    let nodes = messages(&mut c, chat).await;
+    let of_mine = |n: &&Node| n.content.resend_of == Some(chat);
+    let mine = nodes.iter().find(of_mine).unwrap();
+    assert_eq!(mine.content.text, "");
+    assert_eq!(mine.content.attachments, nodes[0].content.attachments);
+}
+
+#[tokio::test]
+async fn another_window_hears_of_the_opened_chat_without_a_word_of_it_and_reads_it() {
+    let env = Env::new("allow").await;
+    let mut c = env.client().await;
+    let (pid, _) = c.setup(&env.proj()).await;
+    let mut other = env.client().await;
+    let to = json!({"project_id": pid});
+    other.call("events.subscribe", to).await;
+    session_file(&env, FIRST).terminal("zanzibar", "zanzibar too");
+
+    let chat = opened(&mut c, pid, FIRST).await;
+    let mut heard = vec![];
+    loop {
+        heard.push(other.wait_event(|_| true).await);
+        if let Some(Event::CanvasChatsUpdated { canvas }) = heard.last()
+            && canvas.chats.iter().any(|one| one.chat_id == chat)
+        {
+            break;
+        }
+    }
+    let theirs = messages(&mut other, chat).await;
+    let texts: Vec<_> = theirs.iter().map(|n| &*n.content.text).collect();
+    assert_eq!(texts, ["zanzibar", "zanzibar too"]);
+    assert_eq!(theirs, messages(&mut c, chat).await);
+
+    heard.extend(other.events.drain(..));
+    let heard = serde_json::to_string(&heard).unwrap();
+    assert!(!heard.contains("zanzibar"), "{heard}");
+    let logged = "SELECT count(*) FROM events WHERE payload_json LIKE '%zanzibar%'";
+    assert_eq!(env.db().value::<i64>(logged, []), 0);
+}
+
+#[tokio::test]
+async fn a_session_opened_by_two_windows_at_once_is_one_chat_for_which_one_leaves() {
+    let env = Env::new("allow").await;
+    let mut c = env.client().await;
+    let (pid, first) = c.setup(&env.proj()).await;
+    setting(&mut c, "max_canvas_chats", json!(3)).await;
+    let before = [first, c.new_chat(pid).await, c.new_chat(pid).await];
+    session_file(&env, FIRST).terminal("one", "first");
+
+    let mut other = env.client().await;
+    let (one, two) = tokio::join!(opened(&mut c, pid, FIRST), opened(&mut other, pid, FIRST));
+    assert_eq!(one, two);
+    let canvas = on_canvas(&mut c, pid).await;
+    let stayed = before.iter().filter(|chat| canvas.contains(chat));
+    assert_eq!((canvas.len(), stayed.count()), (3, 2), "{canvas:?}");
+    assert!(canvas.contains(&one));
+
+    assert_eq!(opened(&mut other, pid, FIRST).await, one);
+    assert_eq!(on_canvas(&mut c, pid).await, canvas);
+    assert_eq!(messages(&mut c, one).await.len(), 2);
+}
+
+#[tokio::test]
+async fn an_opened_session_counts_as_used_now_so_the_next_new_chat_leaves_it() {
+    let env = Env::new("allow").await;
+    let mut c = env.client().await;
+    let (pid, first) = c.setup(&env.proj()).await;
+    setting(&mut c, "max_canvas_chats", json!(2)).await;
+    let mut file = session_file(&env, FIRST);
+    file.terminal("one", "first");
+    let long_ago = std::fs::read_to_string(&file.path).unwrap();
+    std::fs::write(&file.path, long_ago.replace("2026-", "2001-")).unwrap();
+    let chat = opened(&mut c, pid, FIRST).await;
+    assert_eq!(on_canvas(&mut c, pid).await, [chat, first]);
+    let next = c.new_chat(pid).await;
+    assert_eq!(on_canvas(&mut c, pid).await, [next, chat]);
+}
+
+#[tokio::test]
+async fn on_a_full_canvas_only_a_session_that_is_a_chat_already_gives_its_number() {
+    let env = Env::new("allow").await;
+    let mut c = env.client().await;
+    let (pid, first) = c.setup(&env.proj()).await;
+    setting(&mut c, "max_canvas_chats", json!(2)).await;
+    session_file(&env, FIRST).terminal("one", "first");
+    let chat = opened(&mut c, pid, FIRST).await;
+    let reply = messages(&mut c, chat).await[1].id;
+    let draft = draft_below(&mut c, pid, reply).await;
+    let (_, of_branch) = c.turn_with(draft, "another way", json!({})).await;
+    c.parked().await;
+    let db = env.db();
+    let set = "UPDATE nodes SET claude_session_id = ?1 WHERE id = ?2";
+    assert_eq!(db.change(set, (SECOND, of_branch)), 1);
+    session_file(&env, THIRD).terminal("three", "third");
+    for pinned in [first, chat] {
+        let pin = json!({"node_id": pinned, "pinned": true});
+        c.call("canvas.pin", pin).await;
+    }
+
+    std::fs::remove_file(session_file(&env, FIRST).path).unwrap();
+    let before = (db.value::<i64>(WRITES_SEEN, []), c.nodes(pid).await);
+    let (code, why) = open(&mut c, pid, THIRD).await.unwrap_err();
+    assert_eq!(code, wire_code(ErrorCode::CanvasFull), "{why}");
+    assert_eq!(opened(&mut c, pid, FIRST).await, chat);
+    assert_eq!(opened(&mut c, pid, SECOND).await, chat, "a branch has it");
+    let after = (db.value::<i64>(WRITES_SEEN, []), c.nodes(pid).await);
+    assert_eq!(after, before);
+}
+
+#[tokio::test]
+async fn a_session_that_is_wiped_cleared_or_empty_is_refused_and_nobody_leaves_for_it() {
+    let env = Env::new("allow").await;
+    let mut c = env.client().await;
+    let (pid, _) = c.setup(&env.proj()).await;
+    for (id, puts_away) in [(FIRST, "chat.wipe"), (SECOND, "chat.clear")] {
+        session_file(&env, id).terminal("one", "first");
+        let chat = opened(&mut c, pid, id).await;
+        c.call(puts_away, json!({"node_id": chat})).await;
+    }
+    let named = json!({"type": "custom-title", "customTitle": "No message"});
+    session_file(&env, THIRD).add(&format!("{named}\n"));
+    let canvas = on_canvas(&mut c, pid).await;
+    setting(&mut c, "max_canvas_chats", json!(canvas.len())).await;
+
+    let db = env.db();
+    let before = db.value::<i64>(WRITES_SEEN, []);
+    for (id, because) in [
+        (FIRST, "deleted, replaced, cleared or wiped"),
+        (SECOND, "deleted, replaced, cleared or wiped"),
+        (THIRD, "no message"),
+    ] {
+        let (code, why) = open(&mut c, pid, id).await.unwrap_err();
+        assert_eq!(code, wire_code(ErrorCode::BadRequest), "{why}");
+        assert!(why.contains(because), "{why}");
+    }
+    assert_eq!(on_canvas(&mut c, pid).await, canvas);
+    assert_eq!(db.value::<i64>(WRITES_SEEN, []), before);
+}
+
+#[tokio::test]
+async fn a_session_is_opened_by_its_id_from_a_known_folder_and_claude_login_only() {
+    let env = Env::new("allow").await;
+    let mut c = env.client().await;
+    let (pid, _) = c.setup(&env.proj()).await;
+    let login = env.dir.path().join("second");
+    let second = login_in(&mut c, &login).await;
+    let codex = "INSERT INTO accounts (driver, name) VALUES ('codex', 'Codex')";
+    let codex = env.db().insert(codex, []);
+    session_file(&env, FIRST).terminal("one", "first");
+    let there = typed("cli", 1, "There");
+    let there = there.replacen('{', "{\"uuid\":\"there\",", 1);
+    write_session(&login.join("projects"), &env.proj(), FOURTH, &there);
+    let real = env.dir.path().join("elsewhere.jsonl");
+    std::fs::write(&real, typed("cli", 1, "Elsewhere")).unwrap();
+    std::os::unix::fs::symlink(&real, session_file(&env, SECOND).path).unwrap();
+    let nodes = c.nodes(pid).await;
+
+    let up = format!("../{FIRST}");
+    for (project, account, id, refused) in [
+        (pid + 1, 1, FIRST, ErrorCode::NotFound),
+        (pid, codex + 1, FIRST, ErrorCode::NotFound),
+        (pid, codex, FIRST, ErrorCode::BadRequest),
+        (pid, 1, &*up, ErrorCode::BadRequest),
+        (pid, 1, "", ErrorCode::BadRequest),
+        (pid, 1, THIRD, ErrorCode::NotFound),
+        (pid, 1, SECOND, ErrorCode::Internal),
+        (pid, 1, FOURTH, ErrorCode::NotFound),
+    ] {
+        let ask = json!({"project_id": project, "account_id": account, "session_id": id});
+        let (code, why) = c.try_ask("session.open", ask).await.unwrap_err();
+        assert_eq!(
+            code,
+            wire_code(refused),
+            "{project} {account} {id:?}: {why}"
+        );
+    }
+    let mut stranger = env.stranger().await;
+    let (code, _) = open(&mut stranger, pid, FIRST).await.unwrap_err();
+    assert_eq!(code, wire_code(ErrorCode::NotAllowed));
+    assert_eq!(c.nodes(pid).await, nodes);
+
+    let ask = json!({"project_id": pid, "account_id": second, "session_id": FOURTH});
+    let chat = c.ask("session.open", ask).await["chat_id"]
+        .as_i64()
+        .unwrap();
+    let there = messages(&mut c, chat).await;
+    assert_eq!(
+        (&*there[0].content.text, there[0].account_id),
+        ("There", second)
+    );
+}
+
+#[tokio::test]
+async fn only_a_name_that_the_user_or_claude_gave_the_session_is_the_chats_title() {
+    let env = Env::new("allow").await;
+    let mut c = env.client().await;
+    let (pid, _) = c.setup(&env.proj()).await;
+    let by_claude = json!({"type": "ai-title", "aiTitle": "By Claude"});
+    let by_user = json!({"type": "custom-title", "customTitle": "By the user"});
+    for (id, names, title) in [
+        (FIRST, vec![], None),
+        (SECOND, vec![&by_claude], Some("By Claude")),
+        (THIRD, vec![&by_user, &by_claude], Some("By the user")),
+    ] {
+        let mut file = session_file(&env, id);
+        file.terminal("Fix the parser", "Done.");
+        for name in names {
+            file.add(&format!("{name}\n"));
+        }
+        let chat = opened(&mut c, pid, id).await;
+        let first = messages(&mut c, chat).await[0].content.clone();
+        assert_eq!(first.title.as_deref(), title);
+        assert_eq!(first.title_by, title.map(|_| Author::Owner));
+        if title.is_none() {
+            let reply = messages(&mut c, chat).await[1].id;
+            c.turn(reply, "Go on").await;
+            let first = messages(&mut c, chat).await[0].content.clone();
+            assert_eq!(first.title.as_deref(), Some("Fix the parser"));
+            assert_eq!(first.title_by, Some(Author::Agent));
+        }
+    }
+}
+
+#[tokio::test]
+async fn the_next_message_goes_on_in_the_opened_session_as_it_was_typed() {
+    type Ends = fn(&mut SessionFile);
+    let with_a_reply: Ends = |file| file.terminal("one", "first");
+    let with_a_command: Ends = |file| {
+        file.terminal("one", "first");
+        let model = "<command-name>/model</command-name>\n<command-args></command-args>";
+        file.asks("cli", model);
+        file.asks("cli", "<local-command-stdout>Set</local-command-stdout>");
+    };
+    let with_a_stop: Ends = |file| file.terminal_stops("one", "half of it");
+    for (end, prompt) in [
+        (with_a_reply, "ordinary words"),
+        (with_a_command, "ordinary words"),
+        (with_a_stop, "ordinary words"),
+        (with_a_stop, "/compact"),
+    ] {
+        let env = with_totals([0.01, 0.05, 0.06]).await;
+        let mut c = env.client().await;
+        let (pid, _) = c.setup(&env.proj()).await;
+        end(&mut session_file(&env, FIRST));
+        let chat = opened(&mut c, pid, FIRST).await;
+        let read = messages(&mut c, chat).await;
+        let reply = c.turn(read.last().unwrap().id, prompt).await;
+
+        goes_on_in(&env.argv(0), FIRST);
+        let sent = last_stdin(&env);
+        let sent: Value = serde_json::from_str(sent.strip_prefix("stdin ").unwrap()).unwrap();
+        assert_eq!(sent["message"]["content"], prompt);
+        let nodes = messages(&mut c, chat).await;
+        assert_eq!(nodes[1..read.len()], read[1..], "only the first got a name");
+        assert_eq!(nodes.len(), read.len() + 2);
+        assert_eq!(sid_of(&nodes, reply), FIRST);
+        let own = content(&mut c, pid, reply).await;
+        assert_eq!(own["cost_usd"], Value::Null, "not what the terminal spent");
+        assert_eq!(own["session_note"], Value::Null);
+    }
+}
+
+fn words_and_notes(nodes: &[Node]) -> Vec<(&str, Option<SessionNote>)> {
+    (nodes.iter())
+        .map(|n| (&*n.content.text, n.content.session_note))
+        .collect()
+}
+
+#[tokio::test]
+async fn the_last_reply_of_an_opened_session_says_that_a_line_was_unreadable() {
+    let env = Env::new("allow").await;
+    let mut c = env.client().await;
+    let (pid, _) = c.setup(&env.proj()).await;
+    let mut file = session_file(&env, FIRST);
+    file.terminal("one", "first");
+    file.add("{no json\n");
+    file.terminal("two", "second");
+    let mut whole = session_file(&env, SECOND);
+    whole.terminal("three", "third");
+
+    let chat = opened(&mut c, pid, FIRST).await;
+    let nodes = messages(&mut c, chat).await;
+    let unread = Some(SessionNote::Unread);
+    let read = [
+        ("one", None),
+        ("first", None),
+        ("two", None),
+        ("second", unread),
+    ];
+    assert_eq!(words_and_notes(&nodes), read);
+    let chat = opened(&mut c, pid, SECOND).await;
+    let nodes = messages(&mut c, chat).await;
+    assert_eq!(words_and_notes(&nodes), [("three", None), ("third", None)]);
+}
+
+#[tokio::test]
+async fn a_late_answer_fills_the_empty_reply_that_says_that_a_line_was_unreadable() {
+    let env = with_uuids("allow", "").await;
+    let mut c = env.client().await;
+    let (pid, _) = c.setup(&env.proj()).await;
+    let mut file = session_file(&env, FIRST);
+    file.terminal("one", "first");
+    file.add("{no json\n");
+    file.asks("cli", "two");
+    let chat = opened(&mut c, pid, FIRST).await;
+    let nodes = messages(&mut c, chat).await;
+    let unread = Some(SessionNote::Unread);
+    let read = [("one", None), ("first", None), ("two", None), ("", unread)];
+    assert_eq!(words_and_notes(&nodes), read);
+
+    file.says("cli", "late", "second");
+    let empty = nodes[3].id;
+    c.turn(empty, "three").await;
+    let nodes = messages(&mut c, chat).await;
+    let filled = [
+        ("two", None),
+        ("second", unread),
+        ("three", None),
+        ("clerse-ok", None),
+    ];
+    assert_eq!(words_and_notes(&nodes)[2..], filled);
+    assert_eq!((nodes[3].id, nodes[3].status), (empty, NodeStatus::Done));
+}
+
+fn session_in(env: &Env, folder: &Path, id: &str) -> SessionFile {
+    let projects = env.dir.path().join("transcripts");
+    SessionFile {
+        path: session_path(&projects, folder, id),
+        ..session_file(env, id)
+    }
+}
+
+async fn ran_with(c: &mut Client, pid: i64, chat: i64) -> (Value, Value) {
+    let sent = messages(c, chat).await[0].content.repos.clone();
+    let lists = c.ask("repo.list", json!({"project_id": pid})).await;
+    let mut lists = lists.as_array().unwrap().iter();
+    let its = lists.find(|of| of["chat_id"] == chat).unwrap();
+    let its = its["repos"].as_array().unwrap().iter();
+    let now: Vec<_> = its.map(|repo| repo["path"].clone()).collect();
+    (json!(sent), json!(now))
+}
+
+#[tokio::test]
+async fn a_session_opens_in_its_own_repo() {
+    let env = Env::new("allow").await;
+    let [api] = folders(&env, ["api"]);
+    let proj = env.proj().canonicalize().unwrap();
+    let mut c = env.client().await;
+    let (pid, chat) = c.setup(&proj).await;
+    c.ask("repo.add", named(chat, &api)).await;
+    for (folder, id, says) in [
+        (&api, FIRST, "in api"),
+        (&api, SECOND, "a copy"),
+        (&proj, SECOND, "in proj"),
+    ] {
+        session_in(&env, folder, id).terminal(says, "Done.");
+    }
+    let all = listed(&mut c, pid).await;
+    let mut all: Vec<_> = (all.as_array().unwrap().iter())
+        .map(|s| (s["session_id"].as_str(), s["title"].as_str()))
+        .collect();
+    all.sort_unstable();
+    let once = [(FIRST, "in api"), (SECOND, "in proj")];
+    assert_eq!(all, once.map(|(id, title)| (Some(id), Some(title))));
+
+    let of_proj = opened(&mut c, pid, SECOND).await;
+    let from_before = (Value::Null, json!([proj]));
+    assert_eq!(ran_with(&mut c, pid, of_proj).await, from_before);
+    let of_api = opened(&mut c, pid, FIRST).await;
+    let in_api = (json!([api]), json!([api]));
+    assert_eq!(ran_with(&mut c, pid, of_api).await, in_api);
+    let last = messages(&mut c, of_api).await[1].id;
+    c.turn(last, "and on").await;
+    goes_on_in(&env.argv(0), FIRST);
+}
+
+#[tokio::test]
+async fn a_session_of_the_clerse_folder_opens_without_a_repo() {
+    let env = Env::new("allow").await;
+    let proj = env.proj().canonicalize().unwrap();
+    let mut c = env.client().await;
+    let (pid, chat) = c.setup(&proj).await;
+    c.ask("repo.remove", named(chat, &proj)).await;
+    c.turn(chat, "hi").await;
+    let project = "SELECT home FROM projects WHERE id = ?1";
+    let home = PathBuf::from(env.db().value::<String>(project, [pid]));
+    assert_ne!(home, proj);
+    session_in(&env, &home, FIRST).terminal("one", "first");
+    assert_eq!(listed(&mut c, pid).await[0]["session_id"], FIRST);
+    let chat = opened(&mut c, pid, FIRST).await;
+    let nowhere = (json!([]), json!([]));
+    assert_eq!(ran_with(&mut c, pid, chat).await, nowhere);
+}
+
+async fn project_with_api(env: &Env, c: &mut Client) -> (i64, PathBuf) {
+    let [api] = folders(env, ["api"]);
+    let (pid, chat) = c.setup(&env.proj()).await;
+    c.ask("repo.add", named(chat, &api)).await;
+    (pid, api)
+}
+
+async fn is_listed_and_opens_in(c: &mut Client, pid: i64, id: &str, repo: &Path) {
+    let all = listed(c, pid).await;
+    let all: Vec<_> = (all.as_array().unwrap().iter())
+        .map(|s| &s["session_id"])
+        .collect();
+    assert_eq!(all, [id]);
+    let chat = opened(c, pid, id).await;
+    let in_repo = (json!([repo]), json!([repo]));
+    assert_eq!(ran_with(c, pid, chat).await, in_repo);
+    let said: Vec<_> = (messages(c, chat).await.into_iter())
+        .map(|n| n.content.text)
+        .collect();
+    assert_eq!(said, ["one", "first"]);
+}
+
+#[tokio::test]
+async fn a_refused_folder_hides_no_session_of_another_repo() {
+    let env = Env::new("allow").await;
+    let mut c = env.client().await;
+    let (pid, api) = project_with_api(&env, &mut c).await;
+    session_in(&env, &api, FIRST).terminal("one", "first");
+    let named = json!({"type": "custom-title", "customTitle": "No message"});
+    session_in(&env, &api, SECOND).add(&format!("{named}\n"));
+    let refused = session_file(&env, FIRST).path;
+    let refused = refused.parent().unwrap();
+    std::fs::remove_dir(refused).unwrap();
+    std::fs::write(refused, "no folder").unwrap();
+
+    is_listed_and_opens_in(&mut c, pid, FIRST, &api).await;
+    for id in [SECOND, THIRD] {
+        let (code, why) = open(&mut c, pid, id).await.unwrap_err();
+        assert_eq!(code, wire_code(ErrorCode::Internal), "{why}");
+        assert!(why.contains("refused non-directory parent"), "{why}");
+    }
+}
+
+#[tokio::test]
+async fn a_file_without_a_message_hides_no_session_of_another_repo() {
+    let env = Env::new("allow").await;
+    let mut c = env.client().await;
+    let (pid, api) = project_with_api(&env, &mut c).await;
+    let named = json!({"type": "custom-title", "customTitle": "No message"});
+    session_file(&env, FIRST).add(&format!("{named}\n"));
+    session_in(&env, &api, FIRST).terminal("one", "first");
+    is_listed_and_opens_in(&mut c, pid, FIRST, &api).await;
+}
+
+#[tokio::test]
+async fn an_opened_session_goes_on_in_its_repo() {
+    let env = with_uuids("allow", "").await;
+    note_folders(&env);
+    let [gone, api] = folders(&env, ["gone", "api"]);
+    let mut c = env.client().await;
+    let pid = blank(&mut c).await;
+    made(&mut c, pid, json!([gone, api])).await;
+    std::fs::remove_dir(&gone).unwrap();
+    let mut file = session_in(&env, &api, FIRST);
+    file.terminal("one", "first");
+
+    let chat = opened(&mut c, pid, FIRST).await;
+    let in_api = (json!([api]), json!([api]));
+    assert_eq!(ran_with(&mut c, pid, chat).await, in_api);
+    let line = format!(
+        "cd '{}' && env -u CLAUDE_CONFIG_DIR claude --resume '{FIRST}'",
+        api.display()
+    );
+    assert_eq!(line_of(&mut c, chat).await, line);
+
+    file.terminal("two", "second");
+    let last = messages(&mut c, chat).await[1].id;
+    let reply = c.turn(last, "three").await;
+    assert_eq!(said(&mut c, pid, reply).await[..2], ["one", "first"]);
+    assert_eq!(said(&mut c, pid, reply).await[2..], WITH_THE_TERMINAL[2..]);
+    let (folder, argv) = last_start(&env);
+    assert_eq!(folder, api);
+    goes_on_in(&argv, FIRST);
+    assert_eq!(line_of(&mut c, chat).await, line);
 }

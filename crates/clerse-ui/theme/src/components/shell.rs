@@ -7,6 +7,17 @@ use gpui::{
 use std::cell::RefCell;
 use std::rc::Rc;
 
+pub(super) fn quiet_face(label: impl Into<SharedString>, ink: u32) -> Div {
+    text_w(TYPE_SIDE_FACTS, ink, WEIGHT_MEDIUM)
+        .flex_none()
+        .h(u(SHELL_ROW_H))
+        .px(u(8.))
+        .rounded(u(6.))
+        .flex()
+        .items_center()
+        .child(label.into())
+}
+
 pub fn quiet_button(
     id: impl Into<SharedString>,
     label: impl Into<SharedString>,
@@ -15,22 +26,15 @@ pub fn quiet_button(
 ) -> Stateful<Div> {
     let id: SharedString = id.into();
     let sel = id.clone();
-    text_w(TYPE_SIDE_FACTS, ink, WEIGHT_MEDIUM)
+    quiet_face(label, ink)
         .id(gpui::ElementId::Name(id))
         .debug_selector(move || sel.to_string())
-        .flex_none()
-        .h(u(SHELL_ROW_H))
-        .px(u(8.))
-        .rounded(u(6.))
-        .flex()
-        .items_center()
         .cursor_pointer()
         .hover(move |s| {
             s.bg(color(agent.grey(QUIET_BUTTON_HOVER)))
                 .text_color(color(TEXT))
         })
         .keeps_press()
-        .child(label.into())
 }
 
 #[derive(Clone)]
@@ -71,29 +75,7 @@ fn run_clock(secs: Rc<dyn Fn() -> i64>, say: fn(i64) -> String) -> AnyElement {
     .into_any_element()
 }
 
-pub fn shell_facts(
-    command: SharedString,
-    mark: SideMark,
-    state: SharedString,
-    time: RunTime,
-    stop: Option<AnyElement>,
-    agent: AgentLook,
-) -> Div {
-    let line = |ink: u32| text(TYPE_SIDE_FACTS, ink).line_height(gpui::relative(1.45));
-    let hot = mark.hot();
-    let tip = command.clone();
-    let task = mono(TYPE_SIDE_FACTS, SHELL_COMMAND)
-        .id("shell-command")
-        .line_height(gpui::relative(1.45))
-        .w_full()
-        .overflow_hidden()
-        .text_ellipsis()
-        .tooltip(text_tip(tip))
-        .child(command);
-    let time = match time {
-        RunTime::Going(secs, say) => run_clock(secs, say),
-        RunTime::Over(s) => line(SIDE_NOTE).flex_none().child(s).into_any_element(),
-    };
+pub(super) fn facts_frame(agent: AgentLook) -> Div {
     div()
         .debug_selector(|| "side-facts".to_string())
         .flex_none()
@@ -105,44 +87,80 @@ pub fn shell_facts(
         .pb(u(10.))
         .border_b_1()
         .border_color(color(agent.grey(SIDE_FACTS_LINE)))
-        .child(task)
+}
+
+pub(super) fn facts_state(mark: SideMark, word: SharedString) -> Div {
+    let ink = if mark.hot() { SIDE_HOT_TEXT } else { TEXT };
+    div()
+        .flex()
+        .items_center()
+        .gap(u(7.))
+        .child(side_mark(mark, false))
         .child(
-            div()
-                .flex()
-                .items_center()
-                .gap(u(14.))
-                .min_h(u(SHELL_ROW_H))
-                .child(
-                    div()
-                        .flex_1()
-                        .min_w_0()
-                        .flex()
-                        .items_center()
-                        .gap(u(7.))
-                        .child(side_mark(mark, false))
-                        .child(
-                            line(if hot { SIDE_HOT_TEXT } else { TEXT })
-                                .font_weight(WEIGHT_SEMIBOLD)
-                                .child(state),
-                        ),
-                )
-                .child(time)
-                .children(stop.map(|s| div().flex_none().mr(u(-8.)).child(s))),
+            text(TYPE_SIDE_FACTS, ink)
+                .line_height(gpui::relative(1.45))
+                .font_weight(WEIGHT_SEMIBOLD)
+                .child(word),
         )
 }
 
+pub(super) fn facts_row(state: Div, rest: impl IntoElement, stop: Option<AnyElement>) -> Div {
+    div()
+        .flex()
+        .items_center()
+        .gap(u(14.))
+        .min_h(u(SHELL_ROW_H))
+        .child(state)
+        .child(rest)
+        .children(stop.map(|s| div().flex_none().mr(u(-8.)).child(s)))
+}
+
+pub fn shell_facts(
+    command: SharedString,
+    mark: SideMark,
+    state: SharedString,
+    time: RunTime,
+    stop: Option<AnyElement>,
+    agent: AgentLook,
+) -> Div {
+    let tip = command.clone();
+    let task = mono(TYPE_SIDE_FACTS, SHELL_COMMAND)
+        .id("shell-command")
+        .line_height(gpui::relative(1.45))
+        .w_full()
+        .overflow_hidden()
+        .text_ellipsis()
+        .tooltip(text_tip(tip))
+        .child(command);
+    let time = match time {
+        RunTime::Going(secs, say) => run_clock(secs, say),
+        RunTime::Over(s) => text(TYPE_SIDE_FACTS, SIDE_NOTE)
+            .line_height(gpui::relative(1.45))
+            .flex_none()
+            .child(s)
+            .into_any_element(),
+    };
+    let state = facts_state(mark, state).flex_1().min_w_0();
+    facts_frame(agent)
+        .child(task)
+        .child(facts_row(state, time, stop))
+}
+
+pub fn to_end_label(new_lines: u64) -> String {
+    match new_lines {
+        0 => "\u{2193} Latest".to_string(),
+        1 => "\u{2193} 1 new line".to_string(),
+        n => format!("\u{2193} {n} new lines"),
+    }
+}
+
 pub fn to_end_button(label: impl Into<SharedString>, agent: AgentLook) -> Stateful<Div> {
-    text_w(TYPE_SIDE_FACTS, TEXT, WEIGHT_MEDIUM)
+    quiet_face(label, TEXT)
         .id("shell-end")
         .debug_selector(|| "shell-end".to_string())
         .absolute()
         .right(u(16.))
         .bottom(u(12.))
-        .h(u(SHELL_ROW_H))
-        .px(u(8.))
-        .rounded(u(6.))
-        .flex()
-        .items_center()
         .cursor_pointer()
         .bg(color(agent.grey(TO_END_BG)))
         .shadow(vec![BoxShadow {
@@ -154,7 +172,6 @@ pub fn to_end_button(label: impl Into<SharedString>, agent: AgentLook) -> Statef
         }])
         .hover(move |s| s.bg(color(agent.grey(QUIET_BUTTON_HOVER))))
         .keeps_press()
-        .child(label.into())
 }
 
 pub fn shell_news(k: f32, words: impl Into<SharedString>, end: impl IntoElement) -> Div {
@@ -174,6 +191,37 @@ pub fn shell_news(k: f32, words: impl Into<SharedString>, end: impl IntoElement)
         )
         .child(div().flex_none().child(end))
 }
+
+pub struct NewsOf {
+    pub lead: Option<&'static str>,
+    pub name: SharedString,
+    pub says: &'static str,
+}
+
+pub fn news_of(k: f32, of: NewsOf, end: Option<AnyElement>) -> Div {
+    let whole = |words: &'static str| div().flex_none().child(words);
+    let end = end.map(|end| div().flex_none().ml_auto().pl(u(10.)).child(end));
+    text(TYPE_LABEL * k, SHELL_NEWS)
+        .w_full()
+        .flex()
+        .items_center()
+        .gap(u(NEWS_SPACE * TYPE_LABEL * k))
+        .min_h(u(SHELL_ROW_H))
+        .line_height(gpui::relative(1.45))
+        .whitespace_nowrap()
+        .children(of.lead.map(whole))
+        .child(
+            div()
+                .min_w_0()
+                .truncate()
+                .text_color(color(TEXT_SECONDARY))
+                .child(of.name),
+        )
+        .child(whole(of.says))
+        .children(end)
+}
+
+const NEWS_SPACE: f32 = 0.28;
 
 pub fn shell_told(k: f32, words: impl Into<SharedString>) -> Div {
     text(TYPE_LABEL * k, SHELL_NEWS).child(words.into())

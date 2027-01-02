@@ -2,14 +2,15 @@ use clerse_protocol::{Agent, AgentStatus, Shell, ShellStatus, ToolCall};
 use clerse_theme::components::{AgentLook, SideMark};
 
 use super::parse_cache::Said;
+use super::windows::window_of_a_reply_sent_again;
 use super::*;
 use crate::canvas::scene::{ToolRow, ToolState};
 use crate::chat::pane::WindowKind;
 use crate::chat::side::{
     self, AgentFacts, Entry, Facts, Head, ShellFacts, ShellTime, Side, Tab, side_win,
 };
-use crate::state::sentence;
 use crate::state::side_windows::{SideId, SideKey, SideKind, SideTabs};
+use crate::state::{sentence, stops_alone_at};
 
 pub type Sides = HashMap<SideKey, Vec<Entry>>;
 
@@ -37,10 +38,16 @@ pub(super) fn lists(ctx: &Ctx, roots: impl Iterator<Item = NodeId>) -> Sides {
     let mut known: Option<IdMap<NodeId, Place>> = None;
     for root in roots {
         let all = ctx.model.agents_of(root);
-        let mut place_of =
-            |reply: NodeId| (known.get_or_insert_with(|| places(ctx)).get(&reply)).copied();
+        let mut place_of = |reply: NodeId, outlives_it: bool| {
+            let shown = known.get_or_insert_with(|| places(ctx)).get(&reply);
+            shown.copied().or_else(|| {
+                let window = outlives_it.then(|| window_of_a_reply_sent_again(ctx, reply))??;
+                let cleared = true;
+                Some(Place { window, cleared })
+            })
+        };
         for a in all.iter().filter(|a| a.parent_agent_id.is_none()) {
-            let Some(at) = place_of(a.parent_node_id) else {
+            let Some(at) = place_of(a.parent_node_id, is_helper(a)) else {
                 continue;
             };
             let (kind, owner) = (SideKind::Agents, at.window);
@@ -52,12 +59,12 @@ pub(super) fn lists(ctx: &Ctx, roots: impl Iterator<Item = NodeId>) -> Sides {
             (out.entry(key).or_default()).push(started(ctx, all, a, look, 0));
         }
         for s in ctx.model.shells_of(root) {
-            let Some(at) = place_of(s.parent_node_id) else {
+            let runs = s.status == ShellStatus::Running;
+            let Some(at) = place_of(s.parent_node_id, runs || has_a_tab(ctx, s)) else {
                 continue;
             };
             let (kind, owner) = (SideKind::Shells, at.window);
             let key = SideKey { kind, owner };
-            let runs = s.status == ShellStatus::Running;
             if at.cleared && !runs && !ctx.ui.sides.has(key, s.id) {
                 continue;
             }
@@ -68,6 +75,11 @@ pub(super) fn lists(ctx: &Ctx, roots: impl Iterator<Item = NodeId>) -> Sides {
     (out.into_iter())
         .map(|(key, list)| (key, in_order(list).collect()))
         .collect()
+}
+
+fn has_a_tab(ctx: &Ctx, s: &Shell) -> bool {
+    let mut open = ctx.ui.sides.iter();
+    open.any(|(key, w)| key.kind == SideKind::Shells && w.tabs.contains(&s.id))
 }
 
 fn runs_or_is_open(ctx: &Ctx, key: SideKey, all: &[Agent], a: &Agent) -> bool {
@@ -107,14 +119,16 @@ fn rank(kind: SideKind, m: SideMark) -> u8 {
     }
 }
 
-pub(super) fn chips(ctx: &Ctx, sides: &Sides, owner: WinId) -> Vec<side::Chip> {
-    let owner = owner as NodeId;
-    (side::CHIPS.into_iter())
+pub(super) fn show_on(ctx: &Ctx, sides: &Sides, w: &mut Win) {
+    let (owner, replies) = (w.id as NodeId, w.turn_time.is_some());
+    let of = |kind| sides.get(&SideKey { kind, owner });
+    w.side.helpers = of(SideKind::Agents).map_or(0, |of| side::working(of));
+    w.side.chips = (side::CHIPS.into_iter())
         .filter_map(|kind| {
-            let key = SideKey { kind, owner };
-            side::chip(kind, sides.get(&key)?, ctx.model.side_list() == Some(key))
+            let open = ctx.model.side_list() == Some(SideKey { kind, owner });
+            side::chip(kind, of(kind)?, open, replies)
         })
-        .collect()
+        .collect();
 }
 
 pub(super) fn open(ui: &UiState, sides: &Sides) -> Vec<(SideKey, SideTabs)> {
@@ -179,6 +193,7 @@ pub(super) fn window(
         }),
         side: Side {
             chips: vec![],
+            helpers: 0,
             head: Some(Box::new(Head {
                 key,
                 lit,
@@ -254,7 +269,7 @@ fn agent_requests<'a>(model: &'a Model, a: &Agent) -> impl Iterator<Item = &'a P
         .filter(move |r| r.agent_id == Some(id) && Some(r.project_id) == model.project)
 }
 
-fn agent_mark(model: &Model, a: &Agent) -> SideMark {
+pub(super) fn agent_mark(model: &Model, a: &Agent) -> SideMark {
     match a.status {
         AgentStatus::Failed => SideMark::Failed,
         AgentStatus::Stopped => SideMark::Stopped,
@@ -298,13 +313,17 @@ fn tools(n: u32) -> String {
     format!("{n} tool{}", if n == 1 { "" } else { "s" })
 }
 
+pub(super) fn name_of(a: &Agent) -> String {
+    let name = [Some(&a.description), a.agent_type.as_ref()];
+    (name.into_iter().flatten().map(|s| first_line(s)))
+        .find(|s| !s.is_empty())
+        .unwrap_or_else(|| "Agent".into())
+}
+
 fn agent_entry(ctx: &Ctx, a: &Agent, look: AgentLook, depth: usize) -> Entry {
     let model = ctx.model;
     let mark = agent_mark(model, a);
-    let name = [Some(&a.description), a.agent_type.as_ref()];
-    let name = (name.into_iter().flatten().map(|s| first_line(s)))
-        .find(|s| !s.is_empty())
-        .unwrap_or_else(|| "Agent".into());
+    let silent = quiet::is_silent(model, a);
     let answer = || {
         let said = a.answer.as_deref().filter(|_| mark != SideMark::Stopped);
         said.or_else(|| failure_of(model, a))
@@ -317,6 +336,7 @@ fn agent_entry(ctx: &Ctx, a: &Agent, look: AgentLook, depth: usize) -> Entry {
             .or_else(|| a.stuck.clone())
             .unwrap_or_default(),
         SideMark::Stuck => a.stuck.clone().unwrap_or_default(),
+        SideMark::Running if silent => "No sign for 20 minutes".into(),
         SideMark::Running => (a.recent_tools.first().cloned()).unwrap_or_else(|| "Starting".into()),
         SideMark::Failed => answer().unwrap_or_else(|| side::state_word(mark).into()),
         SideMark::Stopped => "Stopped".into(),
@@ -333,7 +353,7 @@ fn agent_entry(ctx: &Ctx, a: &Agent, look: AgentLook, depth: usize) -> Entry {
     Entry {
         id: a.id,
         depth,
-        name,
+        name: name_of(a),
         mark,
         whose: Some((look, whose.unwrap_or_else(|| look.name().to_string()))),
         now,
@@ -341,21 +361,20 @@ fn agent_entry(ctx: &Ctx, a: &Agent, look: AgentLook, depth: usize) -> Entry {
         secs,
         since: None,
         unseen: false,
+        helper: is_helper(a),
+        silent,
     }
 }
 
 fn conversation(ctx: &Ctx, d: &mut Derived, id: WinId, a: &Agent) -> Vec<Item> {
     let mut items = vec![];
-    for n in ctx
-        .model
-        .agent_chat(a.id)
-        .iter()
-        .filter(|n| !n.content.replaced)
-    {
+    let nodes = ctx.model.agent_chat(a.id);
+    let ran_in = (nodes.first()).map_or_default(|n| RanIn::of(ctx.model, n));
+    for n in nodes.iter().filter(|n| !n.content.replaced) {
         let rows = match n.role {
             Role::User => vec![Item::user(written_by_you(n.id, &n.content.text, false))],
             Role::Assistant => {
-                let mut rows = reply_rows(ctx, n, None, &Left::Words);
+                let mut rows = reply_rows(ctx, n, None, &Left::Words, &ran_in);
                 rows.extend(quiet::line(ctx.model, n, &ctx.clock).map(Item::Quiet));
                 rows
             }
@@ -381,6 +400,7 @@ fn record(ctx: &Ctx, a: &Agent, mark: SideMark) -> Vec<Item> {
         items.push(Item::Tool(ToolRow {
             verb: verb.into(),
             target: target.into(),
+            file: None,
             stat: None,
             time: None,
             state: match i {
@@ -392,6 +412,7 @@ fn record(ctx: &Ctx, a: &Agent, mark: SideMark) -> Vec<Item> {
             opens: false,
             also: None,
             background: None,
+            command: None,
         }));
     }
     if let Some(answer) = answer_of(model, a) {
@@ -451,6 +472,7 @@ fn agent_body(
     let facts = AgentFacts {
         task: first_line(asked_of(model, a)),
         mark: e.mark,
+        stops: stops_alone_at(a).is_some(),
         steps: plan_steps(&a.steps),
         nums,
         why: (e.mark.hot() && !e.now.is_empty() && e.now != side::state_word(e.mark))
@@ -474,7 +496,7 @@ fn off_box(via: String, going: bool, model: String) -> Composer {
         },
         mode: "normal",
         context_tokens: String::new(),
-        agents: 0,
+        agents: Default::default(),
         context_fill: 0.,
         context_base: None,
         model_id: None,
@@ -482,6 +504,7 @@ fn off_box(via: String, going: bool, model: String) -> Composer {
         model,
         effort: String::new(),
         repos: None,
+        copies: None,
     }
 }
 
@@ -502,6 +525,8 @@ fn shell_entry(ctx: &Ctx, s: &Shell) -> Entry {
         nums: String::new(),
         secs: 0,
         since: ran.is_none().then_some(s.started_at),
+        helper: false,
+        silent: false,
         unseen: ctx.model.shell_unseen(s)
             && !(ctx.ui.sides.iter()).any(|(k, t)| k.kind == SideKind::Shells && key(t)),
     }

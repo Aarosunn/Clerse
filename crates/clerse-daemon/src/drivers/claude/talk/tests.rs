@@ -1,8 +1,11 @@
 use super::*;
+use crate::drivers::PromptText;
 use crate::drivers::event::{BackgroundLine, Woke};
 use crate::drivers::harm::{harmed, harms};
 use proptest::prelude::*;
 use serde_json::{Value, json};
+
+mod phone;
 
 struct Chat {
     talk: Talk,
@@ -13,7 +16,7 @@ impl Chat {
     fn new(tasks: &[&str]) -> Self {
         let now = Instant::now();
         let mut chat = Self {
-            talk: Talk::new(false, now),
+            talk: Talk::new(false, Remote::new().0, now),
             now,
         };
         chat.send("one");
@@ -36,7 +39,7 @@ impl Chat {
     }
 
     fn send(&mut self, text: &str) {
-        let content = lines::user_content(text, &[]);
+        let content = lines::user_content(&PromptText::own(text), &[]);
         self.talk.send(lines::user_line(&content), self.now);
     }
 
@@ -458,7 +461,7 @@ fn recorded(name: &str) -> Vec<Value> {
 fn asked_once() -> Chat {
     let now = Instant::now();
     let mut chat = Chat {
-        talk: Talk::new(false, now),
+        talk: Talk::new(false, Remote::new().0, now),
         now,
     };
     chat.send("one");
@@ -1233,7 +1236,7 @@ proptest! {
             text.lines().take_while(|l| !is_end(l)).map(str::to_owned).collect();
         let lines = harmed(lines, &harms);
         let now = Instant::now();
-        let mut talk = Talk::new(true, now);
+        let mut talk = Talk::new(true, Remote::new().0, now);
         talk.send(lines::user_line(&json!("go")), now);
         for line in &lines {
             talk.read(line, now);
@@ -1248,8 +1251,11 @@ proptest! {
 fn in_the_recordings_agents_stay_open_from_the_turns_end_until_the_turn_with_the_report() {
     for name in ["agent_background", "agent_nested_ask"] {
         let now = Instant::now();
-        let mut talk = Talk::new(false, now);
-        talk.send(lines::user_line(&lines::user_content("go", &[])), now);
+        let mut talk = Talk::new(false, Remote::new().0, now);
+        talk.send(
+            lines::user_line(&lines::user_content(&PromptText::own("go"), &[])),
+            now,
+        );
         let (mut open_at_ends, mut waited, mut waits) = (vec![], 0, false);
         for (at, line) in recorded(name).iter().enumerate() {
             talk.read(&line.to_string(), now);

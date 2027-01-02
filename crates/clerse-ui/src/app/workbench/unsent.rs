@@ -8,24 +8,30 @@ use clerse_theme::components::EditMode;
 use futures::StreamExt;
 use futures::channel::mpsc::UnboundedReceiver;
 
+use super::about::AboutEdit;
 use super::rename::save_typed;
 use super::*;
 use crate::app::unsent::{Keeper, Said};
 use crate::btw::AskOn;
 use crate::chat::attach;
+use crate::chat::live::unix_ms;
 use crate::chat::queue::{Held, Message, Until};
+use crate::chat::slash::sessions::bare_wipe;
 use crate::state::BtwMode;
+use crate::state::erase::Parts;
 use crate::state::unsent::{Made, Of, Unsent, What};
 
 const QUEUE_IS_BACK: &str = "a queued message is back in its text box: the reply it waited for ended while Clerse was closed";
 const EDIT_IS_KEPT: &str =
     "the text you changed is kept: its editor opens again when the message is back";
+const NEWER_STAYS: &str =
+    "the description was changed in another window too: that stays, Enter saves yours";
 
 const LAST_CALLS: Duration = Duration::from_secs(2);
 
 #[derive(Default)]
 pub(crate) struct Kept {
-    keeper: Option<Keeper>,
+    pub(super) keeper: Option<Keeper>,
     unread: Vec<String>,
     not_saved: Option<String>,
     told_at_end: bool,
@@ -36,6 +42,7 @@ pub(crate) struct Kept {
     abouts: Vec<Unsent>,
     late: Vec<Late>,
     steps: Vec<Unsent>,
+    pub(super) later: Vec<Unsent>,
     cards: HashMap<WinId, (Made, Made)>,
     btw: Option<WinId>,
     look: bool,
@@ -94,12 +101,18 @@ impl Workbench {
                 {
                     l.model.status = "what you typed is saved again".into();
                 }
+                if let Some(l) = self.live_mut() {
+                    l.model.typed_is_gone();
+                }
             }
         }
         cx.notify();
     }
 
     fn say_not_saved(&mut self, why: &str) {
+        if self.live_ref().is_some_and(|l| l.model.says_erased()) {
+            return;
+        }
         let next = match self.kept.told_at_end {
             true => "close Clerse again to lose it",
             false => "it is tried again",
@@ -178,6 +191,128 @@ impl Workbench {
         self.kept.keeper.as_ref().map_or(Ok(()), Keeper::done)
     }
 
+    pub(crate) fn look_for_erased(&mut self) {
+        let Some(l) = self.live_mut() else { return };
+        let list = l.model.wiped_text_request(l.now_ms(), unix_ms());
+        l.ask(list.into_iter().collect());
+        self.kept.changed |= l.model.take_text_marks_changed();
+    }
+
+    pub(super) fn forget_erased(&mut self, cx: &mut Context<Self>) {
+        let erased = self.live_mut().map(|l| l.model.take_erased());
+        for gone in erased.unwrap_or_default() {
+            if let Err(why) = self.forget_typed(&gone, cx)
+                && let Some(l) = self.live_mut()
+            {
+                l.model.typed_stays(&gone, &why);
+            }
+        }
+    }
+
+    pub(super) fn forget_typed(
+        &mut self,
+        gone: &Parts,
+        cx: &mut Context<Self>,
+    ) -> Result<(), String> {
+        let of = |node: NodeId| gone.has(node);
+        let of_win = |win: WinId| gone.has_window(win);
+        self.forget_editors(gone, cx);
+        self.forget_box(gone, cx);
+        self.queue.forget(|win, held| of_win(win) || of(held.node));
+        self.btw
+            .forget(|on| matches!(on, AskOn::Chat(win) if of_win(win)), cx);
+        let kept = &mut self.kept;
+        for texts in [
+            &mut kept.waiting,
+            &mut kept.edits,
+            &mut kept.abouts,
+            &mut kept.steps,
+            &mut kept.later,
+        ] {
+            texts.retain(|u| !gone.has_text(u));
+        }
+        kept.late.retain(|late| !of_win(late.line));
+        kept.places.retain(|node, _| !of(*node));
+        kept.btw.take_if(|win| of_win(*win));
+        self.keep_now(cx);
+        self.kept.keeper.as_ref().map_or(Ok(()), Keeper::done)
+    }
+
+    fn forget_editors(&mut self, gone: &Parts, cx: &mut Context<Self>) {
+        let of = |node: NodeId| gone.has(node);
+        self.msg_edit.take_if(|edit| of(edit.node()));
+        for left in self.left.values_mut() {
+            left.edit.take_if(|edit| of(edit.node()));
+        }
+        self.about_edit.take_if(|edit| edit.chat().is_some_and(of));
+        self.renaming.take_if(|field| field.chat().is_some_and(of));
+        self.perm_reply.take_if(|reply| of(reply.node));
+        self.forget_later_edit(of);
+        if self.describing.chat_in_box().is_some_and(of) {
+            self.cancel_description(cx);
+        }
+        self.describing.forget_half_typed(of);
+        if let Some(l) = self.live_mut()
+            && l.model.resend.take_if(|node| of(*node)).is_some()
+        {
+            self.fill_box(String::new(), cx);
+        }
+    }
+
+    fn forget_box(&mut self, gone: &Parts, cx: &mut Context<Self>) {
+        let of_win = |win: WinId| gone.has_window(win);
+        self.stop_reading_for(of_win);
+        let in_box = self.composer_win.is_some_and(of_win);
+        if in_box {
+            self.typed_when_cleared = None;
+            if let Some(l) = self.live_mut() {
+                l.model.attachments.clear();
+            }
+        }
+        let shown = self.history_key(self.composer_win);
+        let own = self.history_key(Some(gone.head as WinId));
+        if let Some(history) = self.history.get_mut(&own).filter(|_| gone.typed_here) {
+            history.drop_erased_draft();
+        }
+        let text = self.input.read(cx).text().to_owned();
+        let mut drafts = vec![];
+        for (chat, history) in &mut self.history {
+            let draft = history.forget(&gone.sent, &text);
+            drafts.extend(draft.filter(|_| *chat == shown));
+        }
+        if let Some(draft) = drafts.pop() {
+            self.fill_box(draft, cx);
+        }
+        if !gone.typed_here {
+            self.wipe_picked.retain(|win| !of_win(*win));
+            self.drafts.retain(|win, _| !of_win(*win));
+            if in_box {
+                self.end_walk();
+                self.fill_box(String::new(), cx);
+            }
+            return;
+        }
+        for (_, draft) in self.drafts.iter_mut().filter(|(win, _)| of_win(**win)) {
+            draft.files.clear();
+        }
+        if (self.live_ref()).is_none_or(|l| l.model.heir_is_known(gone)) {
+            return;
+        }
+        let mut words = Message::whole(
+            (self.drafts.extract_if(|win, _| of_win(*win)))
+                .map(|(_, draft)| draft)
+                .collect(),
+        );
+        if in_box {
+            words.push_front(self.take_message_from_walk(cx).as_str().into());
+            self.fill_box(String::new(), cx);
+        }
+        if !words.is_empty() {
+            let left = self.left.entry(gone.project).or_default();
+            left.new_chat.push_front(words);
+        }
+    }
+
     pub(crate) fn unsent(&mut self, cx: &App) -> Vec<Unsent> {
         let was = std::mem::take(&mut self.kept.places);
         let mut places = HashMap::new();
@@ -196,6 +331,7 @@ impl Workbench {
                 project,
                 node,
                 what,
+                wiped: None,
             });
         };
         let new_chat = |project: Option<ProjectId>, message: Message, options, all: &mut Vec<_>| {
@@ -209,6 +345,7 @@ impl Workbench {
                         options,
                         newest: None,
                     },
+                    wiped: None,
                 });
             }
         };
@@ -222,6 +359,9 @@ impl Workbench {
             text: self.typed(cx),
             files: m.attachments.clone(),
         };
+        if self.draft_is_picked() {
+            without_bare_wipe(&mut typed);
+        }
         let text = &mut typed.text;
         let described = self.describing.chat_in_box();
         let elsewhere = match (described, m.resend) {
@@ -244,6 +384,9 @@ impl Workbench {
                 .map(|(&win, message)| (win, open, message.clone())),
         );
         for (win, project, message) in &mut boxes {
+            if self.wipe_picked.contains(win) {
+                without_bare_wipe(message);
+            }
             if let Some(c) = m.coming.at(*win) {
                 (*win, *project) = (self.home_of(c), c.project);
                 if message.text == c.starts_with {
@@ -269,7 +412,11 @@ impl Workbench {
         }
         for (&project, left) in &self.left {
             let options = left.picks.options(EMPTY_WIN);
-            new_chat(Some(project), left.new_chat.clone(), options, &mut all);
+            let mut message = left.new_chat.clone();
+            if left.wipe_picked {
+                without_bare_wipe(&mut message);
+            }
+            new_chat(Some(project), message, options, &mut all);
         }
         for (project, message, options) in m.first_unsent() {
             new_chat(Some(project), message, options, &mut all);
@@ -287,6 +434,7 @@ impl Workbench {
                     project: Some(p.into()),
                     node: None,
                     what,
+                    wiped: None,
                 });
             }
         }
@@ -312,25 +460,13 @@ impl Workbench {
             let text = text.clone();
             at(*node, What::Edit { reply: true, text }, &mut all);
         }
-        if let Some(edit) = &self.about_edit
-            && let Some(crate::derive::TitleKey::Chat(root)) = l.title_key.get(&edit.win())
-        {
-            let text = edit.editor.read(cx).text();
-            if text.trim() != edit.was.trim() {
-                at(
-                    *root,
-                    What::About {
-                        text: text.to_string(),
-                    },
-                    &mut all,
-                );
-            }
-        }
+        all.extend(self.about_edit.as_ref().and_then(|edit| edit.unsent(cx)));
         for (root, text) in m.abouts_unsaved() {
             at(
                 root,
                 What::About {
                     text: text.to_string(),
+                    typed_on: None,
                 },
                 &mut all,
             );
@@ -342,6 +478,7 @@ impl Workbench {
                     project: Some(project.into()),
                     node: None,
                     what,
+                    wiped: None,
                 });
             }
         };
@@ -382,6 +519,7 @@ impl Workbench {
                     project: None,
                     node: None,
                     what,
+                    wiped: None,
                 }),
             }
         }
@@ -400,6 +538,7 @@ impl Workbench {
                     project: Some(card.project),
                     node: None,
                     what: question(Some(card.view)),
+                    wiped: None,
                 }),
             }
         }
@@ -439,6 +578,7 @@ impl Workbench {
                 _ => {}
             }
         }
+        all.extend(self.later_typed(cx));
         let kept = &self.kept;
         all.extend(
             (kept
@@ -446,11 +586,15 @@ impl Workbench {
                 .iter()
                 .chain(&kept.edits)
                 .chain(&kept.steps)
+                .chain(&kept.later)
                 .chain(&kept.abouts))
             .cloned(),
         );
         all.sort_by_key(|u| (u.project.map(|p| p.id), u.node.map(|n| n.id)));
         self.kept.places = places;
+        if let Some(l) = self.live_mut() {
+            l.model.mark_text_of_wiped(&mut all);
+        }
         all
     }
 
@@ -463,12 +607,18 @@ impl Workbench {
         left.unwrap_or_else(|| self.controls.options(win))
     }
 
-    pub(crate) fn unsent_found(&mut self, all: Vec<Unsent>, cx: &mut Context<Self>) {
+    pub(crate) fn unsent_found(&mut self, mut all: Vec<Unsent>, cx: &mut Context<Self>) {
         self.kept.taken += 1;
+        if let Some(l) = self.live_mut() {
+            l.model.learn_text_of_wiped(&all);
+        }
         let here = self.unsent(cx);
+        if let Some(l) = self.live_mut() {
+            l.model.mark_text_of_wiped(&mut all);
+        }
         let new = all.into_iter().filter(|u| !here.contains(u));
         self.kept.waiting.extend(new);
-        self.kept.changed = true;
+        self.keep_now(cx);
         self.redraw_queue(cx);
     }
 
@@ -483,21 +633,30 @@ impl Workbench {
         if self.kept.waiting.is_empty() {
             return;
         }
-        let Some(m) = self.live_ref().map(|l| &l.model) else {
+        let Source::Live(l) = &self.source else {
             return;
         };
+        let m = &l.model;
         let open = m.current_project().map(Made::from);
         let read = open.is_some_and(|p| {
-            m.nodes_of == Some(p.id) && self.workspace == Some(p.id) && m.connected
+            m.has_read_nodes_of(p.id) && self.workspace == Some(p.id) && m.connected
         });
         let (cards, requests) = (m.views_read(), m.requests_read());
+        let comes_back = |u: &Unsent| match (u.project, u.node) {
+            (Some(p), Some(n)) if !u.on_card() => {
+                m.index_of(n.id).is_none() && m.may_come_back(p.id, n.id)
+            }
+            _ => false,
+        };
         let (here, away) = (std::mem::take(&mut self.kept.waiting).into_iter()).partition(|u| {
-            read && (u.project.is_none() || u.project == open)
+            read && !comes_back(u)
+                && (u.project.is_none() || u.project == open)
                 && (cards || !u.on_card())
                 && (requests || !matches!(u.what, What::OwnWords(_)))
         });
         self.kept.waiting = away;
         let here: Vec<Unsent> = here;
+        self.kept.changed |= !here.is_empty();
         for u in here {
             self.place(u, cx);
         }
@@ -614,10 +773,16 @@ impl Workbench {
             }
             What::Edit { .. } => self.kept.edits.push(u),
             What::AboutInBox { .. } => self.kept.abouts.push(u),
+            What::Later { .. } => self.kept.later.push(u),
             What::Question { text, open, .. } => {
                 self.question_back(AskOn::Chat(line), &text, open);
             }
-            What::About { text } => {
+            What::About { .. } if !m.heads_chat(node.id) => {}
+            What::About {
+                text,
+                typed_on: Some(typed_on),
+            } if m.owner_described_since(node.id, &typed_on, &text) => self.kept.abouts.push(u),
+            What::About { text, .. } => {
                 let calls = m.save_description(node.id, &text);
                 l.send_all(calls);
             }
@@ -788,27 +953,38 @@ impl Workbench {
     }
 
     fn about_in_box_again(&mut self, window: &mut Window, cx: &mut Context<Self>) {
-        let Some(u) = self.kept.abouts.first() else {
-            return;
-        };
-        let (Some(node), What::AboutInBox { text }) = (u.node, u.what.clone()) else {
-            return;
-        };
         let Some(m) = self.live_ref().map(|l| &l.model) else {
             return;
         };
-        let line = m.own_line(node.id);
-        let free = m.mode == Mode::Normal
-            && self.renaming.is_none()
-            && !self.describing.half_typed().contains_key(&node.id);
-        let (true, true, Some(line)) = (free, m.has(node), line) else {
+        if m.mode != Mode::Normal || self.renaming.is_some() {
+            return;
+        }
+        let half_typed = self.describing.half_typed();
+        let tip = |u: &Unsent| {
+            let node = u
+                .node
+                .filter(|n| m.has(*n) && !half_typed.contains_key(&n.id))?;
+            let line = m.own_line(node.id)?;
+            let drawn = (self.scene.windows.iter()).any(|w| w.id == line.head as WinId);
+            drawn.then_some(line.tip)
+        };
+        let Some((at, tip)) =
+            (self.kept.abouts.iter().enumerate()).find_map(|(at, u)| tip(u).map(|tip| (at, tip)))
+        else {
             return;
         };
-        self.kept.abouts.remove(0);
+        let what = self.kept.abouts.remove(at).what;
+        let beside_newer = matches!(what, What::About { .. });
+        let (What::About { text, .. } | What::AboutInBox { text }) = what else {
+            return;
+        };
         self.with_live(window, cx, |l| {
-            l.model.select(Some(line.tip));
+            l.model.select(Some(tip));
             l.model.arm_description();
             l.model.prompt.set(&text);
+            if beside_newer {
+                l.model.status = NEWER_STAYS.into();
+            }
         });
     }
 
@@ -824,6 +1000,7 @@ impl Workbench {
                     project: Some(project),
                     node: None,
                     what: What::Step { view, text },
+                    wiped: None,
                 });
                 self.kept.changed = true;
             }
@@ -879,10 +1056,26 @@ impl Workbench {
             project: Some(project),
             node: Some(node),
             what: What::Edit { reply, text },
+            wiped: None,
         });
         self.kept.changed = true;
         if let Some(l) = self.live_mut() {
             l.model.notice(EDIT_IS_KEPT.into());
+        }
+    }
+
+    pub(super) fn put_about_away(&mut self, cx: &mut Context<Self>) {
+        if let Some(edit) = self.about_edit.take() {
+            self.place_about(&edit, cx);
+        }
+    }
+
+    pub(super) fn place_about(&mut self, edit: &AboutEdit, cx: &mut Context<Self>) {
+        let typed = edit.unsent(cx);
+        if typed.is_some() {
+            self.kept.waiting.extend(typed);
+            self.kept.changed = true;
+            self.place_unsent(cx);
         }
     }
 
@@ -908,6 +1101,12 @@ impl Workbench {
             self.kept.edits.push(u);
         }
         self.kept.edits.extend(edits);
+    }
+}
+
+fn without_bare_wipe(message: &mut Message) {
+    if bare_wipe(&message.text) {
+        message.text.clear();
     }
 }
 

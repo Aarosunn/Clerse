@@ -941,6 +941,7 @@ fn in_short(evs: &[DriverEvent]) -> String {
                 DriverEvent::SelfTurn => "self-turn",
                 DriverEvent::ToolOutput { .. } => "output",
                 DriverEvent::AskGone(_) => "ask gone",
+                DriverEvent::PhoneAnswered(_) => "phone answered",
                 DriverEvent::YesNotSaid { .. } => "yes not said",
                 DriverEvent::Warning(_) => "warning",
                 DriverEvent::Notice(_) => "notice",
@@ -1452,7 +1453,7 @@ fn asked(out: &Out, request: &str) -> String {
 fn the_context_answer_counts_for_its_own_turn_only() {
     let answer = |id: &str| CliEvent::ControlResponse {
         request_id: id.into(),
-        response: Some(serde_json::json!({"totalTokens": 5, "maxTokens": 10})),
+        response: Ok(serde_json::json!({"totalTokens": 5, "maxTokens": 10})),
     };
     let mut t = chat();
     t.begin();
@@ -1487,7 +1488,7 @@ fn questions_are_answered_to_who_asked_and_never_told_as_events() {
     };
     let answer = |id: String, response: Value| CliEvent::ControlResponse {
         request_id: id,
-        response: Some(response),
+        response: Ok(response),
     };
     let sizes = || serde_json::json!({"totalTokens": 5, "maxTokens": 10});
     let limits = || {
@@ -1526,9 +1527,9 @@ fn questions_are_answered_to_who_asked_and_never_told_as_events() {
 #[test]
 fn a_context_answer_without_sizes_ends_the_wait_with_nothing() {
     for response in [
-        None,
-        Some(serde_json::json!({"totalTokens": 5, "maxTokens": 0})),
-        Some(serde_json::json!({"maxTokens": 10})),
+        Err("no session".to_owned()),
+        Ok(serde_json::json!({"totalTokens": 5, "maxTokens": 0})),
+        Ok(serde_json::json!({"maxTokens": 10})),
     ] {
         let mut t = chat();
         t.begin();

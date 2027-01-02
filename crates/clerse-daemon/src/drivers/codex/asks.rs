@@ -109,7 +109,7 @@ pub(super) fn about_ours(mut ask: event::Ask, calls: &mut [OurCall]) -> event::A
         params => params.clone(),
     };
     let says = said["message"].as_str().unwrap_or_default();
-    ask.details.push(format!("Codex asks: {says}"));
+    ask.details.extend(codex_asks(&call.tool, says));
     let url = said.get("url").map(|url| ("url", url));
     let rest = meta.as_object().into_iter().flatten();
     let rest = rest.map(|(key, value)| (key.as_str(), value)).chain(url);
@@ -118,6 +118,43 @@ pub(super) fn about_ours(mut ask: event::Ask, calls: &mut [OurCall]) -> event::A
     let new = rest.filter(|(key, value)| !value.is_null() && !known(key, value));
     (ask.details).extend(new.map(|(key, value)| format!("Codex also says: {key} = {value}")));
     ask
+}
+
+pub(super) fn tool_a_subagent_calls(what: &AskKind) -> Option<&'static str> {
+    let asks_for = |tool: &str| match what {
+        AskKind::Server {
+            server,
+            message,
+            meta,
+            ..
+        } if server == agent_tools::SERVER => match meta["tool_name"].as_str() {
+            Some(name) => name == tool,
+            None => *message == usual_words(tool),
+        },
+        AskKind::Question(questions) if approves_a_call(questions) => {
+            questions.iter().any(|q| q.question == usual_words(tool))
+        }
+        _ => false,
+    };
+    let mut tools = agent_tools::CHANGE_SOMETHING.into_iter();
+    tools.find(|tool| asks_for(tool))
+}
+
+fn usual_words(tool: &str) -> String {
+    format!("Allow {} to run tool \"{tool}\"?", agent_tools::SERVER)
+}
+
+fn codex_asks(tool: &str, says: &str) -> Option<String> {
+    let card_says_it = agent_tools::opens_a_chat(tool) && says == usual_words(tool);
+    (!card_says_it).then(|| format!("Codex asks: {says}"))
+}
+
+pub(super) fn beside_opening(questions: &[InputQuestion], call: &OurCall) -> Vec<String> {
+    if !agent_tools::opens_a_chat(&call.tool) {
+        return vec![];
+    }
+    let words = questions.iter().map(|q| &q.question);
+    words.filter_map(|q| codex_asks(&call.tool, q)).collect()
 }
 
 pub(super) fn approves_a_call(questions: &[InputQuestion]) -> bool {

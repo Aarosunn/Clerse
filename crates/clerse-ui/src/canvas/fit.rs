@@ -2,7 +2,22 @@
 
 use super::camera::MARGIN;
 use crate::canvas::scene::Rect;
+use clerse_protocol::NodeId;
 use clerse_theme::tokens::{FRAME_THICKNESS, FRAME_TOP, RAIL_WIDTH};
+
+#[derive(Debug, Clone, Copy)]
+pub(crate) enum FitZoom {
+    ShowsAll,
+    KeepsReadable,
+    StartsChat,
+}
+
+#[derive(Debug, Clone, Copy)]
+pub(crate) struct SectionFit {
+    pub(crate) chat: NodeId,
+    pub(crate) frame: Rect,
+    pub(crate) zoom: FitZoom,
+}
 
 pub const DESIGN_W: f32 = 1600.;
 pub const DESIGN_H: f32 = 1000.;
@@ -98,6 +113,18 @@ pub fn popouts(c: Rect, map: MapAsk) -> Popouts {
         bar_len,
         minimap,
     }
+}
+
+pub fn open_map(c: Rect, map: MapAsk) -> Option<Rect> {
+    let MapFit::Open { w } = popouts(c, map).minimap else {
+        return None;
+    };
+    Some(Rect {
+        x: c.x + c.w - w,
+        y: c.y + c.h - MAP_H,
+        w,
+        h: MAP_H,
+    })
 }
 
 pub fn notice_room(c: Rect, most: f32) -> Rect {

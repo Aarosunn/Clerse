@@ -1,3 +1,4 @@
+use super::shell::{facts_frame, facts_row, facts_state};
 use super::views_list::list_head;
 use super::*;
 use crate::icons::{Icon, icon};
@@ -85,6 +86,7 @@ pub struct SideRow {
     pub now: SharedString,
     pub nums: SharedString,
     pub stop: bool,
+    pub silent: bool,
     pub on: bool,
 }
 
@@ -182,6 +184,7 @@ pub fn side_list(
 
 const ROW_INSET: f32 = SIDE_MARK + ROW_GAP;
 const ROW_GAP: f32 = 7.;
+const LONG_NAME: usize = 24;
 
 fn list_row(
     i: usize,
@@ -213,6 +216,12 @@ fn list_row(
         true => (mono(TYPE_LABEL, ink).font_weight(WEIGHT_MEDIUM)).line_height(u(SHELL_LIST_LINE)),
         false => text_w(VIEWS_ROW_TEXT, ink, WEIGHT_SEMIBOLD),
     };
+    let whole = (!r.mono && r.name.chars().count() > LONG_NAME).then(|| r.name.clone());
+    let name = one_line(name)
+        .flex_1()
+        .id("side-name")
+        .when_some(whole, |d, name| d.tooltip(text_tip(name)))
+        .child(r.name);
     let stop = r.stop.then(|| {
         quiet_button(format!("side-stop-{}", r.id), "Stop", SIDE_NOTE, agent)
             .mt(u(-2.))
@@ -247,12 +256,15 @@ fn list_row(
                         .flex()
                         .items_center()
                         .gap(u(ROW_GAP))
-                        .child(side_mark(r.mark, false))
-                        .child(one_line(name).flex_1().child(r.name))
+                        .child(match r.silent {
+                            true => silent_mark(),
+                            false => side_mark(r.mark, false),
+                        })
+                        .child(name)
                         .children(whose),
                 )
                 .children((!r.now.is_empty()).then(|| {
-                    let ink = if r.mark.hot() {
+                    let ink = if r.mark.hot() || r.silent {
                         SIDE_HOT_TEXT
                     } else {
                         SIDE_NOTE
@@ -282,50 +294,42 @@ pub struct SideFacts {
     pub why: Option<SharedString>,
 }
 
-pub fn side_facts(f: SideFacts, agent: AgentLook) -> Div {
+pub fn side_facts(f: SideFacts, stop: Option<AnyElement>, agent: AgentLook) -> Div {
     let line = |ink: u32| text(TYPE_SIDE_FACTS, ink).line_height(gpui::relative(1.45));
-    let steps = f.steps.into_iter().map(|(name, m)| {
-        let (ink, dot) = match m {
-            PlanMark::Done => (SIDE_NOTE, SIDE_DONE),
-            PlanMark::Doing => (SIDE_STEP_DOING, SIDE_STEP_DOING_DOT),
-            PlanMark::Todo => (SIDE_STEP_TODO, SIDE_STEP_TODO_DOT),
-        };
-        let ring = div()
-            .flex_none()
-            .size(u(8.))
-            .rounded_full()
-            .border(u(1.5))
-            .border_color(color(dot))
-            .when(m != PlanMark::Todo, |d| d.bg(color(dot)));
-        div()
-            .flex()
-            .items_center()
-            .gap(u(6.))
-            .child(ring)
-            .child(line(ink).child(name))
-    });
-    let hot = f.mark.hot();
-    let state = div()
-        .flex()
-        .items_center()
-        .gap(u(7.))
-        .child(side_mark(f.mark, false))
-        .child(
-            line(if hot { SIDE_HOT_TEXT } else { TEXT })
-                .font_weight(WEIGHT_SEMIBOLD)
-                .child(f.state),
-        );
-    div()
-        .debug_selector(|| "side-facts".to_string())
-        .flex_none()
-        .flex()
-        .flex_col()
-        .gap(u(7.))
-        .pt(u(9.))
-        .px(u(20.))
-        .pb(u(10.))
-        .border_b_1()
-        .border_color(color(agent.grey(SIDE_FACTS_LINE)))
+    let steps = f
+        .steps
+        .into_iter()
+        .map(|(name, m)| {
+            let (ink, dot) = match m {
+                PlanMark::Done => (SIDE_NOTE, SIDE_DONE),
+                PlanMark::Doing => (SIDE_STEP_DOING, SIDE_STEP_DOING_DOT),
+                PlanMark::Todo => (SIDE_STEP_TODO, SIDE_STEP_TODO_DOT),
+            };
+            let ring = div()
+                .flex_none()
+                .size(u(8.))
+                .rounded_full()
+                .border(u(1.5))
+                .border_color(color(dot))
+                .when(m != PlanMark::Todo, |d| d.bg(color(dot)));
+            div()
+                .flex()
+                .items_center()
+                .gap(u(6.))
+                .child(ring)
+                .child(line(ink).child(name))
+        })
+        .collect::<Vec<_>>();
+    let state = facts_state(f.mark, f.state).flex_none();
+    let nums = line(SIDE_NOTE)
+        .flex_1()
+        .min_w_0()
+        .overflow_hidden()
+        .whitespace_nowrap()
+        .text_ellipsis()
+        .text_right()
+        .child(f.nums);
+    facts_frame(agent)
         .child(
             line(TEXT_PLACEHOLDER)
                 .w_full()
@@ -333,24 +337,17 @@ pub fn side_facts(f: SideFacts, agent: AgentLook) -> Div {
                 .text_ellipsis()
                 .child(f.task),
         )
-        .child(
-            div()
-                .flex()
-                .gap(u(14.))
-                .child(
-                    div()
-                        .flex_1()
-                        .min_w_0()
-                        .flex()
-                        .flex_wrap()
-                        .items_center()
-                        .gap_x(u(14.))
-                        .gap_y(u(4.))
-                        .child(state)
-                        .children(steps),
-                )
-                .child(line(SIDE_NOTE).flex_none().child(f.nums)),
-        )
+        .child(facts_row(state, nums, stop))
+        .when(!steps.is_empty(), |d| {
+            d.child(
+                div()
+                    .flex()
+                    .flex_wrap()
+                    .gap_x(u(14.))
+                    .gap_y(u(4.))
+                    .children(steps),
+            )
+        })
         .children(
             f.why
                 .map(|w| line(SIDE_HOT_TEXT).whitespace_normal().child(w)),

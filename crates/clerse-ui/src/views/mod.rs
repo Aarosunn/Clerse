@@ -1,3 +1,4 @@
+mod copy;
 pub(crate) mod docked;
 pub(crate) mod drag;
 mod files;
@@ -14,7 +15,7 @@ use crate::viewer;
 
 impl Workbench {
     pub(crate) fn open_tool(&mut self, node: NodeId, t: usize, cx: &mut Context<Self>) {
-        let Some(l) = self.live_mut() else {
+        let Some(l) = self.live_ref() else {
             return;
         };
         let calls = viewer::open_tool(&l.model, node, t);
@@ -23,14 +24,17 @@ impl Workbench {
             l.win_of_node.get(&l.model.in_chat(node)).copied(),
         );
         let has_card = held.is_some() || !calls.is_empty();
+        if has_card {
+            self.leave_full_screen(cx);
+        }
+        let Some(l) = self.live_mut() else {
+            return;
+        };
         l.send_all(calls);
         if let Some(v) = held {
             window::reveal(l, v);
         }
         l.dirty = true;
-        if has_card {
-            self.leave_full_screen(cx);
-        }
         if let (Some(v), Some(win)) = (held, win) {
             self.show_abroad(v, win, cx);
         }

@@ -2,6 +2,7 @@
 //! allows a tool takes a [`Verdict`], which only the permission bridge can make.
 
 use crate::control::permissions::{AWAY, No, Say, Verdict};
+use crate::drivers::PromptText;
 use crate::features::attachments::text_block;
 use clerse_protocol::{AttachmentInput, AttachmentKind};
 use serde_json::{Value, json};
@@ -23,10 +24,18 @@ pub(crate) fn user_line(content: &Value) -> Line {
     Line::new(&json!({"type": "user", "message": {"role": "user", "content": content}}))
 }
 
-/// The prompt alone, or blocks: images, text attachments, the prompt (recorded: `attach.ndjson`).
-pub(crate) fn user_content(prompt: &str, atts: &[AttachmentInput]) -> Value {
-    if atts.is_empty() {
-        return json!(prompt);
+pub(crate) fn user_line_known_as(id: &str, content: &Value) -> Line {
+    Line::new(&json!({"type": "user", "uuid": id, "message": {"role": "user", "content": content}}))
+}
+
+const NOTHING_TYPED: &str = "[Written by Clerse: the user wrote nothing of this message.]";
+
+pub(crate) fn user_content(text: &PromptText, atts: &[AttachmentInput]) -> Value {
+    let typed = text.users_or_clerses.as_deref();
+    let typed = typed.filter(|t| !t.trim().is_empty());
+    let last = typed.unwrap_or(NOTHING_TYPED);
+    if atts.is_empty() && text.foreign.is_empty() {
+        return json!(last);
     }
     let mut blocks = vec![];
     for a in atts.iter().filter(|a| a.kind == AttachmentKind::Image) {
@@ -36,7 +45,13 @@ pub(crate) fn user_content(prompt: &str, atts: &[AttachmentInput]) -> Value {
     for a in atts.iter().filter(|a| a.kind != AttachmentKind::Image) {
         blocks.push(json!({"type": "text", "text": text_block(a)}));
     }
-    blocks.push(json!({"type": "text", "text": prompt}));
+    if !text.foreign.is_empty() {
+        blocks.push(json!({"type": "text", "text": text.foreign}));
+    }
+    let has_text = blocks.iter().any(|b| b["type"] == "text");
+    if typed.is_some() || has_text {
+        blocks.push(json!({"type": "text", "text": last}));
+    }
     Value::Array(blocks)
 }
 
@@ -133,9 +148,56 @@ pub(crate) fn models_request_line(id: &str) -> Line {
         "request": {"subtype": "initialize"}}))
 }
 
+pub(crate) fn remote_control_line(id: &str, enabled: bool) -> Line {
+    Line::new(&json!({"type": "control_request", "request_id": id,
+        "request": {"subtype": "remote_control", "enabled": enabled}}))
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn only_what_the_user_typed_is_in_the_last_text() {
+        let file = [AttachmentInput {
+            kind: AttachmentKind::File,
+            name: "a".into(),
+            media_type: None,
+            data: "see @/x/file".into(),
+        }];
+        let texts = |of: &[&str]| -> Value {
+            let blocks = of.iter().map(|text| json!({"type": "text", "text": text}));
+            blocks.collect()
+        };
+        let own = PromptText::own("see @/x/own");
+        let theirs = PromptText::foreign("see @/x/theirs");
+        let nothing = "[Written by Clerse: the user wrote nothing of this message.]";
+        assert_eq!(user_content(&own, &[]), json!("see @/x/own"));
+        assert_eq!(
+            user_content(&theirs, &[]),
+            texts(&["see @/x/theirs", nothing])
+        );
+        let image = AttachmentInput {
+            kind: AttachmentKind::Image,
+            name: "i".into(),
+            media_type: Some("image/png".into()),
+            data: "aGk=".into(),
+        };
+        let unsaid = PromptText::own("");
+        let with = |atts: &[AttachmentInput]| user_content(&unsaid, atts);
+        let drawn = with(std::slice::from_ref(&image));
+        assert_eq!(drawn.as_array().unwrap().len(), 1, "no empty text: {drawn}");
+        assert_eq!(with(&file), texts(&[&text_block(&file[0]), nothing]));
+        let both = own.behind("see @/x/theirs, ".into(), "then: ");
+        assert_eq!(
+            user_content(&both, &file),
+            texts(&[
+                &text_block(&file[0]),
+                "see @/x/theirs, ",
+                "then: see @/x/own"
+            ])
+        );
+    }
 
     #[test]
     fn the_context_question_asks_for_the_summary_and_is_numbered() {

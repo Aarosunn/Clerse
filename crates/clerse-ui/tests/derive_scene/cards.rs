@@ -125,6 +125,7 @@ fn a_chats_agents_take_no_room_until_their_window_opens() {
             answer: None,
             started_at: NOW,
             ended_at: None,
+            quiet_since: None,
         },
     });
     let after = run(&m, &UiState::default());

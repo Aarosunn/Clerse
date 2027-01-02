@@ -7,6 +7,7 @@ use clerse_protocol::{
 };
 
 mod bodies;
+pub(crate) mod copy_folder;
 pub mod docked;
 pub mod highlight;
 pub(crate) mod lines;
@@ -19,11 +20,13 @@ pub use bodies::Bodies;
 pub use note::{NoteSaves, SAVE_AFTER_MS, apply_note_edits, note_name, note_name_after};
 
 use crate::btw::root_of;
+use crate::canvas::changes::CopyChanges;
 use crate::canvas::scene::{Body, CodeLang, Rect, Want, WinId, WinKind};
 use crate::canvas::section::Drawn;
 use crate::canvas::views_window;
-use crate::derive::{attach_kind, attachment_window, file_name, kept_in, str_of};
+use crate::derive::{attach_kind, attachment_window, file_name, is_whole_file, kept_in, str_of};
 use crate::state::Model;
+use crate::state::copy_cards::copy_shown_in;
 use crate::terminal_text::shown;
 
 const VIEW_TAG: u64 = 1 << 60;
@@ -47,6 +50,9 @@ pub fn resting(v: &View) -> bool {
 
 pub fn view_tokens(model: &Model, v: &View) -> u64 {
     let item = &v.item;
+    if copy_shown_in(item).is_some() {
+        return 0;
+    }
     if item.kind == ViewKind::Image {
         return if item.data.is_some() { 400 } else { 0 };
     }
@@ -103,8 +109,9 @@ pub fn linked_tokens<'a>(
 
     let made_in = |of: &[&Node], id| of.iter().any(|n| n.id == id);
     let copy = |v: &View| {
-        let asked = session
-            .windows(2)
+        let read_at = v.item.node_id.filter(|_| v.item.kind == ViewKind::File);
+        let asked = (session.windows(2))
+            .take_while(|w| read_at != Some(w[0].id))
             .filter(|w| w[0].status != NodeStatus::Error);
         let mut sent = asked.flat_map(|w| &w[1].content.attachments);
         sent.find(|a| a.view_id == Some(v.id))
@@ -114,6 +121,10 @@ pub fn linked_tokens<'a>(
         let progress = v.item.kind == ViewKind::Progress;
         let as_written = || match v.item.kind {
             ViewKind::Figure => copy(v).is_none() && is_as_written(session, v),
+            ViewKind::File => match file_text(model, v) {
+                Some(text) => copy(v).is_none() && is_as_read(model, v, text),
+                None => true,
+            },
             _ => true,
         };
         by.is_some_and(|n| made_in(session, n)) && as_written()
@@ -131,6 +142,35 @@ pub fn linked_tokens<'a>(
 fn is_as_written(session: &[&Node], v: &View) -> bool {
     let reply = session.iter().find(|n| Some(n.id) == v.item.node_id);
     reply.is_some_and(|n| v.item.is_as_written(&n.content))
+}
+
+fn file_text<'a>(model: &'a Model, v: &'a View) -> Option<&'a str> {
+    let live = model.docked_files.counted(v.id);
+    live.map(|t| &**t).or(v.item.text.as_deref())
+}
+
+fn read_of<'a>(model: &'a Model, v: &View) -> Option<(NodeId, &'a ToolCall)> {
+    let reply = model.message(v.item.node_id?)?;
+    let file = Some((ViewKind::File, Some(v.item.path.clone()?)));
+    let gave_it = |t: &&ToolCall| !t.is_error && kind_and_path(t) == file;
+    let read = reply.content.tools.iter().rev().find(gave_it)?;
+    Some((reply.id, read))
+}
+
+fn is_as_read(model: &Model, v: &View, text: &str) -> bool {
+    let Some((reply, read)) = read_of(model, v) else {
+        return false;
+    };
+    let whole = model.whole_output(reply, &read.id).map(|w| &w.text);
+    (whole.or(read.result.as_ref())).is_some_and(|read| is_whole_file(read, text))
+}
+
+pub(crate) fn cut_read_of_docked(model: &Model, v: &View) -> Option<(NodeId, String)> {
+    if !is_docked(v) || on_disk::live_file(model, v).is_none() {
+        return None;
+    }
+    let (reply, read) = read_of(model, v)?;
+    read.has_more.then(|| (reply, read.id.clone()))
 }
 
 fn is_copy(model: &Model, a: &AttachmentRef, v: &View) -> bool {
@@ -259,6 +299,9 @@ fn item_window_with(
                     },
                 ),
             }
+        }
+        ViewKind::Diff if copy_shown_in(tab).is_some() => {
+            (WinKind::Diff, None, Body::Copy(CopyChanges::NOT_READ))
         }
         ViewKind::Note => (
             WinKind::Note,
@@ -533,7 +576,7 @@ pub fn open_tool(model: &Model, node: NodeId, t: usize) -> Vec<Call> {
     vec![create_call(project_id, model.in_chat(node), None, item)]
 }
 
-fn create_call(
+pub(crate) fn create_call(
     project_id: clerse_protocol::ProjectId,
     node: NodeId,
     linked_id: Option<NodeId>,

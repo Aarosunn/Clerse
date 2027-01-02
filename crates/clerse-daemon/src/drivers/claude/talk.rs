@@ -1,7 +1,9 @@
 use super::lines::{self, Line};
 use super::parser::parse_line;
+use super::remote::RemoteTalk;
 use super::translate::{OpenAsk, Out, Translator};
-use crate::drivers::event::{AskId, DriverEvent, End, TurnEnd};
+use crate::drivers::event::{AskId, DriverEvent, End, FromPhone, TurnEnd, Woke};
+use crate::drivers::remote::{OnPhone, Remote, Switch};
 use crate::drivers::{Question, Stop};
 use std::collections::VecDeque;
 use std::time::Duration;
@@ -12,6 +14,7 @@ const DUE_LIMIT: Duration = Duration::from_secs(1);
 
 pub(super) struct Talk {
     translator: Translator,
+    pub remote: RemoteTalk,
     pub events: VecDeque<DriverEvent>,
     pub lines: Vec<Line>,
     waiting: Option<Line>,
@@ -23,9 +26,10 @@ pub(super) struct Talk {
 }
 
 impl Talk {
-    pub(super) fn new(ask_context: bool, now: Instant) -> Self {
+    pub(super) fn new(ask_context: bool, remote: Remote, now: Instant) -> Self {
         Self {
             translator: Translator::new(ask_context),
+            remote: RemoteTalk::new(remote),
             events: VecDeque::new(),
             lines: vec![],
             waiting: None,
@@ -40,7 +44,11 @@ impl Talk {
     pub(super) fn read(&mut self, line: &str, now: Instant) {
         let mut out = Out::default();
         for ev in parse_line(line) {
+            self.remote.read(&ev, now, &mut out.lines);
+            let is_reached = self.is_reached();
+            self.translator.phone.reach(is_reached);
             self.translator.push(ev, &mut out);
+            self.translator.phone_goes_unanswered(&mut out);
         }
         let ends = |e: &DriverEvent| {
             matches!(
@@ -76,36 +84,68 @@ impl Talk {
             self.events.push_back(unsent(End::Interrupted));
         }
         self.send_waiting(now);
+        self.note_phone();
     }
 
     pub(super) fn send(&mut self, message: Line, now: Instant) {
-        let mut own = self.translator.told_own_turn();
-        for e in &mut self.events {
-            if let DriverEvent::TurnEnd(t) = e {
-                *e = DriverEvent::OwnTurn { cost: t.cost_turn };
-                own = true;
-            }
-        }
+        let own = self.ends_as_own() || self.translator.told_own_turn();
         self.events.retain(|e| {
-            let of_none = matches!(
-                e,
-                DriverEvent::Limits(_)
-                    | DriverEvent::Commands(_)
-                    | DriverEvent::Background(_)
-                    | DriverEvent::OwnTurn { .. }
-                    | DriverEvent::YesNotSaid { .. }
-                    | DriverEvent::Ask(_)
-                    | DriverEvent::AskGone(_)
-                    | DriverEvent::Agent(_)
-                    | DriverEvent::Warning(_)
-                    | DriverEvent::Notice(_)
-            );
             let of_the_own_turn = matches!(e, DriverEvent::Context(_) | DriverEvent::Opened { .. });
-            of_none || own && !of_the_own_turn
+            is_of_no_turn(e) || own && !of_the_own_turn
         });
         self.translator.hold(true);
         self.waiting = Some(message);
         self.send_waiting(now);
+    }
+
+    fn ends_as_own(&mut self) -> bool {
+        let mut any = false;
+        for e in &mut self.events {
+            if let DriverEvent::TurnEnd(t) = e {
+                *e = DriverEvent::OwnTurn { cost: t.cost_turn };
+                any = true;
+            }
+        }
+        any
+    }
+
+    pub(super) fn is_reached(&self) -> bool {
+        self.remote.takes_messages()
+    }
+
+    pub(super) fn we_send(&mut self, id: Option<String>) {
+        self.translator.phone.we_send(id);
+    }
+
+    pub(super) fn phones(&mut self) -> Option<&mut FromPhone> {
+        match self.events.front_mut() {
+            Some(DriverEvent::Woken(Woke::Phone(message))) => Some(message),
+            _ => None,
+        }
+    }
+
+    pub(super) fn note_phone(&self) {
+        let is_told = |e: &DriverEvent| matches!(e, DriverEvent::Woken(Woke::Phone(_)));
+        let phone = &self.translator.phone;
+        let now = if phone.has_begun() || self.events.iter().any(is_told) {
+            OnPhone::IsTaken
+        } else if phone.waits() {
+            OnPhone::Waits
+        } else {
+            OnPhone::Nothing
+        };
+        self.remote.shown().phone_message(now);
+    }
+
+    pub(super) fn not_from_phone(&mut self, now: Instant) {
+        self.events.pop_front();
+        self.ends_as_own();
+        self.events.retain(is_of_no_turn);
+        if self.translator.is_not_from_phone() {
+            self.interrupt_line();
+            self.own_ends_by = Some(now + STOP_LIMIT);
+        }
+        self.note_phone();
     }
 
     fn send_waiting(&mut self, now: Instant) {
@@ -124,10 +164,12 @@ impl Talk {
     pub(super) fn wake_at(&self) -> Option<Instant> {
         let waits = self.waiting.is_some() && !self.translator.own_turn()
             || self.translator.waits_for_own_turn();
-        (self.own_ends_by).or_else(|| waits.then(|| self.last_end + DUE_LIMIT))
+        let turn = (self.own_ends_by).or_else(|| waits.then(|| self.last_end + DUE_LIMIT));
+        turn.into_iter().chain(self.remote.wake_at()).min()
     }
 
     pub(super) fn wake(&mut self, now: Instant) -> bool {
+        self.remote.wake(now, &mut self.lines);
         if self.own_ends_by.is_some_and(|by| by <= now) {
             self.own_ends_by = None;
             return false;
@@ -149,12 +191,13 @@ impl Talk {
     }
 
     pub(super) fn report_due(&self) -> bool {
-        let woken = |e: &DriverEvent| matches!(e, DriverEvent::Woken(_));
-        self.translator.report_comes() || self.events.iter().any(woken)
+        self.translator.report_comes() || self.events.iter().any(DriverEvent::is_report)
     }
 
     pub(super) fn owes_turn(&self) -> bool {
-        self.translator.own_turn() || self.translator.own_turn_due()
+        self.translator.own_turn()
+            || self.translator.own_turn_due()
+            || self.translator.phone.has_begun()
     }
 
     pub(super) fn untold(&self) -> Vec<String> {
@@ -188,6 +231,10 @@ impl Talk {
         Stop::Asked(STOP_LIMIT)
     }
 
+    pub(super) fn switch_remote(&mut self, to: Switch, now: Instant) {
+        self.remote.switch(to, now, &mut self.lines);
+    }
+
     pub(super) fn ask(&mut self, question: Question) {
         let line = self.translator.ask(question);
         self.lines.push(line);
@@ -196,6 +243,7 @@ impl Talk {
     fn interrupt_line(&mut self) {
         self.interrupts += 1;
         self.lines.push(lines::interrupt_line(self.interrupts));
+        self.translator.asks_are_stopped();
     }
 
     pub(super) fn close_ask(&mut self, ask: AskId, yes: bool) -> Option<OpenAsk> {
@@ -205,16 +253,26 @@ impl Talk {
 
 fn unsent(end: End) -> DriverEvent {
     DriverEvent::TurnEnd(TurnEnd {
-        end,
-        text: String::new(),
-        session_id: None,
-        usage: serde_json::Value::Null,
-        denied: 0,
-        cost_turn: None,
-        cost_session: None,
-        context_follows: false,
         unsent: true,
+        ..TurnEnd::without_words(end)
     })
+}
+
+fn is_of_no_turn(e: &DriverEvent) -> bool {
+    matches!(
+        e,
+        DriverEvent::Limits(_)
+            | DriverEvent::Commands(_)
+            | DriverEvent::Background(_)
+            | DriverEvent::OwnTurn { .. }
+            | DriverEvent::YesNotSaid { .. }
+            | DriverEvent::Ask(_)
+            | DriverEvent::AskGone(_)
+            | DriverEvent::PhoneAnswered(_)
+            | DriverEvent::Agent(_)
+            | DriverEvent::Warning(_)
+            | DriverEvent::Notice(_)
+    )
 }
 
 #[cfg(test)]

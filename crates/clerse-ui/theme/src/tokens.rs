@@ -134,16 +134,22 @@ pub const CTX_PANEL_BG: Grey = CHAT_PILL.with_claude(CHOICE_MENU);
 pub const CTX_PANEL_SHADOW_A: u32 = 0x00000080;
 pub const CTX_PANEL_BORDER: Grey = MENU_LINE;
 pub const CTX_TRACK: Grey = CHAT_WINDOW;
+pub const LATER_FIELD: Grey = CHAT_BOX.with_claude(0x221E1C);
+pub const LATER_FIELD_LINE: Grey = CHAT_LIFTED;
+pub const LATER_FIELD_FOCUS: Grey = CTX_HATCH.with_claude(0x5A524D);
+pub const LATER_OVER: u32 = 0x5E5753;
 pub const CTX_HATCH: Grey = CHECKBOX_BORDER.with_claude(0x4A4542);
 pub const CTX_SWATCH_BORDER: Grey = CHAT_METER.with_claude(0x45423F);
 pub const SEND_HOVER: u32 = 0xC6523F;
 pub const CONTROL_FILL: u32 = 0x35302E;
+pub const BUTTON_OFF_OPACITY: f32 = 0.5;
 pub const CONTROL_BORDER: u32 = 0x35302E;
 pub const MENU_LINE: Grey = CHAT_CONTROL.with_claude(CONTROL_BORDER);
 pub const KEYCAP_BORDER: u32 = 0x3B3634;
 pub const SEGMENT_TRACK: u32 = 0x24201F;
 pub const SEGMENT_SELECTED: u32 = 0x393532;
 pub const FORMULA_UNREAD: Grey = CHAT_CONTROL.with_claude(SEGMENT_SELECTED);
+pub const TALK_VIEW_ON: Grey = CHAT_CONTROL.with_claude(SEGMENT_SELECTED);
 pub const SPLASH_BG: u32 = 0x141313;
 pub const METER_W: f32 = 46.;
 pub const METER_H: f32 = 11.;
@@ -184,6 +190,11 @@ pub const SLIDER_TRACK: u32 = 0x35302E;
 pub const MINIMAP_TILE_ACTIVE: u32 = 0x918A84;
 pub const MINIMAP_VIEWPORT: u32 = 0xA39C95;
 
+pub const FAR_REPO: u32 = 0x8A847E;
+pub const FAR_EDGE: u32 = 0xA88A7E;
+pub const TYPE_FAR_NUMBER: f32 = 26.0;
+pub const TYPE_FAR_NAME: f32 = 14.0;
+
 pub const ROW_DIVIDER: u32 = 0x24201F;
 pub const STATUS_RULE: u32 = 0x2F2A28;
 
@@ -208,6 +219,9 @@ pub const SCRIM_MENU_A: u32 = 0x0F0B_0AAD;
 pub const SCRIM_ONLY_A: u32 = 0x0F0B_0AA3;
 pub const DIM_OPACITY: f32 = 0.55;
 pub const COMPOSER_TAB_H: f32 = 24.;
+pub const TYPE_WAITS: f32 = 13.;
+pub const TYPE_WAITS_SMALL: f32 = 12.5;
+pub const WAITS_WHO_HOVER: u32 = 0xFFFFFF;
 pub const COMPOSER_OFF_OPACITY: f32 = 0.5;
 pub const DIFF_GAP_INK: u32 = 0x706A66;
 pub const DIFF_GAP_BG: u32 = 0x201C1B;
@@ -250,6 +264,7 @@ pub const BUBBLE_PAD_X: f32 = 16.0;
 pub const BUBBLE_PAD_Y: f32 = 10.0;
 pub const BUBBLE_RADIUS: f32 = 18.0;
 pub const BUBBLE_FILL: Grey = CHAT_BOX.with_claude(0x2E2927);
+pub const BUBBLE_TAB_RADIUS: f32 = 9.;
 pub const ATTEMPTS_BESIDE_GAP: f32 = 6.0;
 pub const ATTEMPTS_ALIGN_H: f32 = 44.0;
 pub const ATTEMPTS_ROOM: f32 = 118.0;
@@ -295,6 +310,12 @@ pub const TOOL_BAD: u32 = 0xE07A5F;
 pub const TOOL_FAILED_TEXT: u32 = 0xE9B4A4;
 pub const TOOL_SAID: u32 = 0xC4BDB5;
 pub const TOOL_FOLD_HOVER: Grey = CHAT_LIFTED;
+pub const TYPE_COMMAND_SAYS: f32 = 14.;
+pub const TYPE_COMMAND_STEP: f32 = 12.5;
+pub const TYPE_COMMAND_NOTE: f32 = 12.;
+pub const COMMAND_STEP_LINE: f32 = 1.7;
+pub const COMMAND_STEPS_BG: Grey = FIGURE_PANEL.with_claude(SHEET_SIDE);
+pub const COMMAND_STEPS_IN: f32 = 22.;
 pub const TOOL_WRENCH_W: f32 = 22.0;
 pub const TOOL_WRENCH_H: f32 = 20.0;
 pub const TOOL_WRENCH_GAP: f32 = 2.0;
@@ -302,6 +323,10 @@ pub const TOOL_WRENCH_HOVER: Grey = CHAT_BOX.with_claude(0x2E2927);
 pub const TOOL_TAIL_TYPE: f32 = 12.0;
 pub const TOOL_TAIL_GAP: f32 = 9.0;
 pub const TOOL_TAIL_MARK_W: f32 = 14.0;
+pub const TOOL_CHECK: f32 = 0.85;
+pub const TOOL_CROSS: f32 = 1.0;
+pub const TOOL_SQUARE: f32 = 0.83;
+pub const TOOL_SQUARE_DROP: f32 = 0.1;
 pub const TOOL_TAIL_ROOM: f32 = 14.0;
 pub const PLAN_NOTE_HOVER: Grey = CHAT_LIFTED.with_claude(ATTACH_OPEN);
 pub const PLAN_NOTE_INLINE_GAP: f32 = 8.0;
@@ -335,12 +360,28 @@ pub const PERM_CODE_PAD_X: f32 = 6.;
 pub const PERM_CODE_PAD_Y: f32 = 2.;
 pub const PERM_CODE_RADIUS: f32 = 4.;
 pub const PERM_BOX_UNDER_TITLE: f32 = 3.;
+pub const PERM_QUOTE_UNDER_TITLE: f32 = 5.5;
+pub const PERM_OPENING_ABOVE: f32 = 7.5;
+pub const PERM_OPENING_BELOW: f32 = 15.;
+pub const PERM_OPENING_GAP: f32 = 12.;
+pub const PERM_OPENING_ROW_GAP: f32 = 3.;
+pub const PERM_OPENING_LABEL: f32 = 53.;
+pub const PERM_OPENING_ROWS: f32 = 195.;
+pub const PERM_OPENING_SAYS: f32 = 250.;
+pub const PERM_OPENING_PATH: u32 = 0xD4CEC5;
+pub const TYPE_PERM_PATH: f32 = 12.;
 pub const PERM_MORE_H: f32 = 27.;
 pub const PERM_MORE_HOVER: Grey = Grey::new(0x24201F, 0x232326, 0x212326);
 pub const PERM_THUMB_INSET: f32 = 4.;
+pub const PERM_THUMB_ROOM: f32 = 16.;
+pub const PERM_RISK_GAP: f32 = 14.;
+pub const PERM_NOTES_GAP: f32 = 9.;
+pub const PERM_LED_IN: f32 = 15.;
+pub const PERM_HEREDOC_IN: f32 = 14.;
 pub const PERM_TIME_DROP: f32 = 3.;
 pub const PERM_TITLE_MIN: f32 = 150.;
 pub const TYPE_PERM_CODE: f32 = 12.5;
+pub const PERM_COMMAND_LINE: f32 = TYPE_PERM_CODE * PERM_LINE;
 pub const TYPE_PERM_KEY: f32 = 12.5;
 pub const QUESTION_OPTION: u32 = 0xD4CEC5;
 pub const PERM_DIFF_BG: Grey = FIGURE_PANEL.with_claude(0x1C1817);
@@ -505,6 +546,7 @@ pub struct AgentColours {
     pub send_hover: u32,
     pub section_a: u32,
     pub section_line: u32,
+    pub talk: u32,
 }
 pub const CLAUDE_COLOURS: AgentColours = AgentColours {
     bar: BRICK,
@@ -516,6 +558,7 @@ pub const CLAUDE_COLOURS: AgentColours = AgentColours {
     send_hover: SEND_HOVER,
     section_a: SECTION_BOX_A,
     section_line: SECTION_LINE,
+    talk: 0x332724,
 };
 pub const CODEX_COLOURS: AgentColours = AgentColours {
     bar: 0x5350B4,
@@ -527,6 +570,7 @@ pub const CODEX_COLOURS: AgentColours = AgentColours {
     send_hover: 0xFFFFFF,
     section_a: 0x1E1A2C42,
     section_line: 0x2E2B52,
+    talk: 0x282934,
 };
 pub const ANTIGRAVITY_COLOURS: AgentColours = AgentColours {
     bar: 0x3B78D8,
@@ -538,6 +582,7 @@ pub const ANTIGRAVITY_COLOURS: AgentColours = AgentColours {
     send_hover: 0x4784E6,
     section_a: 0x1A213042,
     section_line: 0x253B61,
+    talk: 0x252A34,
 };
 
 pub const MARK_CODEX: [u32; 6] = [0xDCD6FF, 0x8F8AF2, 0x5552E2, 0x8C9CF4, 0x4A4FE6, 0x2A26C8];
@@ -635,6 +680,12 @@ pub const FAN_HIT_R: f32 = 108.;
 pub const CHIP_THUMB: f32 = 18.;
 pub const CHIP_THUMB_RADIUS: f32 = 4.;
 pub const SENT_FILE_FILL: Grey = CHAT_CONTROL.with_claude(0x373230);
+pub const CHIP_NAME_MAX_W: f32 = 180.;
+pub const CHIP_COUNTED_NAME_MAX_W: f32 = 280.;
+pub const TEXT_PANEL_BG: Grey = FIGURE_PANEL.with_claude(0x1A1918);
+pub const TEXT_PANEL_MAX_H: f32 = 200.;
+pub const TEXT_PANEL_PAD: (f32, f32) = (10., 8.);
+pub const TEXT_PANEL_RADIUS: f32 = 6.;
 pub const SENT_PICTURE: (f32, f32) = (220., 160.);
 pub const SENT_PICTURE_RADIUS: f32 = 6.;
 pub const TYPE_SENT_PICTURE: f32 = 11.;
@@ -642,7 +693,7 @@ pub const SUGGEST_BG: Grey = PILL_FOCUS;
 pub const SUGGEST_ROW_ON: Grey = CHAT_LIFTED;
 pub const SUGGEST_TEXT: u32 = 0xCCC6BE;
 pub const SUGGEST_RIGHT: f32 = 34.;
-pub const ATTACH_MENU_W: f32 = 213.;
+pub const ATTACH_MENU_W: f32 = 252.;
 pub const ATTACH_MENU_NUDGE: (f32, f32) = (-10., 6.);
 pub const SUGGEST_MIN_W: f32 = 300.;
 pub const SUGGEST_KEEP_LEFT: f32 = 110.;
@@ -659,6 +710,7 @@ pub const SUGGEST_MSG_PAD: (f32, f32) = (7., 10.);
 pub const SUGGEST_MSG_SIZE: f32 = 13.;
 pub const SUGGEST_MSG_LINE: f32 = 19.5;
 pub const SUGGEST_NOTE_SIZE: f32 = 11.;
+pub const SUGGEST_SHORT_GAP: f32 = 7.5;
 pub const SUGGEST_SESSIONS_W: f32 = 480.;
 pub const SUGGEST_TITLE_SIZE: f32 = 13.;
 pub const SUGGEST_USED_W: f32 = 74.;
@@ -804,6 +856,17 @@ pub const SIDE_ROW_HOVER: Grey = CHAT_BOX.with_claude(0x2B2A29);
 pub const SIDE_ROW_ON: Grey = FIGURE_PANEL.with_claude(0x1C1A19);
 pub const TYPE_SIDE_FACTS: f32 = 12.5;
 pub const SIDE_FACTS_LINE: Grey = CHAT_LINE.with_claude(0x3B302B);
+pub const REMOTE_BUTTON_W: f32 = 21.;
+pub const REMOTE_BUTTON_ICON: f32 = 14.;
+pub const REMOTE_CHIP_ICON: f32 = 13.;
+pub const REMOTE_CHIP_X: f32 = 10.;
+pub const REMOTE_CHECK: f32 = 12.;
+pub const REMOTE_LINK: u32 = 0xB3ADA5;
+pub const REMOTE_PAD: (f32, f32, f32, f32) = (12., 14., 14., 14.);
+pub const REMOTE_PLATE_H: f32 = 246.;
+pub const REMOTE_QR: f32 = 198.;
+pub const QR_PLATE: u32 = 0xF0EAE1;
+pub const QR_INK: u32 = 0x161211;
 pub const SIDE_STEP_TODO: u32 = 0x7B7570;
 pub const SIDE_STEP_TODO_DOT: u32 = 0x5A5754;
 pub const SIDE_STEP_DOING: u32 = 0xF0EAE1;
@@ -908,6 +971,68 @@ pub const HISTORY_TAG_HOVER: u32 = 0x8C9D7D;
 pub const BTW_EYE: f32 = 9.;
 pub const BTW_EYE_RADIUS: f32 = 2.5;
 pub const TYPE_TOOL_PANEL_TARGET: f32 = 12.;
+
+pub const TERMINAL_BG: u32 = SHELL_SURFACE.claude;
+pub const TERMINAL_TEXT: u32 = SHELL_TEXT;
+pub const TERMINAL_DIM: u32 = SHELL_NEWS;
+pub const TERMINAL_SELECTION_A: u32 = 0xF1E3C838;
+pub const TERMINAL_ITALIC_ALPHA: f32 = 0.75;
+pub const TERMINAL_COLOURS: [u32; 16] = [
+    0x262422,
+    0xE07A5F,
+    0x9DB38C,
+    0xD7A65F,
+    0x8FA7BC,
+    0xD99A73,
+    0x86B3A9,
+    TERMINAL_TEXT,
+    TERMINAL_DIM,
+    0xED9B84,
+    0xB7CBA7,
+    0xE7C187,
+    0xAFC3D4,
+    0xE8B797,
+    0xA6CCC3,
+    0xECEBE7,
+];
+pub const TYPE_TERMINAL: f32 = 13.;
+pub const TERMINAL_ROW_H: f32 = 20.;
+pub const TERMINAL_PAD_X: f32 = 14.;
+pub const TERMINAL_PAD_Y: f32 = 10.;
+pub const TERMINAL_CURSOR_W: f32 = 2.;
+pub const TERMINAL_KEYS_LINE: u32 = 0x6A625C;
+pub const TERMINAL_TAB_KEEP: f32 = 57.;
+pub const TERMINAL_TAB_PAD_R: f32 = 29.;
+pub const TERMINAL_FOOT_H: f32 = 36.;
+pub const TERMINAL_FOOT_LINE: u32 = 0x262422;
+pub const TERMINAL_SEND_MAX: f32 = 0.7;
+pub const TERMINAL_SEND_PALE: f32 = 0.45;
+pub const TERMINAL_ASK_BG: u32 = 0x1C1A19;
+pub const TERMINAL_ASK_BESIDE_W: f32 = 270.;
+pub const TERMINAL_ASK_BELOW_H: f32 = 68.;
+pub const TERMINAL_TO_END_ROOM: f32 = 34.;
+pub const TERMINALS_WIN_TAB_KEEP: f32 = 96.;
+pub const TERMINAL_CLOSE_BG: u32 = 0xD7754F;
+pub const TERMINAL_CLOSE_INK: u32 = 0x1E1D1C;
+pub const TERMINAL_KEEP_INK: u32 = 0xB8ABA5;
+pub const RUN_SQUARE: f32 = 7.;
+pub const RUN_SQUARE_RADIUS: f32 = 2.;
+
+pub fn terminal_colour(n: u8) -> u32 {
+    let channels = |r: u32, g: u32, b: u32| r << 16 | g << 8 | b;
+    match n {
+        0..16 => TERMINAL_COLOURS[usize::from(n)],
+        16..232 => {
+            let n = u32::from(n) - 16;
+            let step = |s: u32| if s == 0 { 0 } else { 55 + 40 * s };
+            channels(step(n / 36), step(n / 6 % 6), step(n % 6))
+        }
+        232.. => {
+            let grey = 8 + 10 * (u32::from(n) - 232);
+            channels(grey, grey, grey)
+        }
+    }
+}
 
 #[cfg(test)]
 mod tests;

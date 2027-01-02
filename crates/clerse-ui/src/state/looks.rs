@@ -1,28 +1,45 @@
 //! When the daemon is told to ask again for what goes old by itself: an account's usage, a chat's
-//! context (ADR 0033) and why a repo has no link.
+//! context (ADR 0033), why a repo has no link and what agents may do.
 
+use crate::hub::live::AgentSetting;
 use clerse_protocol::{Call, NodeId, ProjectId};
 
 const EVERY_MS: u64 = 5 * 60_000;
-const LINKS_EVERY_MS: u64 = 5_000;
+const SHOWN_EVERY_MS: u64 = 5_000;
 
 #[derive(Default)]
 pub struct Looks {
     usage: Option<u64>,
     context: Option<(NodeId, u64)>,
     links: Vec<(ProjectId, u64)>,
+    agents: Option<u64>,
 }
 
 impl Looks {
     pub fn links(&mut self, shown: Vec<ProjectId>, now_ms: u64) -> Vec<Call> {
         self.links
-            .retain(|(id, at)| shown.contains(id) && now_ms.saturating_sub(*at) < LINKS_EVERY_MS);
+            .retain(|(id, at)| shown.contains(id) && now_ms.saturating_sub(*at) < SHOWN_EVERY_MS);
         let is_due = |id: &ProjectId| self.links.iter().all(|(asked, _)| asked != id);
         let due: Vec<ProjectId> = shown.into_iter().filter(is_due).collect();
         self.links.extend(due.iter().map(|&id| (id, now_ms)));
         due.into_iter()
             .map(|project_id| Call::RepoList { project_id })
             .collect()
+    }
+
+    pub fn agents(&mut self, shown: bool, now_ms: u64) -> Vec<Call> {
+        let stays = |at: &u64| now_ms.saturating_sub(*at) < SHOWN_EVERY_MS;
+        let mut calls = vec![];
+        self.agents = shown.then(|| {
+            self.agents.filter(stays).unwrap_or_else(|| {
+                calls.extend(AgentSetting::keys().map(|key| Call::SettingsGet {
+                    scope: "global".into(),
+                    key: key.into(),
+                }));
+                now_ms
+            })
+        });
+        calls
     }
 
     pub fn due(

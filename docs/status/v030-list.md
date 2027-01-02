@@ -20,7 +20,6 @@ branch" and pin (owner, 2026-12-05 and 2026-12-07); a side question may tick the
 6. **Old recordings in the public git history** hold a login's expiry time, a socket path and real limit values. A search found no token, mail address or name. The files of today are clean; it is the commits before 2026-12-08 of these recordings in `dev/fixtures/claude/`: `api_error`, `aside_A`, `aside_deny`, `attach`, `bg_idle`, `btw_fork_notasks`, `btw_tasks`, `fork_at`, `multiturn`, `plan`, `plan_tasks`. Rewrite the history, or leave it? Recommended: rewrite once, before others clone it.
 7. **Side questions read files without a card.** They can also run what your allow rules permit. Sign this off (ADR 0007 in `docs/spec/DECISIONS.md`)? Only the CLI's own refusal stops it from writing. Recommended: yes. (tour: btw-tools)
 8. **Task changes made by a side question.** Only ticks reach the chat's plan; new, renamed or deleted tasks do not. Mirror the rest, or leave it? Recommended: leave it. (`crates/clerse-daemon/src/features/plan.rs:108`) (tour: btw-tasks)
-9. **Stop also ends the chat's agents.** Keep, or give agents their own Stop? Recommended: keep.
 10. **Replies started by an agent's end** have no limit on their number. Add one? Recommended: no, but watch the cost.
 11. **Daemon crash.** Should the app start it again by itself, or keep offering "Try again"? Recommended: keep the button, so that a crash is seen.
 12. **Codex asks for every `git commit`.** Leave, or allow it by a rule? Recommended: leave.
@@ -64,14 +63,13 @@ Worst first. "Job n" means that part 3 has the fix as a job.
 18. **A web address without link marks cannot be clicked.** `crates/clerse-ui/src/markdown/mod.rs:31`. Job 12.
 20. **The tip of a group can show the whole name in "also edited in ...".** The line itself is cut to fit. `crates/clerse-ui/src/derive/items.rs:703`. Fix: use the short window title; needs a look.
 21. **Only the first of several files dropped on a View card is used.** The app says so. `crates/clerse-ui/src/app/workbench/clicks.rs:163`. Fix: one card for each file.
-23. **Claude's transcripts of very long folder paths are never deleted.** The `/resume` list is empty at 226 characters and fails at 306. `crates/clerse-daemon/src/features/transcripts.rs:43`. Claude's shortened folder names are recorded in `docs/spec/DRIVERS.md` §4.5.
 24. **From the notes, conversation:** a second message in a chat that does not exist yet stays in the text box; undo of a retry does not say that files stay as they are; the status line is wrong for a moment after clearing the queue and undoing it.
 25. **From the notes, windows:** an agent's window is gone after reopening Clerse; minimising some cards leaves no sign.
 27. **From the notes, not settled:** a slow call may hold up other windows.
 28. **Found on 23 December with the real Claude** (seen, not looked up further):
     - After you refuse an agent's request in your own words, the chat above does not know it and offers to undo the agent's work.
     - "Stop" while `/compact` and a question wait puts both into the text box as one text; Enter then sends them as one. Fix: ask again as two turns.
-    - One agent alone cannot be stopped in the app: Ctrl+C in its window stops the reply and all agents (`crates/clerse-ui/src/state/keys.rs`, `stop_turn`). The daemon can stop an individual agent only if it runs that agent itself. Claude's own agents still have no individual Stop.
+    - Claude's own agents cannot be stopped one at a time: Ctrl+C in the window of one stops the reply and all agents (`crates/clerse-ui/src/state/keys.rs`, `stop_turn`). Whether Claude can end one of them alone was never recorded.
     - A command of 40 lines pushes the buttons out of sight.
     - "Changed by commands" is missing when the daemon was killed during the reply and can name files of other chats when marked "Maybe" (Codex test, F69 to F71).
     - The line from a card to another chat runs over that chat's text and strikes a line through.
@@ -110,7 +108,7 @@ Wished for or put off earlier. Each needs a short plan first. "Notes" = worked o
 - Select chat text with the mouse and copy it. Notes: "Selecting text".
 - Command rows with Claude's own description as the headline, and the command split into its parts. Notes: "Bash rows".
 - Send a message to an agent while it runs. How a message reaches a running agent is not known: find that out first.
-- Antigravity: agents, side questions, descriptions, background commands, pictures, `/compact`, typed answers, plan list, its command list (ADR 0035). First try cards and Stop with the real program; what else only a real run can show is in `docs/spec/DRIVERS.md` §9. It lists a command `/compact`, but what that does over `agy acp` was never seen, so Clerse refuses it.
+- Antigravity: its own subagents, side questions, descriptions, background commands, pictures, `/compact`, typed answers, plan list, its command list (ADR 0035). First try cards and Stop with the real program; what else only a real run can show is in `docs/spec/DRIVERS.md` §9. It lists a command `/compact`, but what that does over `agy acp` was never seen, so Clerse refuses it.
 - A separate working copy (git worktree) for each branch, so that branches do not edit the same files.
 - A task list for each branch (today one for each chat, ADR 0010). Needs a cleaned copy of one `~/.claude/tasks/<list>/` as a recording first.
 - Full keyboard control. Also a key for New chat, and which of two open cards `y` answers. Notes: "Keyboard". (tour: keys)

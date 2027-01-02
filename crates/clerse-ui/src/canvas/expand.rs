@@ -3,6 +3,7 @@
 
 use std::borrow::Cow;
 
+use clerse_protocol::NodeId;
 use gpui::{Context, point};
 
 use crate::app::chrome;
@@ -10,14 +11,14 @@ use crate::app::workbench::{Source, Workbench};
 use crate::canvas::camera::Ease;
 use crate::canvas::paint::{Camera, size_f};
 use crate::canvas::scene::{Expanded, Rect, Scene, WinId};
+use crate::derive::EMPTY_WIN;
 
 pub const ZOOM: f32 = 0.8;
 pub const SIDE: f32 = 8.;
 pub const TOP: f32 = 37.;
 pub const BAR: f32 = 62.;
 
-pub const SAY_EXPANDED: &str =
-    "full screen at 80%: zoom changes the text size; the arrows put it back";
+pub const SAY_EXPANDED: &str = "full screen: zoom changes the text size; the arrows put it back";
 pub const SAY_BACK: &str = "back to its own size, and the view back where it was";
 pub const SAY_NO_FOLD: &str = "an expanded window does not fold: put it back first";
 
@@ -105,6 +106,7 @@ impl Workbench {
         self.cancel_hold();
         let there = opening(own, c);
         let camera = self.view_before_sides();
+        self.motion.finish();
         self.expanded = Some(Expand {
             win: id,
             rect: pinned(c, there.snapped(c)),
@@ -112,7 +114,7 @@ impl Workbench {
             arriving: true,
         });
         self.shut_left_popups();
-        self.say(SAY_EXPANDED);
+        self.hint(SAY_EXPANDED);
         self.glide_camera((there.pan.x, there.pan.y), ZOOM, cx);
         self.sync(cx);
     }
@@ -121,7 +123,11 @@ impl Workbench {
         let Some(e) = self.expanded.take() else {
             return;
         };
-        self.say(SAY_BACK);
+        self.hint(SAY_BACK);
+        if let Some(l) = self.live_mut() {
+            let chat = Some(e.win).filter(|win| *win != EMPTY_WIN);
+            l.model.scope_status(chat.map(|win| win as NodeId));
+        }
         self.close_side_list(cx);
         self.glide_camera(e.camera.0, e.camera.1, cx);
         self.sync(cx);
@@ -160,6 +166,7 @@ impl Workbench {
             selected: self.scene.selected,
             zoom_percent: self.scene.zoom_percent,
             inbox: self.scene.inbox,
+            numbers: vec![],
             minimap: self.scene.minimap,
             sample_data: self.scene.sample_data,
             focus: self.scene.focus,
@@ -178,26 +185,56 @@ impl Workbench {
             if !here || self.scene.selected != Some(e.win) {
                 self.expanded = None;
                 self.close_side_list(cx);
-                if here {
-                    self.say(SAY_BACK);
-                }
                 self.glide_camera(e.camera.0, e.camera.1, cx);
             }
         }
+        self.drop_old_line();
         self.scene.expanded = self.expanded.map(|e| Expanded {
             win: e.win,
             rect: e.rect,
         });
     }
 
+    fn drop_old_line(&mut self) {
+        let (full, chosen) = (self.expanded.is_some(), self.scene.selected);
+        let Source::Live(l) = &mut self.source else {
+            return;
+        };
+        let of = l.model.status_scope().map_or(EMPTY_WIN, |n| n as WinId);
+        let holds = match l.model.status.as_str() {
+            SAY_EXPANDED | SAY_NO_FOLD => full,
+            SAY_BACK => chosen == Some(of),
+            _ => true,
+        };
+        if !holds {
+            l.model.status.clear();
+        }
+    }
+
     pub(crate) fn glide_camera(&mut self, pan: (f32, f32), zoom: f32, cx: &mut Context<Self>) {
+        let clock = (clerse_theme::motion::CAM_GO.ms, Ease::Cubic);
+        self.glide_camera_by(pan, zoom, clock, cx);
+    }
+
+    pub(crate) fn glide_camera_by(
+        &mut self,
+        pan: (f32, f32),
+        zoom: f32,
+        (ms, ease): (u64, Ease),
+        cx: &mut Context<Self>,
+    ) {
         self.camera_auto = false;
         let from = self.camera.zoom;
-        self.glide_eased(pan, zoom, clerse_theme::motion::CAM_GO.ms, Ease::Cubic);
+        self.glide_eased(pan, zoom, ms, ease);
         if self.glide.is_none() {
             self.rescale_scrolls(from, zoom, cx);
         }
         cx.notify();
+    }
+
+    fn hint(&mut self, text: &str) {
+        let sign = self.live_ref().and_then(|l| l.model.box_sign());
+        self.say(if sign.is_some() { "" } else { text });
     }
 
     fn say(&mut self, text: &str) {

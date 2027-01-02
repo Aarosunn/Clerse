@@ -7,7 +7,6 @@ pub const EPS: f32 = 0.5;
 pub const TIE_PX: f32 = 8.;
 pub const HEADING_STEP_PX: f32 = 12.;
 pub const PASSES_PER_SECTION: usize = 16;
-pub const MAX_CLR_STEPS: usize = 64;
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub enum Dir {
@@ -29,7 +28,7 @@ impl Dir {
         }
     }
 
-    fn sign(self) -> (f32, f32) {
+    pub(crate) fn sign(self) -> (f32, f32) {
         match self {
             Dir::Right => (1., 0.),
             Dir::Down => (0., 1.),
@@ -100,10 +99,10 @@ fn hit_pq(p_rects: &[Rect], q_rects: &[Rect], ox: f32, oy: f32) -> Option<(Rect,
     best
 }
 
-fn clr(p_rects: &[Rect], q_rects: &[Rect], g: Dir) -> f32 {
+pub(crate) fn clr(p_rects: &[Rect], q_rects: &[Rect], g: Dir) -> f32 {
     let (sx, sy) = g.sign();
     let mut t = 0.0_f32;
-    for _ in 0..MAX_CLR_STEPS {
+    for _ in 0..p_rects.len() * q_rects.len() {
         let Some((p, q)) = hit_pq(p_rects, q_rects, sx * t, sy * t) else {
             break;
         };

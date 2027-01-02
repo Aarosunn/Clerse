@@ -8,6 +8,8 @@ use clerse_protocol::{
 use std::collections::{HashMap, HashSet, VecDeque};
 use std::sync::Arc;
 
+use crate::state::erase::Parts;
+use crate::state::wipe::{label_of_wipes, renumber_section};
 use crate::viewer::item_call;
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Hash)]
@@ -63,6 +65,26 @@ impl Entry {
         self.id
     }
 
+    fn lives_without(&mut self, gone: &Parts) -> bool {
+        let of_wipe = |c: &Call| matches!(c, Call::ChatWipe { .. } | Call::ChatUnwipe { .. });
+        if self.only_calls(of_wipe) {
+            let (undo, redo) = (self.undo.len(), self.redo.len());
+            self.undo.retain(|c| !gone.ends_wipe(c));
+            self.redo.retain(|c| !gone.ends_wipe(c));
+            if (self.undo.len(), self.redo.len()) == (undo, redo) {
+                return true;
+            }
+            self.label = label_of_wipes(self.redo.len());
+            return !self.undo.is_empty() && !self.redo.is_empty();
+        }
+        let named = self
+            .undo
+            .iter()
+            .chain(&self.redo)
+            .any(|c| gone.is_named_by(c));
+        !named && !self.local.as_ref().is_some_and(|l| l.is_of(gone))
+    }
+
     pub fn only_calls(&self, is: impl Fn(&Call) -> bool) -> bool {
         self.local.is_none()
             && self.placements.is_none()
@@ -108,6 +130,16 @@ impl std::hash::Hash for Cleared {
 }
 
 impl Local {
+    fn is_of(&self, gone: &Parts) -> bool {
+        match self {
+            Local::Kids { win, .. } => gone.has_window(*win),
+            Local::Side { step, .. } => gone.has(step.key.owner),
+            Local::Queue { cleared, .. } => {
+                gone.has_window(cleared.win) || gone.has(cleared.held.node)
+            }
+        }
+    }
+
     pub fn at_once(&self) -> bool {
         matches!(self, Local::Side { .. })
     }
@@ -268,6 +300,15 @@ fn merge_section(n: &SectionLayout, f: &SectionLayout, t: &SectionLayout) -> Sec
 }
 
 impl Placements {
+    fn renumber(&mut self, from: NodeId, to: NodeId) {
+        for c in &mut self.sections {
+            for section in c.before.iter_mut().chain(&mut c.after) {
+                renumber_section(section, from, to);
+                c.root = section.root;
+            }
+        }
+    }
+
     pub fn between(project_id: ProjectId, before: &CanvasLayout, after: &CanvasLayout) -> Self {
         Placements {
             project_id,
@@ -285,6 +326,8 @@ impl Placements {
 }
 
 const CAP: usize = 60;
+
+const FIRST_ID: u64 = 1 << 32;
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Hash)]
 pub enum Kind {
@@ -313,6 +356,7 @@ struct Stack {
 pub struct Undo {
     stacks: HashMap<Surface, Stack>,
     ids: u64,
+    ids_below: u64,
     unsent: VecDeque<(Token, Call, Carried)>,
     tokens: u64,
     in_flight: HashMap<u64, Carried>,
@@ -365,7 +409,7 @@ impl Undo {
 
     pub fn push_doing(&mut self, s: Surface, mut e: Entry, action: &[Call]) {
         self.ids += 1;
-        e.id = self.ids;
+        e.id = FIRST_ID + self.ids;
         let later = e.local.clone().filter(|l| !l.at_once());
         self.hand_out(e.id, Kind::Action, later, action);
         let st = self.stacks.entry(s).or_default();
@@ -373,6 +417,42 @@ impl Undo {
         st.done.push(e);
         if st.done.len() > CAP {
             st.done.remove(0);
+        }
+    }
+
+    pub fn put_below(&mut self, s: Surface, mut e: Entry) {
+        let st = self.stacks.entry(s).or_default();
+        let holds = |o: &Entry| e.undo.iter().all(|call| o.undo.contains(call));
+        let known = st.done.iter().chain(&st.undone).any(holds);
+        if known || st.done.len() >= CAP {
+            return;
+        }
+        self.ids_below += 1;
+        e.id = FIRST_ID - self.ids_below;
+        st.done.insert(0, e);
+    }
+
+    pub fn drop_others(&mut self, undo: &Call, than: Option<u64>) {
+        for st in self.stacks.values_mut() {
+            for steps in [&mut st.done, &mut st.undone] {
+                steps.retain(|e| Some(e.id) == than || !e.undo.contains(undo));
+            }
+        }
+    }
+
+    pub(crate) fn forget(&mut self, gone: &Parts) {
+        for st in self.stacks.values_mut() {
+            st.done.retain_mut(|e| e.lives_without(gone));
+            st.undone.retain_mut(|e| e.lives_without(gone));
+        }
+        self.lost.retain_mut(|(_, e)| e.lives_without(gone));
+    }
+
+    pub fn renumber(&mut self, from: NodeId, to: NodeId) {
+        let stacks = self.stacks.values_mut();
+        let steps = stacks.flat_map(|st| st.done.iter_mut().chain(&mut st.undone));
+        for places in steps.filter_map(|e| e.placements.as_mut()) {
+            places.renumber(from, to);
         }
     }
 
@@ -646,17 +726,21 @@ impl Undo {
         st.done.last()
     }
 
+    pub fn entry_mut(&mut self, id: u64) -> Option<&mut Entry> {
+        let stacks = self.stacks.values_mut();
+        let mut all = stacks.flat_map(|st| st.done.iter_mut().chain(&mut st.undone));
+        all.find(|e| e.id == id)
+    }
+
     pub fn amend(&mut self, id: u64, undo: Vec<Call>) {
-        for st in self.stacks.values_mut() {
-            if let Some(e) = st
-                .done
-                .iter_mut()
-                .chain(st.undone.iter_mut())
-                .find(|e| e.id == id)
-            {
-                e.undo = undo;
-                return;
-            }
+        if let Some(e) = self.entry_mut(id) {
+            e.undo = undo;
+        }
+    }
+
+    pub fn rename(&mut self, id: u64, label: &str) {
+        if let Some(e) = self.entry_mut(id) {
+            e.label = label.into();
         }
     }
 

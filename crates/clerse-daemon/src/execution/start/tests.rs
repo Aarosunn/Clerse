@@ -1,10 +1,13 @@
 use super::*;
-use crate::data::store::{AccountRow, NewMessage, Starts, Taken};
+use crate::data::store::{About, AccountRow, Count, NewMessage, Starts, Taken};
+use crate::drivers::event::BackgroundLine;
 use crate::drivers::{Origin, Purpose};
 use crate::features::attachments::new_attachment;
 use crate::features::chat::{BranchAt, create_branch};
 use crate::features::clear::clear_window;
-use crate::features::mode;
+use crate::features::quiet::tests::move_clock;
+use crate::features::shells::Running;
+use crate::features::{inbox, mode, quiet};
 use clerse_protocol::{Driver, ErrorCode, NodeContent, SavedPrompt, Writer, WrittenBy};
 use serde_json::Value;
 use std::path::Path;
@@ -24,6 +27,52 @@ fn chat() -> (tempfile::TempDir, Arc<App>, [NodeId; 4]) {
         parent.unwrap()
     });
     (dir, App::for_test(store), nodes)
+}
+
+#[test]
+fn a_send_a_saved_prompt_and_a_retry_are_words_of_the_user() {
+    let (_dir, app, [head, ..]) = chat();
+    let prompt = app.store.add_saved_prompt(head, "mine", &[]).unwrap().0;
+    let saved = saved_message(&app, prompt, TurnOptions::default(), 1).unwrap();
+    assert_eq!(saved.words_of(), WordsOf::User);
+    for words in [
+        Words::Send("mine".into()),
+        Words::Resend(None),
+        Words::Resend(Some("mine".into())),
+    ] {
+        let asked = Request {
+            words,
+            ..send_from(1)
+        };
+        assert_eq!(asked.words_of(), WordsOf::User);
+    }
+    let report = Request {
+        shell: Some(1),
+        ..send_from(1)
+    };
+    assert_eq!(report.words_of(), WordsOf::Shell);
+    for (writer, words) in [
+        (Writer::Owner, WordsOf::User),
+        (Writer::Chat, WordsOf::Another),
+        (Writer::Clerse, WordsOf::Another),
+    ] {
+        let by = WrittenBy {
+            writer,
+            chat: None,
+            reply: None,
+        };
+        let taken = Taken {
+            head: 1,
+            id: 1,
+            along: vec![],
+            counts: Count::Anew,
+        };
+        let asked = Request {
+            words: Words::Message("theirs".into(), Written { by, taken }),
+            ..send_from(1)
+        };
+        assert_eq!(asked.words_of(), words, "{writer:?}");
+    }
 }
 
 #[tokio::test]
@@ -355,7 +404,7 @@ async fn a_turn_in_a_long_chat_needs_no_more_memory_than_in_a_short_one() {
             plan(&app, &place, epoch, &asked).unwrap()
         });
         assert!(matches!(plan.origin, Origin::Fork { .. }));
-        let again = plan.retry.unwrap().told(&app, vec![]).unwrap().text;
+        let again = plan.retry.unwrap().told(&app, vec![]).unwrap().text.whole();
         assert_eq!(again.matches("Assistant: a word").count(), replies);
         peak
     };
@@ -714,6 +763,31 @@ async fn a_call_that_was_being_written_goes_with_a_turn_that_panics() {
     assert_eq!(read().content.coming, None);
 }
 
+#[tokio::test]
+async fn a_reply_that_panics_leaves_its_helper_running() {
+    let (_dir, app, nodes) = chat();
+    let mut reply = app.store.get_node(nodes[3]).unwrap().unwrap();
+    reply.status = NodeStatus::Streaming;
+    app.store.save_node(&reply).unwrap();
+    let slot = app.claim_turn(None, 1).unwrap();
+    slot.writes(reply.id);
+    slot.starts_agents();
+    let helper = app.claim_agent(reply.id, agent_limits(&app).unwrap());
+    let helper = helper.unwrap();
+    let mut events = app.events.subscribe();
+    in_task(&app, reply.clone(), async move {
+        let _slot = slot;
+        panic!("a fault")
+    });
+    let told =
+        async { while !matches!(events.recv().await.unwrap().1.event, Event::Error { .. }) {} };
+    let told = tokio::time::timeout(std::time::Duration::from_secs(5), told).await;
+    told.expect("it is told as failed");
+    let stopped = helper.cancel.notified();
+    let stopped = tokio::time::timeout(std::time::Duration::ZERO, stopped).await;
+    assert!(stopped.is_err(), "the helper goes on");
+}
+
 fn saved_in(app: &App, node: NodeId) -> (Request, SavedPrompt) {
     let saved = saved_prompts::save(app, node, "mine", vec![]).unwrap();
     let asked = saved_message(app, saved.id, TurnOptions::default(), 1).unwrap();
@@ -727,6 +801,163 @@ fn store_after(app: &Arc<App>, asked: Request, meanwhile: impl FnOnce()) -> Resu
     meanwhile();
     let stored = store_planned(app, &mut place, &mut told, asked, &slot);
     stored.map(drop).map_err(|e| e.code)
+}
+
+async fn falls_silent(app: &Arc<App>, dir: &Path, reply: NodeId) -> (Running, i64) {
+    tokio::spawn(quiet::run(app.clone()));
+    let mut running = Running::new(app, 1);
+    let (task, file) = ("b1".to_owned(), dir.join("b1.output"));
+    std::fs::write(&file, "").unwrap();
+    let begun = BackgroundLine::Started {
+        task: task.clone(),
+        shell: Some(("toolu_b1".into(), "Serve".into())),
+    };
+    let writes = BackgroundLine::Output {
+        task,
+        path: file,
+        ours: false,
+    };
+    for line in [begun, writes] {
+        running.on_line(line, reply, &[], true);
+    }
+    move_clock(std::time::Duration::from_secs(301)).await;
+    let head = mode::window_head(&app.store, reply).unwrap();
+    let (note, _) = app.store.waiting_notes(head).unwrap()[0];
+    (running, note)
+}
+
+fn last_message(app: &App, head: NodeId) -> (Node, Vec<String>) {
+    let line = app.store.window_line(head).unwrap();
+    let last = line.into_iter().rfind(|n| n.role == Role::User).unwrap();
+    let text = |id| app.store.get_attachment(id).unwrap().unwrap().data;
+    let notes = last.content.attachments.iter().map(|a| text(a.id));
+    let notes = notes.collect();
+    (last, notes)
+}
+
+fn is_answered(app: &App, head: NodeId) -> NodeId {
+    let mut reply = app.store.window_line(head).unwrap().pop().unwrap();
+    reply.status = NodeStatus::Done;
+    app.store.save_node(&reply).unwrap();
+    reply.id
+}
+
+#[tokio::test(start_paused = true)]
+async fn the_users_next_message_takes_the_note_about_a_silent_command_along_once() {
+    let (dir, app, [head, reply, _, answer]) = chat();
+    let (_running, note) = falls_silent(&app, dir.path(), reply).await;
+    let send = |from, text: &str| {
+        let asked = Request {
+            words: Words::Send(text.into()),
+            ..send_from(from)
+        };
+        store_after(&app, asked, || {}).unwrap();
+        last_message(&app, head)
+    };
+    let mut events = app.events.subscribe();
+    let (sent, notes) = send(answer, "go on");
+    let [said] = &notes[..] else {
+        panic!("{notes:?}");
+    };
+    assert!(said.contains("(\"Serve\")") && said.contains("at least 5 minutes"));
+    let kept = app.store.message(note).unwrap().unwrap().0;
+    assert_eq!(kept.sent_as, Some(sent.id));
+    let empty =
+        |e: &Event| matches!(e, Event::ChatInboxUpdated { inbox } if inbox.waiting.is_empty());
+    let told = std::iter::from_fn(|| events.try_recv().ok()).any(|(_, msg)| empty(&msg.event));
+    assert!(told, "the windows are told that it waits no longer");
+    let (next, notes) = send(is_answered(&app, head), "and on");
+    assert_ne!(next.id, sent.id);
+    assert_eq!(notes, Vec::<String>::new());
+}
+
+#[tokio::test(start_paused = true)]
+async fn a_retry_takes_the_note_along_only_when_its_chat_still_has_the_command() {
+    for (retried, notes) in [(0, 0), (2, 1)] {
+        let (dir, app, nodes) = chat();
+        let (_running, note) = falls_silent(&app, dir.path(), nodes[1]).await;
+        let asked = Request {
+            words: Words::Resend(None),
+            ..send_from(nodes[retried])
+        };
+        store_after(&app, asked, || {}).unwrap();
+        let head = mode::window_head(&app.store, nodes[retried]).unwrap();
+        let (sent, got) = last_message(&app, head);
+        assert_eq!(got.len(), notes, "{retried}");
+        let kept = app.store.message(note).unwrap().unwrap().0;
+        assert_eq!(kept.sent_as, (notes > 0).then_some(sent.id), "{retried}");
+    }
+}
+
+#[tokio::test(start_paused = true)]
+async fn a_message_from_the_inbox_takes_the_note_along_unless_its_cli_takes_nothing_with_it() {
+    for (driver, text, takes) in [
+        (Driver::Claude, "go on", true),
+        (Driver::Codex, "go on", true),
+        (Driver::Codex, "/compact", false),
+    ] {
+        let (dir, app, [head, reply, _, answer]) = chat();
+        let project = app.store.list_projects().unwrap().remove(0);
+        let home = (app.store).update_project(project.id, None, None, None, Some(&project.path));
+        home.unwrap().unwrap();
+        answered_by(&app, driver, answer);
+        let (_running, note) = falls_silent(&app, dir.path(), reply).await;
+        tokio::spawn(crate::execution::inbox::run(app.clone()));
+        move_clock(std::time::Duration::from_secs(60)).await;
+        let waiting = app.store.chat_inbox(head).unwrap().waiting;
+        assert_eq!(waiting.len(), 1, "it starts no reply");
+        let options = TurnOptions {
+            account_id: Some(app.store.get_node(answer).unwrap().unwrap().account_id),
+            ..Default::default()
+        };
+        let posted = inbox::post(&app, head, text, &options, vec![]).unwrap();
+        let sent_as = |id| app.store.message(id).unwrap().unwrap().0.sent_as;
+        move_clock(std::time::Duration::from_secs(1)).await;
+        let (sent, notes) = last_message(&app, head);
+        assert_eq!(sent_as(posted.id), Some(sent.id), "{driver:?} {text}");
+        assert_eq!(notes.len(), usize::from(takes), "{driver:?} {text}");
+        assert_eq!(sent_as(note), takes.then_some(sent.id));
+    }
+}
+
+#[tokio::test(start_paused = true)]
+async fn the_next_message_takes_the_notes_of_both_kinds_along_each_once() {
+    for from_inbox in [false, true] {
+        let (dir, app, [head, reply, _, answer]) = chat();
+        let project = app.store.list_projects().unwrap().remove(0);
+        let home = (app.store).update_project(project.id, None, None, None, Some(&project.path));
+        home.unwrap().unwrap();
+        answered_by(&app, Driver::Claude, answer);
+        let (_running, silent) = falls_silent(&app, dir.path(), reply).await;
+        let other = mode::window_head(&app.store, other_chat(&app)).unwrap();
+        let about = About::SameFolder(other, "/p".into());
+        let shared = NewMessage::note(head, about, "a shared folder");
+        let shared = app.store.add_message(&shared).unwrap();
+        let waits = || app.store.waiting_notes(head).unwrap();
+        assert_eq!(waits().len(), 2);
+        if from_inbox {
+            tokio::spawn(crate::execution::inbox::run(app.clone()));
+            let account = app.store.get_node(answer).unwrap().unwrap().account_id;
+            let options = TurnOptions {
+                account_id: Some(account),
+                ..Default::default()
+            };
+            inbox::post(&app, head, "go on", &options, vec![]).unwrap();
+            move_clock(std::time::Duration::from_secs(1)).await;
+        } else {
+            store_after(&app, send_from(answer), || {}).unwrap();
+        }
+        let (sent, mut notes) = last_message(&app, head);
+        notes.sort_by_key(|note| note == "a shared folder");
+        let [command, folder] = &notes[..] else {
+            panic!("from the inbox: {from_inbox}, {notes:?}");
+        };
+        assert!(command.contains("at least 5 minutes"), "{command}");
+        assert_eq!(folder, "a shared folder");
+        let sent_as = |id| app.store.message(id).unwrap().unwrap().0.sent_as;
+        assert_eq!([silent, shared].map(sent_as), [Some(sent.id); 2]);
+        assert_eq!(waits(), []);
+    }
 }
 
 #[tokio::test]
@@ -788,12 +1019,16 @@ async fn a_saved_prompt_is_not_sent_in_a_line_that_became_another_window_meanwhi
 }
 
 fn answered_by_agy(app: &App, answer: NodeId) {
+    answered_by(app, Driver::Antigravity, answer);
+}
+
+fn answered_by(app: &App, driver: Driver, answer: NodeId) {
     let account = (app.store)
         .add_account(&crate::data::store::AccountRow {
             id: 0,
-            driver: Driver::Antigravity,
-            name: "agy".into(),
-            bin: Some("/agy".into()),
+            driver,
+            name: format!("{driver:?}"),
+            bin: Some("/cli".into()),
             config_dir: None,
         })
         .unwrap();
@@ -835,7 +1070,7 @@ async fn of_two_messages_planned_for_one_agy_session_the_second_stored_takes_the
     let both = [planned(), planned()];
     let told = both.map(|(mut place, mut plan, asked, slot)| {
         store_planned(&app, &mut place, &mut plan, asked, &slot).unwrap();
-        (plan.uses_up(), plan.told.text)
+        (plan.uses_up(), plan.told.text.whole())
     });
     assert_eq!(told[0], (Some(answer), "mine".into()));
     assert_eq!(told[1].0, None);
@@ -860,7 +1095,8 @@ async fn a_move_planned_before_the_agy_session_goes_on_takes_the_history() {
     });
     assert_eq!(first.uses_up(), Some(answer));
     assert_eq!(second.origin, Origin::New);
-    assert!(second.told.text.contains("hi"), "{}", second.told.text);
+    let second = second.told.text.whole();
+    assert!(second.contains("hi"), "{second}");
 }
 
 fn task_list(app: &Arc<App>, asked: &Request) -> String {
@@ -1036,16 +1272,18 @@ async fn what_the_terminal_said_changes_neither_whose_turn_it_is_nor_the_picks()
         let report = NewMessage {
             head,
             by: by(Writer::Clerse),
+            about: None,
             text: "helper 1 is done",
             goes_along: false,
             options: &TurnOptions::default(),
             attach: &[],
+            schedule: None,
         };
         let taken = Taken {
             head,
             id: app.store.add_message(&report).unwrap(),
             along: vec![],
-            counts: false,
+            counts: Count::Anew,
         };
         let started = message::start_message_turn(&app, taken).unwrap();
         let sent = (app.store.get_node(started.user_node.id).unwrap().unwrap()).content;

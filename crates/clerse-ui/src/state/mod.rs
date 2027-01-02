@@ -15,12 +15,16 @@ use clerse_protocol::{
 use serde_json::{Map, Value};
 use std::cell::RefCell;
 use std::collections::{BTreeMap, BTreeSet, HashMap, HashSet};
+use std::time::Instant;
 
 use crate::chat::queue::Message;
+use crate::chat::slash::Said;
 use crate::chat::text_pos::{ceil_boundary, next_boundary, prev_boundary};
 use crate::derive::{Lack, lacks, plain_line, short};
 use crate::hub::live::{self as menu_live, Action, Editing, Layer, MenuState};
 use crate::undo::{Entry, Listed, Placements, Surface, Token, Undo};
+pub(crate) use nav::ComesBy;
+pub(crate) use picked_mode::Wrote;
 
 pub type IdMap<K, V> = HashMap<K, V, rustc_hash::FxBuildHasher>;
 pub type IdSet<K> = HashSet<K, rustc_hash::FxBuildHasher>;
@@ -44,6 +48,7 @@ pub enum View {
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub(crate) enum Fetched {
     Data(String),
+    Gone,
     Refused,
     Lost,
 }
@@ -53,6 +58,7 @@ pub enum LeftPopup {
     Views,
     Btw(BtwMode),
     Side(side_windows::SideKey),
+    Remote(NodeId),
     Tools,
 }
 
@@ -176,7 +182,7 @@ fn heading(text: &str) -> String {
     plain_line(&short(text, HEADING_CHARS))
 }
 
-const LEAVE_EMPTY: &str = "leave it empty";
+pub(crate) const LEAVE_EMPTY: &str = "leave it empty";
 
 pub fn questions(req: &PermissionRequest) -> Vec<Question> {
     let mut qs = questions_in(&req.input);
@@ -257,34 +263,66 @@ pub fn tildify(path: &str, home: Option<&str>) -> String {
 /// The pause in the typing before a card at the front takes a key (ADR 0012, "a letter typed as text").
 pub const MODAL_GRACE_MS: u64 = 600;
 
+pub const GUARD_LOOK_MS: u64 = 100;
+
 #[derive(Debug, Default)]
 pub struct ModalGuard {
     front: Option<(String, usize)>,
     since_ms: u64,
+    seen: Option<Instant>,
+    key_swallowed: bool,
 }
 
 impl ModalGuard {
-    pub fn sync(&mut self, front: Option<(&str, usize)>, now_ms: u64) -> bool {
-        let moved = self.front.as_ref().map(|(id, n)| (id.as_str(), *n)) != front;
-        if moved {
-            self.front = front.map(|(id, n)| (id.to_string(), n));
-            self.restart(now_ms);
-        }
-        moved
+    pub fn is_for(&self, front: Option<(&str, usize)>) -> bool {
+        self.front.as_ref().map(|(id, n)| (id.as_str(), *n)) == front
     }
 
-    pub fn restart(&mut self, now_ms: u64) {
+    pub fn sync(&mut self, front: Option<(&str, usize)>, now_ms: u64) {
+        if !self.is_for(front) {
+            self.front = front.map(|(id, n)| (id.to_string(), n));
+            self.begin(now_ms);
+        }
+    }
+
+    pub fn restart(&mut self, now_ms: u64, at: Instant) {
+        self.look(now_ms, at);
+        self.begin(now_ms);
+    }
+
+    fn begin(&mut self, now_ms: u64) {
+        self.key_swallowed &= !self.paused(now_ms);
         self.since_ms = now_ms;
     }
 
-    pub fn window_hung(&mut self, for_ms: u64, now_ms: u64) {
-        if self.blocks(now_ms.saturating_sub(for_ms)) {
-            self.since_ms += for_ms;
+    pub fn look(&mut self, now_ms: u64, at: Instant) {
+        let seen = self.seen.replace(at).unwrap_or(at);
+        let unseen = at.saturating_duration_since(seen).as_millis() as u64;
+        let held = now_ms.saturating_sub(self.since_ms);
+        let hung = unseen.min(held).saturating_sub(2 * GUARD_LOOK_MS);
+        if self.blocks(now_ms - hung) {
+            self.since_ms += hung;
         }
     }
 
     pub fn blocks(&self, now_ms: u64) -> bool {
-        self.front.is_some() && now_ms.saturating_sub(self.since_ms) < MODAL_GRACE_MS
+        self.front.is_some() && !self.paused(now_ms)
+    }
+
+    fn paused(&self, now_ms: u64) -> bool {
+        now_ms.saturating_sub(self.since_ms) >= MODAL_GRACE_MS
+    }
+
+    pub fn swallowed(&mut self, key: &str) {
+        self.key_swallowed |= key == "enter" || key.chars().count() == 1;
+    }
+
+    pub fn clicked(&mut self) {
+        self.key_swallowed = false;
+    }
+
+    pub fn lets_into_the_box(&self) -> bool {
+        !self.key_swallowed
     }
 }
 
@@ -299,7 +337,9 @@ pub struct Model {
     threads: RefCell<Option<crate::derive::KeptThreads>>,
     pub selected: Option<NodeId>,
     pub followed: Option<NodeId>,
-    pub named: Option<NodeId>,
+    pub named: Option<ComesBy>,
+    pub(crate) wrote: Vec<Wrote>,
+    pub opened_by_user: bool,
     pub left: Option<NodeId>,
     pub mode: Mode,
     pub view: View,
@@ -310,7 +350,6 @@ pub struct Model {
     pub permissions: Vec<PermissionRequest>,
     picked_card: Option<String>,
     no_card: HashSet<String>,
-    pub question_answers: HashMap<String, String>,
     pub option_cursor: usize,
     pub own_words: bool,
     pub ticked: Ticks,
@@ -324,8 +363,11 @@ pub struct Model {
     pub context: std::collections::HashMap<NodeId, clerse_protocol::ContextUsage>,
     modes: std::collections::HashMap<NodeId, (clerse_protocol::PermissionMode, Option<Driver>)>,
     modes_asked: BTreeSet<NodeId>,
+    remotes: remote::Remotes,
     chats_asked: HashSet<NodeId>,
     daemon_windows: std::collections::HashMap<NodeId, NodeId>,
+    inboxes: inbox::Inboxes,
+    pub(crate) schedules: schedules::Schedules,
     commands: HashMap<(NodeId, AccountId), Vec<clerse_protocol::SlashCommand>>,
     commands_asked: BTreeSet<(NodeId, AccountId)>,
     commands_rev: u64,
@@ -368,6 +410,7 @@ pub struct Model {
     pub(super) layout_derived: HashMap<NodeId, SectionLayout>,
     pub layout_came: bool,
     answered: Vec<PermissionRequest>,
+    answered_elsewhere: HashSet<String>,
     pub left_popup: Option<LeftPopup>,
     pub undo: Undo,
     pub local_steps: Vec<crate::undo::Local>,
@@ -380,10 +423,12 @@ pub struct Model {
     lost_answers: HashMap<String, lost_answers::LostAnswer>,
     pub(crate) set_aside: Vec<unsent::Unsent>,
     pub(crate) card_replaced: bool,
-    pub clear_busy: Option<NodeId>,
+    pub clear_busy: Option<(NodeId, Said)>,
     cleared: Vec<NodeId>,
+    session_lines: Vec<(NodeId, Result<String, String>)>,
+    pub(crate) resume: resume::Resume,
     files_answer: Option<(String, clerse_protocol::ProjectFiles)>,
-    files_asked: Option<String>,
+    files_asked: Option<Call>,
     pub desc_armed: Option<NodeId>,
     pub(crate) elsewhere: elsewhere::Elsewhere,
     pub(crate) describing: BTreeSet<NodeId>,
@@ -407,7 +452,11 @@ pub struct Model {
     pub(crate) keys_to_box: bool,
     pub(crate) coming: coming::AllComing,
     pub(crate) canvas: canvas::Canvas,
+    wipes: wipe::Wipes,
+    erasing: erase::Erasing,
     repos: repos::Repos,
+    copies: copies::Copies,
+    copy_cards: copy_cards::CopyCards,
     shown_edits_out: Vec<(NodeId, String)>,
     pub(crate) shown_edits_back: Vec<(NodeId, String)>,
     cwd: String,
@@ -418,6 +467,7 @@ pub struct Model {
     unreachable: Option<NoDaemon>,
     pub pressed: Option<Press>,
     status_node: Option<(NodeId, String)>,
+    stopping: Option<(stopping::Stoppable, String)>,
     pub menu: MenuState,
     prefs: Option<(std::path::PathBuf, crate::app::prefs::UiPrefs)>,
     pub menu_nodes: HashMap<ProjectId, Vec<Node>>,
@@ -436,6 +486,8 @@ pub struct Model {
     pub clipboard: Option<String>,
     pub tz: crate::hub::live::when::Tz,
     pub system_tz: bool,
+    pub clock: fn() -> i64,
+    pub habits: crate::app::later::Habits,
     pub activity: HashMap<ProjectId, Option<i64>>,
     pub allow_rules: Vec<AllowRule>,
     pub folders: Vec<FolderAnswered>,
@@ -445,11 +497,15 @@ pub struct Model {
     pub(crate) went_on: Vec<(NodeId, Message)>,
     pub questions_wait: Option<bool>,
     pub figures: Option<bool>,
+    pub agent_talk: Option<crate::chat::window::AgentTalk>,
+    agent_settings: menu_live::AgentSettings,
     pub on_timeout: Option<String>,
     pub accounts: Vec<Account>,
     pub usage: Vec<AccountUsage>,
     pub cost_report: Option<CostReport>,
 }
+
+const UNREAD: &str = "Clerse could not read the daemon's answer";
 
 const ON_TIMEOUT: &str = "permission_on_timeout";
 
@@ -457,12 +513,15 @@ const QUESTIONS_WAIT: &str = "questions_wait";
 
 const FIGURES: &str = "figures";
 
-const MENU_SETTINGS: [&str; 5] = [
+pub(crate) const AGENT_TALK: &str = "agent_talk";
+
+const MENU_SETTINGS: [&str; 6] = [
     "permission_timeout_secs",
     "model",
     ON_TIMEOUT,
     QUESTIONS_WAIT,
     FIGURES,
+    AGENT_TALK,
 ];
 
 impl Model {
@@ -481,6 +540,8 @@ impl Model {
             selected: None,
             followed: None,
             named: None,
+            wrote: vec![],
+            opened_by_user: false,
             left: None,
             mode: Mode::Normal,
             view: View::Canvas,
@@ -491,7 +552,6 @@ impl Model {
             permissions: vec![],
             picked_card: None,
             no_card: HashSet::new(),
-            question_answers: HashMap::new(),
             option_cursor: 0,
             own_words: false,
             ticked: Ticks::default(),
@@ -504,11 +564,14 @@ impl Model {
             context: Default::default(),
             modes: HashMap::new(),
             modes_asked: BTreeSet::new(),
+            inboxes: inbox::Inboxes::default(),
+            schedules: Default::default(),
             chats_asked: HashSet::new(),
             heard: Default::default(),
             listed: vec![],
             lists_again: vec![],
             lists_failed: vec![],
+            remotes: Default::default(),
             daemon_windows: HashMap::new(),
             commands: HashMap::new(),
             commands_asked: BTreeSet::new(),
@@ -541,6 +604,7 @@ impl Model {
             layout_derived: HashMap::new(),
             layout_came: false,
             answered: vec![],
+            answered_elsewhere: HashSet::new(),
             left_popup: None,
             undo: Undo::default(),
             local_steps: Vec::new(),
@@ -555,10 +619,12 @@ impl Model {
             card_replaced: false,
             clear_busy: None,
             cleared: vec![],
+            session_lines: vec![],
             again: vec![],
             lost_clicks: vec![],
             lost_said: vec![],
             names_back: vec![],
+            resume: Default::default(),
             files_answer: None,
             files_asked: None,
             desc_armed: None,
@@ -585,6 +651,7 @@ impl Model {
             unreachable: None,
             pressed: None,
             status_node: None,
+            stopping: None,
             in_place: HashMap::new(),
             turns_out: Vec::new(),
             asks_out: Vec::new(),
@@ -593,7 +660,11 @@ impl Model {
             keys_to_box: false,
             coming: Default::default(),
             canvas: Default::default(),
+            wipes: Default::default(),
+            erasing: Default::default(),
             repos: Default::default(),
+            copies: Default::default(),
+            copy_cards: Default::default(),
             shown_edits_out: vec![],
             shown_edits_back: vec![],
             menu: MenuState::default(),
@@ -614,6 +685,8 @@ impl Model {
             clipboard: None,
             tz: Default::default(),
             system_tz: false,
+            clock: crate::chat::live::unix_ms,
+            habits: Default::default(),
             activity: HashMap::new(),
             allow_rules: vec![],
             folders: vec![],
@@ -623,6 +696,8 @@ impl Model {
             went_on: vec![],
             questions_wait: None,
             figures: None,
+            agent_talk: None,
+            agent_settings: Default::default(),
             on_timeout: None,
             accounts: vec![],
             usage: vec![],
@@ -662,18 +737,22 @@ impl Model {
 
     fn unread(&mut self, call: &Call) {
         eprintln!("clerse: {}: the answer does not read", method_name(call));
-        self.notice("Clerse could not read the daemon's answer".into());
+        self.notice(UNREAD.into());
     }
 
-    fn scope_status(&mut self, node: Option<NodeId>) {
+    pub(crate) fn scope_status(&mut self, node: Option<NodeId>) {
         self.status_node = node.map(|n| (n, self.status.clone()));
     }
 
     fn turn_ended(&mut self, node: NodeId) {
-        let under = self.status_scope().or(self.selected);
-        if under.is_none_or(|at| self.same_window(node, at)) {
+        if self.says_under(node) {
             self.status.clear();
         }
+    }
+
+    fn says_under(&self, node: NodeId) -> bool {
+        let under = self.status_scope().or(self.selected);
+        under.is_none_or(|at| self.same_window(node, at))
     }
 
     pub fn status_scope(&self) -> Option<NodeId> {
@@ -715,14 +794,19 @@ impl Model {
         }
     }
 
-    pub fn files_request(&mut self, query: &str) -> Option<Call> {
+    pub fn files_request(&mut self, query: &str, chat: Option<NodeId>) -> Option<Call> {
         let call = Call::ProjectFiles {
             project_id: self.project?,
+            node_id: chat.filter(|id| self.index_of(*id).is_some()),
             query: query.into(),
             limit: Some(crate::chat::mention::LIMIT),
         };
-        self.files_asked = Some(query.into());
+        self.files_asked = Some(call.clone());
         Some(call)
+    }
+
+    pub fn forget_files(&mut self) {
+        (self.files_asked, self.files_answer) = (None, None);
     }
 
     pub fn take_files_answer(&mut self) -> Option<(String, clerse_protocol::ProjectFiles)> {
@@ -733,7 +817,11 @@ impl Model {
         std::mem::take(&mut self.cleared)
     }
 
-    pub fn take_clear_busy(&mut self) -> Option<NodeId> {
+    pub fn take_session_lines(&mut self) -> Vec<(NodeId, Result<String, String>)> {
+        std::mem::take(&mut self.session_lines)
+    }
+
+    pub fn take_clear_busy(&mut self) -> Option<(NodeId, Said)> {
         self.clear_busy.take()
     }
 
@@ -975,6 +1063,7 @@ fn method_name(call: &Call) -> String {
 
 mod about;
 mod agents;
+pub(crate) use agents::stops_alone_at;
 mod answer;
 pub(crate) mod away;
 pub use about::DESCRIPTION_MAX;
@@ -983,14 +1072,19 @@ mod chat_read;
 mod chats;
 pub(crate) use chats::ADD_VIEWS_WINDOW;
 pub(crate) mod coming;
+mod copies;
+pub(crate) mod copy_cards;
+pub(crate) use copies::Worker;
 mod daemon;
 pub(crate) mod docked_turns;
 pub(crate) mod elsewhere;
+pub(crate) mod erase;
 pub(crate) mod files;
 mod fixes;
 mod folder;
 pub(crate) use folder::{AskedFolder, FolderWait};
 mod heard;
+mod inbox;
 mod keys;
 pub mod looks;
 mod lost;
@@ -1001,15 +1095,22 @@ mod notes;
 mod outputs;
 pub(crate) mod own_words;
 mod picked_mode;
+mod remote;
 mod repos;
 pub(crate) use repos::folder_of;
+mod resume;
+pub(crate) mod schedules;
 mod send;
 pub(crate) use send::{Answered, inherited_options};
 pub mod shells;
 pub mod side_windows;
 mod start;
 pub(crate) use start::OpenedOn;
+mod stopping;
+pub use stopping::Stoppable;
 pub mod unsent;
+pub(crate) mod wipe;
+mod wiped_text;
 
 #[cfg(test)]
 pub(crate) mod tests;

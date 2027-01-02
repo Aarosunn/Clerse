@@ -1,5 +1,7 @@
 use super::*;
-use crate::chat::slash::CLEAR;
+use crate::chat::slash::{CLEAR, CLEAR_BUSY, Work};
+use crate::chat::window::AgentTalk;
+use crate::hub::live::AgentSetting;
 use clerse_protocol::SessionElsewhere;
 use lost::Of;
 
@@ -35,10 +37,17 @@ impl Model {
                 scope: "global".into(),
                 key: FIGURES.into(),
             },
+            Call::SettingsGet {
+                scope: "global".into(),
+                key: AGENT_TALK.into(),
+            },
             Call::AgentWaiting {},
+            Call::MessageWaiting {},
+            Call::ScheduleList {},
         ];
         calls.extend(self.start_call());
         calls.extend(self.folder_asks_again());
+        calls.extend(self.checks_again());
         if self.view == View::Menu {
             calls.push(Call::CollectionList {});
             calls.push(Call::SettingsGet {
@@ -92,6 +101,8 @@ impl Model {
         self.connected = false;
         self.closed = Some(why.into());
         self.elsewhere.forget_asked();
+        self.resume.connection_lost();
+        self.wipes_lost();
         self.on_stuck(false);
         self.lost_said.clear();
         if let (Some(own), Some(stored)) = (&self.layout, &self.layout_stored) {
@@ -101,8 +112,12 @@ impl Model {
         self.describing.clear();
         self.menu_list_pending = false;
         self.modes_asked.clear();
-        self.canvas.forget_asked();
+        self.remotes.connection_lost();
+        self.canvas.grows_old();
+        self.copy_cards.connection_lost();
         self.chats_asked.clear();
+        self.inboxes_grow_old();
+        self.schedules_grow_old();
         self.commands_asked.clear();
         self.agents.forget_asked();
         self.shells.forget_asked();
@@ -140,6 +155,7 @@ impl Model {
         self.closed = None;
         self.status = format!("daemon disconnected ({why}); reconnecting…");
         let unsent = self.menu.held_answers();
+        self.answered_elsewhere.clear();
         for req in std::mem::take(&mut self.permissions) {
             self.card_away(&req);
         }
@@ -155,6 +171,7 @@ impl Model {
         self.shell_ask = None;
         self.drop_folder_asks();
         self.folder_waits.clear();
+        self.copies.daemon_left();
     }
 
     fn set_allow_rules(&mut self, rules: Vec<clerse_protocol::AllowRule>) {
@@ -241,6 +258,7 @@ impl Model {
             return self.set_again(call, entry);
         }
         self.undo.lost(req);
+        self.wipe_over(call);
         if !self.figure_not_stored(call) {
             self.lost_click(call, true);
         }
@@ -377,6 +395,9 @@ impl Model {
     }
 
     fn send_failed(&mut self, call: &Call, out: Option<TurnOut>) {
+        if let Some(node) = turn_from(call) {
+            self.canvas_not_sent_in(canvas::SentBy::Turn(node));
+        }
         match call {
             Call::TurnSend {
                 node_id, prompt, ..
@@ -447,6 +468,8 @@ impl Model {
             }
             Call::ChatSetMode { node_id, .. } => self.mode_not_set(*node_id),
             Call::ChatClear { node_id } => self.returned.push((*node_id, CLEAR.into())),
+            Call::ChatWipe { .. } | Call::ChatUnwipe { .. } => self.wipe_back(call),
+            Call::SessionOpen { .. } | Call::CanvasShow { .. } => self.session_refused(call),
             Call::FolderGet { path, driver, .. } => self.drop_folder_ask(path.as_deref(), *driver),
             Call::FolderAnswer { path, driver, .. } => {
                 self.folder_answer_failed(path.as_deref(), *driver);
@@ -468,6 +491,11 @@ impl Model {
                 rules_go: Some(_),
                 ..
             } => menu_live::rules_answered(&mut self.menu, *project_id),
+            Call::SettingsSet { .. } => {
+                if let Some(setting) = AgentSetting::set_by(call) {
+                    menu_live::agent_setting_answered(&mut self.menu, setting);
+                }
+            }
             Call::AccountAdd { .. } => {
                 let why = "No answer from the daemon. Try again.".to_string();
                 menu_live::account_answered(&mut self.menu, call, Some(why));
@@ -494,6 +522,13 @@ impl Model {
         }
     }
 
+    fn agent_setting_read(&mut self, setting: AgentSetting) {
+        if !self.agent_settings.has(setting) {
+            self.agent_settings.put(setting);
+            menu_live::agent_setting_changed(&mut self.menu, setting);
+        }
+    }
+
     fn first_message_back(&mut self) {
         self.first_returned.extend(self.first_message.take());
         self.first_returned_to_box();
@@ -514,6 +549,7 @@ impl Model {
 
     pub(crate) fn open_project(&mut self, id: ProjectId) -> Vec<Call> {
         if self.project != Some(id) {
+            self.leave_wipes();
             self.coming.leave();
             self.status.clear();
             if let Some(old) = self.project {
@@ -536,11 +572,11 @@ impl Model {
             self.plans.clear();
             self.context.clear();
             self.modes.clear();
+            self.remotes = Default::default();
             self.daemon_windows.clear();
             self.commands.clear();
             self.commands_asked.clear();
             self.commands_rev = self.commands_rev.wrapping_add(1);
-            self.question_answers.clear();
             self.layout = None;
             self.layout_stored = None;
             self.layout_refused = false;
@@ -556,8 +592,11 @@ impl Model {
             self.heard.clear();
             self.modes_asked.clear();
             self.repos.leave_canvas();
+            self.copies.leave_canvas();
+            self.copy_cards.leave_canvas();
         }
-        self.canvas.forget_asked();
+        self.canvas.grows_old();
+        self.ask_for_wipes_again();
         self.chats_asked.clear();
         self.select_after_load = None;
         self.opened_at_chat = false;
@@ -571,11 +610,13 @@ impl Model {
         }
         vec![
             Call::EventsSubscribe { project_id: id },
+            Call::CanvasChats { project_id: id },
             Call::NodeList { project_id: id },
             Call::AsideList { project_id: id },
             Call::ViewList { project_id: id },
             Call::CanvasGet { project_id: id },
             Call::RepoList { project_id: id },
+            Call::CopyList { project_id: id },
         ]
     }
 
@@ -625,12 +666,15 @@ impl Model {
         if !ok {
             self.refused.push(call.clone());
         }
+        self.settle_wipes();
+        self.go_on_wiping();
         if ok {
             self.settle_lost_steps(call);
             self.settle_asks_after_cards(call);
             self.tell_lost_clicks(call);
             self.settle_lost_answers();
         }
+        self.go_to_opened_session();
         next.append(&mut self.view_calls);
         next
     }
@@ -722,17 +766,17 @@ impl Model {
         if first {
             self.activity.remove(&project_id);
         }
-        let listed: HashSet<NodeId> = match self.again.is_empty() {
-            true => HashSet::new(),
-            false => nodes.iter().map(|n| n.id).collect(),
-        };
+        let listed: HashSet<NodeId> = nodes.iter().map(|n| n.id).collect();
+        self.nodes_go(Some(project_id), |n| !listed.contains(&n.id));
         let listed = |of: &Of| matches!(of, Of::Chat(id, _) if listed.contains(id));
         if Some(project_id) != self.project {
             self.menu_nodes.insert(project_id, nodes);
+            self.nodes_listed(project_id);
+            self.senders_listed(project_id);
             self.heard_of(listed);
             self.settle_lost_sends(project_id);
             self.read_agents(project_id);
-            return vec![];
+            return self.ask_which_helpers_run_on(project_id);
         }
         self.reloaded();
         let opened = self.nodes_of != Some(project_id);
@@ -743,8 +787,11 @@ impl Model {
         self.menu_nodes.remove(&project_id);
         self.nodes = nodes;
         self.nodes_of = Some(project_id);
+        self.nodes_listed(project_id);
+        self.senders_listed(project_id);
         self.heard_of(listed);
         self.reorder();
+        self.follow_missed_wipes();
         self.settle_left_repos();
         if opened {
             calls.extend(self.context_of_windows(|_| true));
@@ -766,6 +813,7 @@ impl Model {
         }
         calls.extend(self.plan_calls(|_| true));
         calls.extend(self.abouts_again());
+        calls.extend(self.ask_which_helpers_run_here());
         calls
     }
 
@@ -813,11 +861,42 @@ impl Model {
             self.elsewhere.answered(*node_id, open);
             return vec![];
         }
+        if let Call::SessionList { project_id } = call {
+            self.sessions_answered(*project_id, result);
+            return vec![];
+        }
         if let Some(calls) = self.chat_answered(call, &result) {
+            return calls;
+        }
+        let after_removal = self.removal_answered(call, &result);
+        if !after_removal.is_empty() {
+            return after_removal;
+        }
+        if let Some(calls) = self.inbox_answered(call, &result) {
+            return calls;
+        }
+        if let Some(calls) = self.schedule_answered(call, &result) {
+            return calls;
+        }
+        if let Some(calls) = self.remote_answered(call, &result) {
+            return calls;
+        }
+        if let Some(calls) = self.copy_answered(call, &result) {
             return calls;
         }
         if let Some(calls) = self.docked_card_refused(call, &result) {
             return calls;
+        }
+        if matches!(call, Call::CanvasGet { .. }) {
+            self.read_for_wipe(call);
+        }
+        if result.is_err() && matches!(call, Call::WipeList {}) && self.wipes_tell_nothing() {
+            return vec![];
+        }
+        if let Err(e) = &result
+            && self.wipe_refused(call, e)
+        {
+            return vec![];
         }
         let turn = self.turn_answered(call);
         self.formula_answered(call);
@@ -840,6 +919,13 @@ impl Model {
             }
             return vec![];
         }
+        if result.is_err()
+            && self.takes_a_chat_for_a_branch(call)
+            && let Some(what) = refused
+        {
+            self.status = format!("cannot {what}: {}", super::chats::NOW_A_CHAT);
+            return vec![];
+        }
         let value = match result {
             Ok(v) => v,
             Err(e)
@@ -859,6 +945,12 @@ impl Model {
                     ..
                 } = call
                     && menu_live::rules_refused(&mut self.menu, *project_id, &e.message) =>
+            {
+                return vec![];
+            }
+            Err(e)
+                if let Some(setting) = AgentSetting::set_by(call)
+                    && menu_live::agent_setting_refused(&mut self.menu, setting, &e.message) =>
             {
                 return vec![];
             }
@@ -884,17 +976,28 @@ impl Model {
             {
                 return vec![];
             }
-            Err(_) if matches!(call, Call::AttachmentGet { .. }) => {
-                if let Call::AttachmentGet { id } = call {
-                    self.fetched.push((*id, Fetched::Refused));
-                }
+            Err(e) if let Call::AttachmentGet { id } = call => {
+                let got = match e.code {
+                    ErrorCode::NotFound => Fetched::Gone,
+                    _ => Fetched::Refused,
+                };
+                self.fetched.push((*id, got));
+                return vec![];
+            }
+            Err(e) if let Call::SessionLine { node_id } = call => {
+                self.session_lines.push((*node_id, Err(e.message)));
                 return vec![];
             }
             Err(e)
                 if e.code == ErrorCode::Busy
                     && let Call::ChatClear { node_id } = call =>
             {
-                self.clear_busy = Some(*node_id);
+                let runs = self.still_works(*node_id, Work::Reply);
+                let said = Said {
+                    words: CLEAR_BUSY.into(),
+                    until_over: runs.then_some((*node_id, Work::Reply)),
+                };
+                self.clear_busy = Some((*node_id, said));
                 self.on_send_failed(call);
                 return vec![];
             }
@@ -923,10 +1026,13 @@ impl Model {
                 return look;
             }
             Err(e) if e.code == ErrorCode::CanvasFull => {
+                self.call_failed(call, turn);
                 self.canvas_full(call, &e.message);
                 return vec![];
             }
-            Err(_) if matches!(call, Call::CanvasShow { .. }) => return vec![],
+            Err(_) if matches!(call, Call::CanvasShow { .. }) && !self.resume.brings_back(call) => {
+                return vec![];
+            }
             Err(e) => {
                 if let Call::CanvasGet { project_id } = call {
                     self.start_loaded(*project_id);
@@ -940,6 +1046,9 @@ impl Model {
                     Call::ChatSetMode { node_id, .. } if self.turn_waits(*node_id) => self.notice(
                         format!("not sent: the mode could not be set ({})", e.message),
                     ),
+                    Call::PermissionRespond { request_id, .. }
+                        if e.code == ErrorCode::NotFound
+                            && self.answered_elsewhere.remove(request_id) => {}
                     _ => self.refused(call, &e),
                 }
                 self.call_failed(call, turn);
@@ -1148,7 +1257,11 @@ impl Model {
                 self.list_nodes(*project_id, parse(value).unwrap_or_default())
             }
             Call::AsideList { project_id } if Some(*project_id) == self.project => {
-                self.asides = parse(value).unwrap_or_default();
+                self.asides = vec![];
+                for a in parse::<Vec<Aside>>(value).unwrap_or_default() {
+                    self.aside_seen(&a);
+                    self.asides.push(a);
+                }
                 self.settle_lost_asks();
                 self.formula_fixes_listed(*project_id);
                 vec![]
@@ -1209,6 +1322,13 @@ impl Model {
             Call::RepoList { project_id } => {
                 match parse(value) {
                     Some(chats) => self.repos_read(*project_id, chats),
+                    None => self.unread(call),
+                }
+                vec![]
+            }
+            Call::CopyList { .. } => {
+                match parse(value) {
+                    Some(copies) => self.copies_read(copies),
                     None => self.unread(call),
                 }
                 vec![]
@@ -1348,8 +1468,12 @@ impl Model {
                 let go = self.new_is_there(call, id);
                 let first =
                     (self.first_message).take_if(|m| go.is_none() && m.project == node.project_id);
+                let waits = go.is_none() && first.is_none();
+                let timed = waits.then(|| self.first_chat_is(node.project_id, id));
+                let timed = timed.flatten();
                 let turn = first.map(|m| {
                     self.first_mode_to(m.project, id);
+                    self.remote_popup_goes_to(id);
                     Call::TurnSend {
                         node_id: id,
                         prompt: m.prompt,
@@ -1359,7 +1483,8 @@ impl Model {
                     }
                 });
                 if Some(node.project_id) != self.project {
-                    return turn.map_or_else(Vec::new, |t| self.turn(t));
+                    let turn = turn.map_or_else(Vec::new, |t| self.turn(t));
+                    return turn.into_iter().chain(timed).collect();
                 }
                 self.upsert(node);
                 if go != Some(false) {
@@ -1378,7 +1503,9 @@ impl Model {
                     self.status.clear();
                 }
                 self.first_mode_moves();
-                self.set_due_mode(id)
+                let mut calls = self.set_due_mode(id);
+                calls.extend(timed);
+                calls
             }
             Call::BranchDock { docked, .. } => {
                 if let Some(node) = parse::<Node>(value) {
@@ -1453,9 +1580,32 @@ impl Model {
                 }
                 vec![]
             }
+            Call::ChatWipe { .. } | Call::ChatUnwipe { .. } => {
+                self.wipe_answered(call, value, carried);
+                vec![]
+            }
+            Call::WipeList {} => {
+                match parse(value) {
+                    Some(all) => self.wipes_listed(all),
+                    None if self.wipes_tell_nothing() => {}
+                    None => self.unread(call),
+                }
+                vec![]
+            }
+            Call::SessionLine { node_id } => {
+                match parse::<clerse_protocol::SessionLine>(value) {
+                    Some(c) => self.session_lines.push((*node_id, Ok(c.line))),
+                    None => self.unread(call),
+                }
+                vec![]
+            }
+            Call::SessionOpen { .. } => {
+                self.session_opened(call, value);
+                vec![]
+            }
             Call::ProjectFiles {
                 project_id, query, ..
-            } if Some(*project_id) == self.project && self.files_asked.as_ref() == Some(query) => {
+            } if Some(*project_id) == self.project && self.files_asked.as_ref() == Some(call) => {
                 if let Some(f) = parse::<clerse_protocol::ProjectFiles>(value) {
                     self.files_answer = Some((query.clone(), f));
                 }
@@ -1472,14 +1622,23 @@ impl Model {
             }
             Call::AgentList { node_id } if self.nodes.iter().any(|n| n.id == *node_id) => {
                 if let Some(list) = parse::<Vec<clerse_protocol::Agent>>(value) {
+                    self.running_known(&list);
                     self.agents.replace(*node_id, list);
+                    self.unsay_stopping_once_ended();
                     self.hear_known_agents();
+                }
+                vec![]
+            }
+            Call::AgentList { .. } => {
+                if let Some(list) = parse::<Vec<clerse_protocol::Agent>>(value) {
+                    self.running_known(&list);
                 }
                 vec![]
             }
             Call::ShellList { node_id } if self.nodes.iter().any(|n| n.id == *node_id) => {
                 if let Some(list) = parse(value) {
                     self.shells.replace(*node_id, list);
+                    self.unsay_stopping_once_ended();
                 }
                 vec![]
             }
@@ -1501,6 +1660,11 @@ impl Model {
             }
             Call::ShellRunning {} => {
                 self.running_shells = parse(value).unwrap_or_default();
+                vec![]
+            }
+            Call::ShellStop { shell_id } => {
+                self.running_shells.retain(|s| s.id != *shell_id);
+                self.unsay_stopping_once_ended();
                 vec![]
             }
             Call::AgentWaiting {} => {
@@ -1540,8 +1704,19 @@ impl Model {
                 self.figures = value.as_bool();
                 vec![]
             }
+            Call::SettingsGet { scope, key } if scope == "global" && key == AGENT_TALK => {
+                self.agent_talk = AgentTalk::read(&value);
+                vec![]
+            }
             Call::SettingsGet { scope, key } if scope == "global" && key == QUESTIONS_WAIT => {
                 self.questions_wait = value.as_bool();
+                vec![]
+            }
+            Call::SettingsGet { scope, key }
+                if scope == "global"
+                    && let Some(setting) = AgentSetting::read(key, &value) =>
+            {
+                self.agent_setting_read(setting);
                 vec![]
             }
             Call::AccountAdd { .. } => {
@@ -1569,12 +1744,18 @@ impl Model {
                 self.usage = usage;
                 vec![]
             }
+            Call::SettingsSet { .. } if let Some(setting) = AgentSetting::set_by(call) => {
+                menu_live::agent_setting_answered(&mut self.menu, setting);
+                self.agent_setting_read(setting);
+                vec![]
+            }
             Call::SettingsSet { scope, key, value } if scope == "global" => {
                 match key.as_str() {
                     "permission_timeout_secs" => self.timeout_secs = value.as_u64(),
                     "model" => self.model_name = value.as_str().map(str::to_string),
                     ON_TIMEOUT => self.on_timeout = value.as_str().map(str::to_string),
                     FIGURES => self.figures = value.as_bool(),
+                    AGENT_TALK => self.agent_talk = AgentTalk::read(value),
                     QUESTIONS_WAIT => self.questions_wait = value.as_bool(),
                     _ => {}
                 }
@@ -1655,6 +1836,7 @@ impl Model {
                         self.mode_not_due(id);
                     }
                     self.keep_plan(&node);
+                    self.note_cut_loose(&node);
                     let may_have_a_new_list = node.is_chat() && (made || cut_from.is_some());
                     self.upsert(node);
                     if may_have_a_new_list {
@@ -1674,6 +1856,7 @@ impl Model {
                     } else if self.selected.is_none() {
                         self.select(Some(id));
                     }
+                    self.go_to_opened_session();
                 }
             }
             Event::AssistantDelta {
@@ -1838,7 +2021,17 @@ impl Model {
                     .iter()
                     .position(|r| r.request_id == request_id)
                     .map(|i| self.answered.remove(i));
-                let Some(req) = self.drop_permission(&request_id).or(answered) else {
+                let req = self.drop_permission(&request_id).or(answered);
+                if outcome == Some(PermissionOutcome::Unknown) {
+                    let here = node_id.filter(|id| self.index_of(*id).is_some());
+                    if let Some(chat) = req.map(|req| req.node_id).or(here) {
+                        self.answered_elsewhere.insert(request_id);
+                        self.status = reason;
+                        self.scope_status(Some(chat));
+                    }
+                    return;
+                }
+                let Some(req) = req else {
                     return;
                 };
                 if outcome == Some(PermissionOutcome::TimedOut) {
@@ -1891,10 +2084,12 @@ impl Model {
                     self.turn_ended(node_id);
                 }
             }
-            Event::ContextUsage { .. }
-            | Event::ChatWiped { .. }
-            | Event::SavedPromptsUpdated { .. }
-            | Event::ChatInboxUpdated { .. } => {}
+            wiped @ Event::ChatWiped { .. } => self.chat_wiped(wiped),
+            Event::ContextUsage { .. } | Event::SavedPromptsUpdated { .. } => {}
+            Event::SchedulesUpdated { schedules } => self.schedules_are(schedules),
+            Event::CopiesUpdated(copies) => self.copies_read(copies),
+            Event::ChatInboxUpdated { inbox } => self.inbox_is(&inbox),
+            Event::ChatRemoteControlUpdated { chat } => self.remote_is(chat),
             Event::ChatReposUpdated { chat } => self.repos_changed(chat),
             Event::CanvasChatsUpdated { canvas } => {
                 self.ask_for_unknown_chats(&canvas);
@@ -1963,7 +2158,10 @@ impl Model {
                 self.activity.insert(project_id, running_since);
             }
             Event::AsideDeleted { aside_id } => self.asides.retain(|a| a.id != aside_id),
-            Event::NodeDeleted { node_id } => self.drop_subtree(node_id),
+            Event::NodeDeleted { node_id } => {
+                self.sender_deleted(node_id);
+                self.node_deleted(node_id);
+            }
             Event::ViewUpdated { view } => {
                 if !self.placed_since(&view) {
                     self.upsert_view(view);
@@ -1981,6 +2179,7 @@ impl Model {
                 self.folder_wait(&agent);
                 if self.nodes.iter().any(|n| n.id == agent.chat_id) {
                     self.agents.update(agent);
+                    self.unsay_stopping_once_ended();
                     self.hear_known_agents();
                 }
             }
@@ -1991,6 +2190,7 @@ impl Model {
                 if self.nodes.iter().any(|n| n.id == shell.chat_id) {
                     self.shells.update(shell);
                 }
+                self.unsay_stopping_once_ended();
             }
             Event::ChatModeUpdated {
                 node_id,

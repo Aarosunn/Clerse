@@ -1,12 +1,14 @@
 use crate::App;
-use crate::data::store::{Added, SessionEnd};
+use crate::data::store::{Added, DbResult, SessionEnd};
 use crate::errors::internal;
+use crate::features::session_messages::{
+    LeftRow, SessionMessages, SessionRead, read_session_messages,
+};
 use crate::features::{repos, transcripts};
 use crate::in_time::in_place;
-use crate::{LeftRow, SessionMessages, SessionRead, read_session_messages};
 use clerse_protocol::{Driver, Event, Node, NodeId, Project, RpcError, SessionNote};
-use std::io::ErrorKind;
-use std::path::Path;
+use std::io::{self, ErrorKind};
+use std::path::{Path, PathBuf};
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub(super) enum Caught {
@@ -48,23 +50,83 @@ pub(super) fn catch_up(app: &App, project: &Project, last: &Node) -> Option<(Nod
     })
 }
 
+struct SessionFile {
+    projects: PathBuf,
+    folder: String,
+    end: SessionEnd,
+}
+
+impl SessionFile {
+    fn of(
+        app: &App,
+        project: &Project,
+        last: &Node,
+        end: impl FnOnce(NodeId) -> DbResult<Option<SessionEnd>>,
+    ) -> Result<Option<Self>, RpcError> {
+        let account = app.store.account(last.account_id).map_err(internal)?;
+        let Some(account) = account.filter(|a| a.driver == Driver::Claude) else {
+            return Ok(None);
+        };
+        let Some(end) = end(last.id).map_err(internal)? else {
+            return Ok(None);
+        };
+        let config_dir = account.config_dir.as_deref();
+        Ok(Some(Self {
+            projects: transcripts::projects_dir(&app.transcripts_dir, config_dir),
+            folder: repos::ran_in(app, project, last)?,
+            end,
+        }))
+    }
+
+    fn read(&self, after: Option<&str>) -> io::Result<SessionRead> {
+        let folder = Path::new(&self.folder);
+        read_session_messages(&self.projects, folder, &self.end.session, after)
+    }
+}
+
+pub(super) async fn may_hold_more(app: &App, reply: NodeId) -> bool {
+    holds_more(app, reply).await.unwrap_or_else(|e| {
+        let why = e.message;
+        eprintln!("clerse-daemon: what was added after node {reply} is not known: {why}");
+        true
+    })
+}
+
+async fn holds_more(app: &App, reply: NodeId) -> Result<bool, RpcError> {
+    let Some(last) = app.store.get_node(reply).map_err(internal)? else {
+        return Ok(false);
+    };
+    let project = app.store.get_project(last.project_id).map_err(internal)?;
+    let project = project.ok_or_else(|| internal("node's project is missing"))?;
+    let read_from = |reply| app.store.read_from(reply);
+    let Some(file) = SessionFile::of(app, &project, &last, read_from)? else {
+        return Ok(false);
+    };
+    let ours = app.store.our_labels().map_err(internal)?;
+    let look = move || file.read(file.end.read_after.as_deref());
+    let read = tokio::task::spawn_blocking(look).await.map_err(internal)?;
+    match read {
+        Ok(SessionRead::Messages(read)) => {
+            let mut added = read.new.iter().chain(&read.grown);
+            Ok(read.something_missing || added.any(|message| message.is_foreign(&ours)))
+        }
+        Ok(SessionRead::AfterNotInChat) => Ok(true),
+        Err(e) if matches!(e.kind(), ErrorKind::NotFound | ErrorKind::InvalidInput) => Ok(false),
+        Err(e) => Err(internal(e)),
+    }
+}
+
 fn read_and_add(
     app: &App,
     project: &Project,
     last: &Node,
 ) -> Result<Option<(NodeId, Caught)>, RpcError> {
-    let account = app.store.account(last.account_id).map_err(internal)?;
-    let Some(account) = account.filter(|a| a.driver == Driver::Claude) else {
+    let session_end = |reply| app.store.session_end(reply);
+    let Some(file) = SessionFile::of(app, project, last, session_end)? else {
         return Ok(None);
     };
-    let Some(end) = app.store.session_end(last.id).map_err(internal)? else {
-        return Ok(None);
-    };
-    let projects = transcripts::projects_dir(&app.transcripts_dir, account.config_dir.as_deref());
-    let folder = repos::ran_in(app, project, last)?;
-    let read = |after: Option<&str>| {
-        in_place(|| read_session_messages(&projects, Path::new(&folder), &end.session, after))
-    };
+    let end = &file.end;
+    let read = |after: Option<&str>| in_place(|| file.read(after));
     let ours = app.store.our_labels().map_err(internal)?;
     let ends_with_foreign = |read: &SessionMessages| {
         let last = read.new.last();
@@ -79,7 +141,7 @@ fn read_and_add(
             let is_left = whole.left.iter().any(|row| row.uuid == end.read_after);
             let caught = if whole.something_missing && !is_left {
                 Some(Caught::Unread)
-            } else if ends_with_foreign(&whole) && !ends_with_a_reply_we_have(app, &end, &whole)? {
+            } else if ends_with_foreign(&whole) && !ends_with_a_reply_we_have(app, end, &whole)? {
                 Some(Caught::Rewound)
             } else {
                 None
@@ -97,7 +159,7 @@ fn read_and_add(
     }
     let something_missing = read.something_missing;
     let _clear_order = app.clear_changes();
-    let Added::Written { grown, new } = app.store.add_to_session(&end, read).map_err(internal)?
+    let Added::Written { grown, new } = app.store.add_to_session(end, read).map_err(internal)?
     else {
         return Ok(None);
     };

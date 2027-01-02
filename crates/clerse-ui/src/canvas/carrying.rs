@@ -959,6 +959,7 @@ impl Workbench {
                 l.send_all(calls);
             }
             (Goes::Free(rect), Held::Card(v)) => {
+                let rect = l.without_way(viewer::view_win(v), a.chat, rect);
                 if let Some(v) = l.model.views.iter_mut().find(|o| o.id == v) {
                     v.place = Some(place::place_of(rect));
                 }
@@ -1292,6 +1293,7 @@ fn float_card(l: &mut Live, view: ViewId, chat: NodeId, rect: Rect) -> bool {
     } else {
         format!("pull View {name} out")
     };
+    let rect = l.without_way(viewer::view_win(view), chat, rect);
     let calls = place::put(&mut l.model, view, Some(rect), chat, &label);
     let moved = !calls.is_empty();
     if moved {

@@ -1,4 +1,5 @@
 use super::*;
+use crate::canvas::fit::{FitZoom, SectionFit};
 use crate::canvas::views_window::{Symbol, ViewsWin};
 use crate::viewer::view_win;
 use clerse_protocol::{SectionLayout, ViewState};
@@ -806,7 +807,11 @@ fn a_chat_chosen_in_the_list_is_seen_from_its_left_edge(cx: &mut TestAppContext)
         t.glide = None;
         let section = t.scene.sections[0].rect;
         assert!(section.w * 0.9 > canvas.w, "{section:?}");
-        t.section_fit = Some((section, true));
+        t.section_fit = Some(SectionFit {
+            chat: 1,
+            frame: section,
+            zoom: FitZoom::KeepsReadable,
+        });
         t.fit_section(canvas, cx);
         let win = t.scene.windows.iter().find(|w| w.id == 1).unwrap().rect;
         let to = t.target_camera();
@@ -1219,6 +1224,48 @@ fn a_reply_let_go_over_free_space_stands_still_until_its_note_is_there(cx: &mut 
     let real = mark_of(sel(format!("win-{note}"))).expect("the real card");
     assert!(same_bounds(held.bounds, real.bounds, 0.6), "{real:?}");
     assert!(mark_of("in-hand").is_none(), "nothing is held");
+}
+
+#[gpui::test]
+fn a_reply_pulled_out_of_a_chat_with_a_place_is_stored_without_the_way(cx: &mut TestAppContext) {
+    let (wb, cx, mut now) = open_free_drag(cx);
+    super::plus::stand(&wb, cx, &[(1, 2)]);
+    let (chat, stored) = wb.read_with(cx, |t, _| {
+        let s = &t
+            .live_ref()
+            .unwrap()
+            .model
+            .layout
+            .as_ref()
+            .unwrap()
+            .sections[0];
+        (t.scene.sections[0].rect, (s.x as f32, s.y as f32))
+    });
+    assert!(chat.x > 1000., "it stands on the right: {chat:?}");
+    let open = pull_reply_over_free_space(&wb, cx, &mut now);
+    cx.simulate_mouse_up(open, MouseButton::Left, Modifiers::control());
+    let (create, view) = the_note_call(&sent(&wb, cx));
+    step_ms(&wb, cx, &mut now, 10.);
+    view_made(&wb, cx, &create, view.clone());
+    let made = Event::ViewUpdated { view };
+    incoming(&wb, cx, Incoming::msg(ServerMsg::event(made)));
+    step_ms(&wb, cx, &mut now, 10.);
+    let calls = sent(&wb, cx);
+    let at = super::windows::places(&calls)[0].expect("a place");
+    super::windows::answer_updates(&wb, cx, &calls);
+    for _ in 0..40 {
+        step_ms(&wb, cx, &mut now, 10.);
+    }
+    let note = rect_of(&wb, cx, view_win(9));
+    let from_chat = (at.x as f32 - stored.0, at.y as f32 - stored.1);
+    assert!(
+        (note.x - chat.x - from_chat.0).abs() < 0.1,
+        "{at:?} {note:?}"
+    );
+    assert!(
+        (note.y - chat.y - from_chat.1).abs() < 0.1,
+        "{at:?} {note:?}"
+    );
 }
 
 fn waits_let_go(

@@ -65,7 +65,11 @@ impl Model {
         let ask = self.folder_asks.entry(about.clone());
         let ask = ask.or_insert_with(|| FolderAsk::new(project_id));
         ask.keep(project_id, call.clone());
-        Some(ask.read(about))
+        let next = ask.read(about);
+        if let Some(node) = turn_from(call) {
+            self.canvas_not_sent_in(canvas::SentBy::Turn(node));
+        }
+        Some(next)
     }
 
     pub(super) fn ask_about_added(&mut self, node: NodeId, path: String) -> Vec<Call> {
@@ -198,6 +202,14 @@ impl Model {
         &self,
         shows: impl Fn(NodeId) -> bool,
     ) -> Option<(NodeId, &Arc<FolderCard>, FolderWait)> {
+        self.folder_card_in_window(&shows, &shows)
+    }
+
+    pub fn folder_card_in_window(
+        &self,
+        shows: impl Fn(NodeId) -> bool,
+        helper_here: impl Fn(NodeId) -> bool,
+    ) -> Option<(NodeId, &Arc<FolderCard>, FolderWait)> {
         let open = self.project?;
         if self.folder_asks.is_empty() {
             return None;
@@ -210,7 +222,7 @@ impl Model {
             }
         }
         let agents = self.agents.ask_folder(open);
-        let mut here = agents.filter(|a| shows(a.parent_node_id));
+        let mut here = agents.filter(|a| helper_here(a.parent_node_id));
         let of_agent = here.find_map(|a| {
             let card = self.folder_asks.get(&self.asked_by(a)?)?.card.as_ref()?;
             Some((a.parent_node_id, card, FolderWait::Agent))
@@ -239,8 +251,10 @@ impl Model {
     ) -> Vec<Call> {
         let driver = record.driver;
         let real = (record.path.clone()).or_else(|| path.map(str::to_owned));
+        let home = self.home.clone();
         for (at, ask) in self.asks_about(path, driver) {
-            ask.card = Some(Arc::new(crate::derive::folder_card(at, record)));
+            let card = crate::derive::folder_card(at, home.as_deref(), record);
+            ask.card = Some(Arc::new(card));
             ask.seen = Some(record.seen.clone());
             ask.real_path.clone_from(&real);
             ask.shown = None;
@@ -345,6 +359,16 @@ impl Model {
         }
     }
 
+    pub(super) fn folder_forgets(&mut self, gone: &erase::Parts) {
+        let mut asks = std::mem::take(&mut self.folder_asks);
+        for ask in asks.values_mut() {
+            let of_gone = |k: &Kept| self.waits_at(&k.call).is_some_and(|node| gone.has(node));
+            ask.kept.retain(|k| !of_gone(k));
+            ask.added.retain(|a| !gone.has(a.node));
+        }
+        self.folder_asks = asks;
+    }
+
     pub(super) fn folder_kept(&self) -> impl Iterator<Item = &Call> {
         let kept = self.folder_asks.values().flat_map(|ask| &ask.kept);
         kept.map(|k| &k.call)
@@ -443,10 +467,12 @@ impl Model {
         self.give_back(back.into_iter().map(|k| k.call).collect());
     }
 
-    pub(super) fn folder_asks_again(&self) -> Vec<Call> {
-        (self.folder_asks.iter())
-            .filter(|(_, ask)| ask.card.is_some())
-            .map(|(about, ask)| ask.get(about.clone()))
+    pub(super) fn folder_asks_again(&mut self) -> Vec<Call> {
+        (self.folder_asks.iter_mut())
+            .map(|(about, ask)| {
+                ask.reading = true;
+                ask.get(about.clone())
+            })
             .collect()
     }
 

@@ -1,4 +1,6 @@
 use super::*;
+use crate::hub::live::AgentSetting;
+use crate::hub::model::Section;
 use clerse_protocol::{Agent, AgentStatus, RulesGo};
 use lost::Of;
 use std::borrow::Cow;
@@ -36,6 +38,8 @@ macro_rules! view_beside_menu {
             folders: (&$model.folders).into(),
             questions_wait: $model.questions_wait,
             figures: $model.figures,
+            agent_talk: $model.agent_talk,
+            agent_settings: Cow::Borrowed(&$model.agent_settings),
             not_linked: Cow::Borrowed(&$model.not_linked),
             on_timeout: $model.on_timeout.as_deref().map(Cow::Borrowed),
             accounts: (&$model.accounts).into(),
@@ -43,6 +47,9 @@ macro_rules! view_beside_menu {
             agents: Cow::Borrowed(&$model.menu_agents),
             cost_report: $model.cost_report.as_ref().map(Cow::Borrowed),
             shells: (&$model.running_shells).into(),
+            helpers: $model.agents.helpers(),
+            schedules: (&$model.schedules.list).into(),
+            moment: $model.moment(),
         }
     };
 }
@@ -165,16 +172,14 @@ impl Model {
         change(&mut self.menu, &live)
     }
 
-    pub fn shows_usage(&self) -> bool {
+    pub fn shows(&self, section: Section) -> bool {
         self.view == View::Menu
             && self.menu.layer == menu_live::Layer::Settings
-            && self.menu.sheet.section == crate::hub::model::Section::Usage
+            && self.menu.sheet.section == section
     }
 
     pub fn links_shown(&self) -> Vec<ProjectId> {
-        let shown = self.view == View::Menu
-            && self.menu.layer == menu_live::Layer::Settings
-            && self.menu.sheet.section == crate::hub::model::Section::Rules;
+        let shown = self.shows(Section::Rules);
         let linked = self
             .projects
             .iter()
@@ -226,14 +231,22 @@ impl Model {
     }
 
     pub(super) fn save_prefs(&mut self) {
-        let now = crate::app::prefs::UiPrefs {
-            sidebar_collapsed: self.menu.sidebar_collapsed,
-        };
-        if let Some((path, saved)) = &mut self.prefs
-            && now != *saved
-        {
-            now.save(path);
-            *saved = now;
+        let sidebar_collapsed = self.menu.sidebar_collapsed;
+        self.change_prefs(|prefs| prefs.sidebar_collapsed = sidebar_collapsed);
+    }
+
+    pub(super) fn closed_is_said(&mut self) {
+        self.change_prefs(|prefs| prefs.closed_said = true);
+    }
+
+    fn change_prefs(&mut self, change: impl FnOnce(&mut crate::app::prefs::UiPrefs)) {
+        if let Some((path, saved)) = &mut self.prefs {
+            let mut now = saved.clone();
+            change(&mut now);
+            if now != *saved {
+                now.save(path);
+                *saved = now;
+            }
         }
     }
 
@@ -339,7 +352,8 @@ impl Model {
                     ..
                 } => vec![call],
                 Call::SettingsSet { scope, key, .. }
-                    if scope == "global" && MENU_SETTINGS.contains(&key.as_str()) =>
+                    if scope == "global"
+                        && (MENU_SETTINGS.contains(&key.as_str()) || AgentSetting::is_key(key)) =>
                 {
                     vec![call]
                 }
@@ -374,6 +388,11 @@ impl Model {
                 | Call::MessageDelete { .. }
                 | Call::MessageGoOn { .. }
                 | Call::MessageReceive { .. }
+                | Call::ScheduleList {}
+                | Call::ScheduleAdd { .. }
+                | Call::ScheduleChange { .. }
+                | Call::ScheduleDelete { .. }
+                | Call::ScheduleSend { .. }
                 | Call::TurnSend { .. }
                 | Call::AsideAsk { .. }
                 | Call::AsideList { .. }
@@ -430,12 +449,18 @@ impl Model {
                 | Call::ChatDescribe { .. }
                 | Call::ChatSetMode { .. }
                 | Call::ChatGetMode { .. }
+                | Call::ChatRemoteControl { .. }
+                | Call::ChatGetRemoteControl { .. }
                 | Call::ChatClear { .. }
                 | Call::ChatWipe { .. }
                 | Call::ChatUnwipe { .. }
                 | Call::WipeList { .. }
                 | Call::ProjectFiles { .. }
+                | Call::CopyList { .. }
+                | Call::CopyDiff { .. }
+                | Call::CopyMerge { .. }
                 | Call::SessionList { .. }
+                | Call::SessionOpen { .. }
                 | Call::SessionLine { .. }
                 | Call::SessionElsewhere { .. } => {
                     self.menu.say(format!("Not sent: {}", method_name(&call)));
@@ -687,8 +712,7 @@ impl Model {
             true => Value::Null,
             false => Value::String(q.options[i].0.clone()),
         };
-        let chosen = q.options[i].0.clone();
-        self.answer(req, q, said, chosen)
+        self.answer(req, q, said)
     }
 
     fn key_several(&mut self, req: &PermissionRequest, q: &Question, key: &str) -> Vec<Call> {
@@ -713,8 +737,7 @@ impl Model {
         self.option_cursor = row;
         self.ticked.none = false;
         if q.optional && row + 1 == count {
-            let label = q.options[row].0.clone();
-            return self.answer(req, q, Value::Null, label);
+            return self.answer(req, q, Value::Null);
         }
         if row < count {
             if !self.ticked.options.remove(&row) {
@@ -735,7 +758,7 @@ impl Model {
             self.ticked.none = true;
             return vec![];
         }
-        self.answer(req, q, said.into(), String::new())
+        self.answer(req, q, said.into())
     }
 
     pub fn takes_several(&self) -> bool {
@@ -762,18 +785,12 @@ impl Model {
                 self.option_cursor = q.options.len() + 1;
                 vec![]
             }
-            Some(q) if q.typed => self.answer(&req, q, Value::String(words.into()), words.into()),
+            Some(q) if q.typed => self.answer(&req, q, Value::String(words.into())),
             _ => vec![],
         }
     }
 
-    fn answer(
-        &mut self,
-        req: &PermissionRequest,
-        q: &Question,
-        said: Value,
-        chosen: String,
-    ) -> Vec<Call> {
+    fn answer(&mut self, req: &PermissionRequest, q: &Question, said: Value) -> Vec<Call> {
         self.answers.insert(q.question.clone(), said);
         self.ticked = Ticks::default();
         self.lost_reasons.remove(&req.request_id);
@@ -784,13 +801,6 @@ impl Model {
         let mut input = req.input.clone();
         if let Some(obj) = input.as_object_mut() {
             obj.insert("answers".into(), Value::Object(self.answers.clone()));
-        }
-        if let Some(tid) = &req.tool_use_id {
-            let summary = super::chosen(&self.answers, &questions(req));
-            self.question_answers.insert(
-                tid.clone(),
-                if summary.is_empty() { chosen } else { summary },
-            );
         }
         self.status.clear();
         self.answered_with(Call::PermissionRespond {

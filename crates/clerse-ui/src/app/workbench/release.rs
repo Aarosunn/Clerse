@@ -14,7 +14,7 @@ impl Workbench {
             || self.win_hold.is_some()
             || self.map_drag.is_some()
             || self.may_carry()
-            || self.link.is_pressed()
+            || self.words.is_pressed()
     }
 
     pub(super) fn pointer_moved(
@@ -24,7 +24,7 @@ impl Workbench {
         cx: &mut Context<Self>,
     ) {
         self.stream_move(e.position, w, cx);
-        self.link.press_moves(e.position);
+        self.words.press_moves(e.position);
         if self.may_carry() {
             if e.pressed_button == Some(MouseButton::Left) && self.on_canvas() {
                 return self.carry_moved(e.position, cx);
@@ -35,6 +35,11 @@ impl Workbench {
         if let Some(proj) = self.map_drag
             && e.dragging()
         {
+            let still = |from| !crate::popups::moved(from, e.position);
+            if self.map_press.is_some_and(still) {
+                return;
+            }
+            self.map_press = None;
             return self.minimap_to(e.position, proj, w, cx);
         }
         if self.win_hold.is_some() {
@@ -60,6 +65,75 @@ impl Workbench {
         }
     }
 
+    pub(super) fn pressed(
+        &mut self,
+        button: MouseButton,
+        at: Point<Pixels>,
+        held: gpui::Modifiers,
+        w: &mut Window,
+        cx: &mut Context<Self>,
+    ) {
+        self.press_begins(button, at, held, w, cx);
+        if button == MouseButton::Middle {
+            self.middle_pressed(at, cx);
+        }
+    }
+
+    pub(super) fn press_begins(
+        &mut self,
+        button: MouseButton,
+        at: Point<Pixels>,
+        held: gpui::Modifiers,
+        w: &mut Window,
+        cx: &mut Context<Self>,
+    ) {
+        if !self.on_canvas() {
+            self.cancel_hold();
+            self.space_held = false;
+        }
+        self.suppress_head_click = false;
+        if let Some(l) = self.live_mut() {
+            l.guard.clicked();
+        }
+        if button == MouseButton::Left {
+            self.carry_home(cx);
+            if self.end_hold() != HoldEnd::None {
+                cx.notify();
+            }
+        }
+        let in_name = (self.renaming.as_ref()).map(|f| self.in_rename_box(&f.input, at, w, cx));
+        if in_name == Some(false) {
+            self.save_rename(w, cx);
+        }
+        let about = self.about_edit.as_ref();
+        if about.is_some_and(|f| !f.editor.read(cx).on_screen(w).contains(&at)) {
+            w.focus(&self.focus, cx);
+        }
+        let pans = button == MouseButton::Left
+            && (held.shift || self.space_held)
+            && self.on_canvas()
+            && self.pan_zone(at, w)
+            && !self.input.read(cx).on_screen(w).contains(&at)
+            && !self.path_input.read(cx).on_screen(w).contains(&at)
+            && !(self.renaming.as_ref()).is_some_and(|f| self.in_rename_box(&f.input, at, w, cx))
+            && !self.in_note_editor(at, w, cx)
+            && !(self.about_edit.as_ref())
+                .is_some_and(|f| f.editor.read(cx).on_screen(w).contains(&at));
+        if pans {
+            self.key_pan.cancel();
+            self.drag = Some(at);
+            self.grabbed = true;
+            cx.stop_propagation();
+            cx.notify();
+        }
+    }
+
+    pub(crate) fn middle_pressed(&mut self, at: Point<Pixels>, cx: &mut Context<Self>) {
+        self.key_pan.cancel();
+        self.mid_drag = Some(at);
+        cx.notify();
+    }
+
     pub(super) fn left_released(&mut self, at: Point<Pixels>, cx: &mut Context<Self>) {
         if self.drag.take().is_some() && self.grabbed {
             cx.notify();
@@ -78,6 +152,7 @@ impl Workbench {
     fn after_the_click(&mut self, cx: &mut Context<Self>) {
         self.suppress_head_click = false;
         self.carry_clicked();
+        self.map_press = None;
         if self.map_drag.take().is_some() {
             cx.notify();
         }
@@ -93,13 +168,13 @@ pub(super) fn anywhere(cx: &mut Context<Workbench>) -> impl IntoElement + use<> 
             window.on_mouse_event(move |e: &MouseDownEvent, phase, _, cx| {
                 if phase == gpui::DispatchPhase::Capture {
                     let down = |t: &mut Workbench, cx: &mut Context<Workbench>| {
-                        let from_hub = t.on_canvas() && std::mem::take(&mut t.from_hub);
-                        if from_hub && e.click_count > 1 {
+                        let second = t.on_canvas() && std::mem::take(&mut t.came_by_click);
+                        if second && e.click_count > 1 {
                             return cx.stop_propagation();
                         }
                         let press = |held: &mut HashSet<_>| held.extend([e.button]);
                         t.buttons(press, cx);
-                        t.link.press_begins(e);
+                        t.words.press_begins(e);
                     };
                     pressed.update(cx, down).ok();
                 }
@@ -119,6 +194,7 @@ pub(super) fn anywhere(cx: &mut Context<Workbench>) -> impl IntoElement + use<> 
                             None => held.clear(),
                         };
                         t.buttons(still, cx);
+                        t.mouse_leaves_chip(e.position);
                         if t.pointer_holds() {
                             t.pointer_moved(e, window, cx);
                         }
@@ -134,7 +210,7 @@ pub(super) fn anywhere(cx: &mut Context<Workbench>) -> impl IntoElement + use<> 
                     match e.button {
                         MouseButton::Left => {
                             t.left_released(e.position, cx);
-                            t.link_released(e.position, cx);
+                            t.words_released(e.position, cx);
                             let this = cx.entity().downgrade();
                             cx.defer(move |cx| {
                                 this.update(cx, Workbench::after_the_click).ok();

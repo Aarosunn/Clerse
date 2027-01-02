@@ -1,6 +1,7 @@
 use crate::canvas::scene::*;
 use crate::markdown::paragraph;
 use clerse_protocol::{Driver, PermissionMode};
+use clerse_theme::components::CommandPlace;
 
 pub(crate) fn main_chat(scene: &mut Scene) -> &mut Win {
     let main = scene.selected;
@@ -189,7 +190,9 @@ pub(crate) fn request(title: &str, command: &str, answers: &[(&str, &str)]) -> P
         active: true,
         title: title.into(),
         command: command.into(),
-        whole: false,
+        asked: None,
+        place: CommandPlace::Beside,
+        opening: None,
         seconds_left: Some(41),
         options: answers.iter().enumerate().map(option).collect(),
         files: Default::default(),
@@ -275,7 +278,7 @@ pub(crate) fn main_composer() -> Composer {
         placeholder: "Reply, or press / for commands".into(),
         mode: "normal",
         context_tokens: "11.8k".into(),
-        agents: 0,
+        agents: Default::default(),
         context_fill: 0.1,
         context_base: None,
         model_id: Some("opus".into()),
@@ -283,6 +286,7 @@ pub(crate) fn main_composer() -> Composer {
         model: "Opus 5.5".into(),
         effort: String::new(),
         repos: None,
+        copies: None,
     }
 }
 
@@ -376,6 +380,7 @@ pub(crate) fn tool_row(verb: &str, target: &str, stat: Option<&str>) -> ToolRow 
     ToolRow {
         verb: verb.into(),
         target: target.into(),
+        file: None,
         stat: stat.map(Into::into),
         time: None,
         state: ToolState::Done,
@@ -383,6 +388,7 @@ pub(crate) fn tool_row(verb: &str, target: &str, stat: Option<&str>) -> ToolRow 
         opens: false,
         also: None,
         background: None,
+        command: None,
     }
 }
 
@@ -516,6 +522,7 @@ pub(crate) fn scene(
         views_lit: false,
         zoom_percent: 72,
         inbox: 1,
+        numbers: vec![],
         minimap: true,
         sample_data: true,
         focus: false,

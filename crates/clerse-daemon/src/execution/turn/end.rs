@@ -3,8 +3,9 @@ use crate::data::store::now_ms;
 use crate::drivers::Gone;
 use crate::drivers::event::{End, TurnEnd};
 use crate::execution::{pool, reply};
-use crate::features::{accounts, changed, context};
+use crate::features::{accounts, changed, context, copies, same_folder};
 use clerse_protocol::{AgentStatus, EndReason, Event, NodeStatus, RpcError, TurnUsage};
+use std::path::PathBuf;
 use tokio::time::Instant;
 
 impl Turn {
@@ -35,7 +36,7 @@ impl Turn {
             End::Interrupted => (EndReason::Cancelled, None, Some("cancelled".to_owned())),
             End::Completed => (EndReason::Completed, None, None),
         };
-        self.stop_agents();
+        self.start_no_more();
         let is_error = error.is_some();
         let cost_usd = per_turn_cost(turn.cost_turn, turn.cost_session, self.cost_base);
         let cost_usd = self.with_own_cost(cost_usd);
@@ -71,6 +72,7 @@ impl Turn {
             return Then::Leave;
         }
         self.follow();
+        self.keep_where_it_worked();
         match reason {
             EndReason::Completed => self.agents.turn_over(&self.app, AgentStatus::Done),
             EndReason::Cancelled => self.agents.turn_over(&self.app, AgentStatus::Stopped),
@@ -172,7 +174,7 @@ impl Turn {
             gone.for_log()
         );
         let (reason, msg) = (gone.reason, gone.message);
-        self.stop_agents();
+        self.start_no_more();
         self.node.status = NodeStatus::Error;
         let held = self.spawned.as_mut().and_then(|a| a.held.take_cost());
         self.own_cost += held.unwrap_or(0.0);
@@ -182,6 +184,7 @@ impl Turn {
         self.stamp_finished();
         self.save();
         self.follow();
+        self.keep_where_it_worked();
         let agents = match reason {
             EndReason::Cancelled => AgentStatus::Stopped,
             _ => AgentStatus::Failed,
@@ -195,12 +198,20 @@ impl Turn {
         });
     }
 
+    fn keep_where_it_worked(&mut self) {
+        let tools = self.node.content.tools.iter().chain(self.agents.tools());
+        self.worked_in = copies::worked_in(tools, self.setup.cwd());
+    }
+
     fn end_with(&mut self, ended: Event) {
-        if let Some(watch) = self.changes.take() {
-            let tools = || self.node.content.tools.iter().chain(self.agents.tools());
-            if tools().any(changed::may_write_unnamed) {
-                self.found = Some(watch.end(changed::edited(tools(), self.setup.cwd())));
-            }
+        let tools = || self.node.content.tools.iter().chain(self.agents.tools());
+        let edited = changed::edited(tools(), self.setup.cwd());
+        let paths = edited.iter().map(PathBuf::as_path);
+        same_folder::edited(&self.app, self.chats_reply(), self.setup.cwd(), paths);
+        if let Some(watch) = self.changes.take()
+            && tools().any(changed::may_write_unnamed)
+        {
+            self.found = Some(watch.end(edited));
         }
         self.app.store.to_disk().notify_one();
         let app = self.app.clone();

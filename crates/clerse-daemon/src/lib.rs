@@ -19,6 +19,7 @@ mod errors;
 mod execution;
 mod features;
 mod in_time;
+use data::store::DbResult;
 use execution::start::AgentLimits;
 use in_time::{InOrder, LockOrder};
 mod lock;
@@ -43,14 +44,8 @@ pub use drivers::process::guard::{GUARD_ARG, guard_with, run as guard};
 pub use drivers::process::scrub_inherited_env as scrub_claude_env;
 pub use drivers::{acp::command::found as find_agy, codex::command::found as find_codex};
 pub use features::open_sessions::others_with_session_open;
-pub use features::session_messages::{
-    LeftRow, SessionMessage, SessionMessages, SessionRead, SessionReply, SessionSaid,
-    read_session_messages,
-};
 pub use features::transcripts::transcripts_dir;
-pub use features::trash::{
-    SeenSession, Trash, Trashed, TrashedSession, WipedSession, look_at_session, trash_session,
-};
+pub use features::trash::Trash;
 
 pub type FindBin = Arc<dyn Fn() -> Option<PathBuf> + Send + Sync>;
 
@@ -62,6 +57,7 @@ pub struct Config {
     pub codex_bin: Option<PathBuf>,
     pub find_agy: FindBin,
     pub transcripts_dir: PathBuf,
+    pub trash: Option<Trash>,
     pub agent_tools: Option<PathBuf>,
 }
 
@@ -88,6 +84,7 @@ pub(crate) struct App {
     turns: Mutex<Vec<ActiveTurn>>,
     turn_ended: Notify,
     pub(crate) inbox_changed: Notify,
+    user_first: execution::inbox::UserFirst,
     pub(crate) asides: Mutex<std::collections::HashMap<clerse_protocol::AsideId, Arc<Notify>>>,
     pub(crate) describing: Mutex<std::collections::HashSet<NodeId>>,
     pub(crate) stop: Notify,
@@ -96,10 +93,15 @@ pub(crate) struct App {
     pub(crate) live: execution::pool::Pool,
     pub(crate) shells: features::shells::Shells,
     pub(crate) agents_running: Arc<AtomicU32>,
+    pub(crate) quiet: features::quiet::Quiet,
+    pub(crate) remotes: features::remote::Remotes,
     pub(crate) folder_files: features::folder::Known,
     pub(crate) folder_paths: in_time::Late,
     pub(crate) changing: features::changed::Running,
+    pub(crate) folder_edits: features::same_folder::Edits,
     pub(crate) looking: in_time::Late,
+    pub(crate) copies_read: tokio::sync::Mutex<i64>,
+    pub(crate) copies_merging: tokio::sync::Mutex<()>,
     pub(crate) links: in_time::Late,
     pub(crate) session_files: Mutex<features::session_files::OfEachProject>,
     pub(crate) folder_answered: Notify,
@@ -116,6 +118,7 @@ pub(crate) struct App {
     pub(crate) codex: drivers::codex::shared::Connections,
     pub(crate) agy: drivers::acp::shared::Connections,
     pub transcripts_dir: PathBuf,
+    pub(crate) trash: Option<Trash>,
     pub data_dir: PathBuf,
     pub(crate) clerse_home: PathBuf,
     pub(crate) started_at: i64,
@@ -137,6 +140,12 @@ impl ActiveTurn {
     fn starts_for(&self, reply: NodeId) -> bool {
         self.starts_agents && self.reply == Some(reply)
     }
+}
+
+pub(crate) struct Helper {
+    pub started_by: NodeId,
+    pub reply: Option<NodeId>,
+    pub cancel: Arc<Notify>,
 }
 
 pub(crate) const STOP_WAIT: std::time::Duration = std::time::Duration::from_secs(15);
@@ -181,6 +190,9 @@ impl TurnSlot {
 
 impl Drop for TurnSlot {
     fn drop(&mut self) {
+        if let Some(head) = self.window() {
+            self.app.user_first.turn_ended_in(head);
+        }
         self.app.turns().retain(|t| !self.is(t));
         self.app.turn_ended.notify_waiters();
         features::shells::turn_over(&self.app);
@@ -194,7 +206,7 @@ impl App {
             msg.from_agent = node.content.agent_id;
         }
         let event = &msg.event;
-        // Text deltas are not logged (ADR 0021).
+        // Text deltas (ADR 0021) and the link of remote control (ADR 0051) are not logged.
         if !matches!(
             event,
             Event::AssistantDelta { .. }
@@ -202,6 +214,7 @@ impl App {
                 | Event::ToolComing { .. }
                 | Event::ToolOutput { .. }
                 | Event::AsideDelta { .. }
+                | Event::ChatRemoteControlUpdated { .. }
         ) {
             self.log_event(event);
             self.worked.notify_one();
@@ -404,13 +417,59 @@ impl App {
         }
     }
 
-    pub(crate) fn stop_agents(&self, parent: NodeId) {
+    pub(crate) fn close_starts(&self, reply: NodeId) {
         for t in self.turns().iter_mut() {
-            t.closed |= t.starts_for(parent);
-            if t.parent == Some(parent) {
-                t.cancel.notify_one();
+            t.closed |= t.starts_for(reply);
+        }
+    }
+
+    pub(crate) fn while_it_runs<T>(&self, reply: NodeId, work: impl FnOnce() -> T) -> Option<T> {
+        let turns = self.turns();
+        let runs = turns.iter().any(|t| t.starts_for(reply) && !t.closed);
+        runs.then(work)
+    }
+
+    pub(crate) fn helpers(&self) -> Vec<Helper> {
+        let helper = |t: &ActiveTurn| {
+            Some(Helper {
+                started_by: t.parent?,
+                reply: t.reply,
+                cancel: t.cancel.clone(),
+            })
+        };
+        self.turns().iter().filter_map(helper).collect()
+    }
+
+    pub(crate) fn stop_helper(&self, helper: &Helper) {
+        self.cancel(|t| Arc::ptr_eq(&t.cancel, &helper.cancel));
+    }
+
+    pub(crate) fn is_helper_told_to_end(&self, reply: NodeId) -> bool {
+        let turns = self.turns();
+        turns.iter().any(|t| t.reply == Some(reply) && t.closed)
+    }
+
+    pub(crate) fn stop_helpers(
+        &self,
+        started_by: impl Fn(NodeId) -> DbResult<bool>,
+    ) -> Result<(), RpcError> {
+        let mut all = Ok(());
+        for helper in self.helpers() {
+            match started_by(helper.started_by) {
+                Ok(true) => self.stop_helper(&helper),
+                Ok(false) => {}
+                Err(e) => {
+                    let why = format!("an agent may still run there, its chat cannot be read: {e}");
+                    all = Err(errors::internal(why));
+                }
             }
         }
+        all
+    }
+
+    pub(crate) fn stop_helpers_in_window_of(&self, node: NodeId) -> Result<(), RpcError> {
+        let head = |id| self.store.window_head(id);
+        self.stop_helpers(|reply| Ok(head(reply)? == head(node)?))
     }
 
     pub(crate) fn runs_agents(&self, parent: NodeId) -> bool {
@@ -518,21 +577,11 @@ impl App {
     }
 
     fn cancel(&self, which: impl Fn(&ActiveTurn) -> bool) -> bool {
-        let mut turns = self.turns();
         let mut notified = false;
-        let mut stopped = vec![];
-        for t in turns.iter_mut() {
-            if which(t) {
-                t.cancel.notify_one();
-                t.closed = true;
-                stopped.extend(t.reply.filter(|_| t.starts_agents));
-                notified = true;
-            }
-        }
-        for t in turns.iter() {
-            if t.parent.is_some_and(|p| stopped.contains(&p)) {
-                t.cancel.notify_one();
-            }
+        for t in self.turns().iter_mut().filter(|t| which(t)) {
+            t.cancel.notify_one();
+            t.closed = true;
+            notified = true;
         }
         notified
     }
@@ -644,6 +693,7 @@ impl App {
             turns: Mutex::new(Default::default()),
             turn_ended: Notify::new(),
             inbox_changed: Notify::new(),
+            user_first: Default::default(),
             asides: Mutex::new(Default::default()),
             describing: Mutex::new(Default::default()),
             stop: Notify::new(),
@@ -652,10 +702,15 @@ impl App {
             live: Default::default(),
             shells: Default::default(),
             agents_running: Default::default(),
+            quiet: Default::default(),
+            remotes: Default::default(),
             folder_files: Default::default(),
             folder_paths: Default::default(),
             changing: Default::default(),
+            folder_edits: Default::default(),
             looking: Default::default(),
+            copies_read: Default::default(),
+            copies_merging: Default::default(),
             links: Default::default(),
             session_files: Default::default(),
             folder_answered: Notify::new(),
@@ -672,6 +727,7 @@ impl App {
             codex: Default::default(),
             agy: Default::default(),
             transcripts_dir: PathBuf::new(),
+            trash: None,
             data_dir: PathBuf::new(),
             clerse_home: PathBuf::new(),
             tasks: Mutex::new(JoinSet::new()),
@@ -757,6 +813,7 @@ pub async fn start(config: Config) -> io::Result<Handle> {
         codex_bin: config.codex_bin,
         find_agy: config.find_agy,
         transcripts_dir: config.transcripts_dir,
+        trash: config.trash,
         data_dir,
         clerse_home: config.clerse_home,
         ..App::idle(store)
@@ -764,10 +821,13 @@ pub async fn start(config: Config) -> io::Result<Handle> {
     features::folder::resolve_old_answers(&app).map_err(|e| io::Error::other(e.message))?;
     features::transcripts::spawn_hourly_sweep(&app);
     features::links::settle_all_at_start(&app);
+    features::canvas_chats::settle_all_at_start(&app).map_err(|e| io::Error::other(e.message))?;
     app.spawn(memory::give_back(app.clone()));
     app.spawn(execution::reply::save_running(app.clone()));
     app.spawn(execution::reply::keep_on_disk(app.clone()));
     app.spawn(execution::inbox::run(app.clone()));
+    app.spawn(features::quiet::run(app.clone()));
+    app.spawn(features::schedules::run(app.clone(), data::store::now_ms));
     app.worked.notify_one();
     drivers::codex::remove_old_files(&app);
     features::accounts::add_found(&app);
@@ -834,7 +894,9 @@ fn open_store(config: &Config) -> io::Result<data::store::Store> {
     let now = data::store::now_ms();
     (store.end_agents(None, AgentStatus::Stopped, now)).map_err(failed)?;
     features::shells::settle(&store, now).map_err(failed)?;
+    store.remove_quiet_notes().map_err(failed)?;
     store.pause_waiting_inboxes().map_err(failed)?;
+    store.miss_all_due(now).map_err(failed)?;
     let ended = store.fail_streaming_asides().map_err(failed)?;
     if ended > 0 {
         eprintln!("clerse-daemon: marked {ended} interrupted side question(s) as error");
@@ -875,19 +937,21 @@ pub async fn run(config: Config) -> io::Result<()> {
     Ok(())
 }
 
-const STORED_ELSEWHERE: [(&str, &str); 13] = [
+const STORED_ELSEWHERE: [(&str, &str); 15] = [
     ("/chat", "repos"),
     ("/inbox", "waiting"),
     ("/node", "content"),
     ("/aside", "content"),
     ("/view", "item"),
-    ("/view", "call"),
+    ("/view", "calls"),
     ("/view", "plan"),
     ("", "text"),
     ("", "input"),
     ("", "content"),
     ("", "files"),
+    ("", "copies"),
     ("", "prompts"),
+    ("", "schedules"),
     ("", "tasks"),
 ];
 

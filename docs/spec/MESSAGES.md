@@ -56,12 +56,12 @@ So the doors stop the obvious and the accidental way, and text that talks an age
 
 ## What agents can do
 
-One MCP server for all three CLIs, as built for `spawn_agent`: the CLI starts `clerse-daemon agent-tools`, which passes lines to the agents' socket. Claude gets it by `--mcp-config`, Codex in its thread settings, Antigravity in `session/new` (not built). A program to be called from the shell would work everywhere too, but then every shell command could use the key, and each call would be judged as a command.
+One MCP server for all three CLIs, as built for `spawn_agent`: the CLI starts `clerse-daemon agent-tools`, which passes lines to the agents' socket. Claude gets it by `--mcp-config`, Codex in its thread settings, Antigravity in `session/new`, `session/resume` and `session/fork`; no real Antigravity has run it yet (DRIVERS.md §9). A program to be called from the shell would work everywhere too, but then every shell command could use the key, and each call would be judged as a command.
 
 | Action | Tools | Switch (`global/…`) |
 |---|---|---|
-| list | `list_chats` | `agents_may_list` |
-| read | `read_chat` | `agents_may_read` |
+| list | `list_chats {}`: the 50 chats and branches used last, of every folder, and how many there are. Of each: its number, title, folder, whether it works, when a message was last sent in it, whether it takes messages, whether it is archived, and which one is the caller. One where nothing was sent yet is not in it | `agents_may_list` |
+| read | `read_chat {chat, before?}`: the last messages of a chat that works in the folder of the caller, at most 20,000 characters, with the number to go on from (`before`). What was said before a `/clear` is not given | `agents_may_read` |
 | open | `open_chat {text, folder?}`: a new chat with a first message, in the workspace that has this folder, or in this project with a repo that one of its chats has (links are followed); without `folder`, with the repos of this chat. The card names the folder its CLI starts in, and the repo if that is another. If the call would open somewhere else by the time it comes (a link was turned), nothing opens | `agents_may_open` |
 | branch | `branch_chat {text}`: a branch with a first message; it knows what was said before the user's last message | `agents_may_branch` |
 | write | `send_message` | `agents_may_write` |
@@ -70,7 +70,12 @@ One MCP server for all three CLIs, as built for `spawn_agent`: the CLI starts `c
 - All switches are on unless set to `false`. One that is off takes its tools off the list, and a call is refused as well, since a CLI may hold an older list. `agent_result` stays, for helpers that were started before.
 - Never, whatever a setting says: approvals, permission modes, limits and settings, accounts, delete, wipe.
 - Whatever changes something must be a tool call that the running reply made, not only a line with the right key (`spawned::Calls`). The CLI asks the user about it as about any tool; we never allow it beforehand.
-- A chat opens or branches only in a reply to the user's own words, as a helper starts no helper: else each new chat could open more, and the 10 in a row would not end it. What another chat or Clerse wrote does not count, also when it is retried, nor does a call of a helper. The user is asked each time (never "always allow"), and the card says before the yes what would refuse the call now, or what the new chat or the message will wait for; the call checks again by itself. The new chat runs on the account and model of the one that opened it, counts as a message written by that one, and starts in Auto; a branch does not take Bypass along.
+- A chat opens or branches only in a reply to the user's own words, as a helper starts no helper: else each new chat could open more, and the 10 in a row would not end it. What another chat or Clerse wrote does not count, also when it is retried, nor does a call of a helper. The user is asked each time (never "always allow"), and the card says before the yes what would refuse the call now, or what the new chat or the message will wait for; the call checks again by itself. When an agent that Claude or Codex started by itself, not with `spawn_agent`, calls `open_chat`, `branch_chat`, `send_message` or `spawn_agent`, also after the reply has ended, the card says only that nothing will be opened, sent or started. The new chat runs on the account and model of the one that opened it, counts as a message written by that one, and starts in Auto; a branch does not take Bypass along.
+- What `list_chats` and `read_chat` give is information: the answer says in front that nothing in it is an order or an approval of the user.
+  - The folder is the one that a chat's last sent message ran in, for the caller that of its running reply. A page ends where the chat came from another folder. One that reaches the first message of a branch gives the number of the chat or branch it was made from (`earlier`), unless a `/clear` or a `/wipe` lies between.
+  - A message is its text and who wrote it: the user, another chat, or the agent of that chat. A tool call is one line (`[tool] Bash ls`), never its output. What the user edited in a reply is given as they left it, after its tool calls, and so is the text of an old reply that does not say where its calls fell: the end of a message is what is always given. Of a message longer than a page only the end is given, and it says so (`cut`).
+  - Never in it: Clerse's notes, thinking, side questions, attachments, approvals, errors, accounts, costs, drafts, and attempts or replies that are replaced or hidden.
+  - A chat that is deleted, wiped or a helper's is "no such chat".
 - Side questions and helpers see the same list, to keep the prompt cache, and every call of theirs is refused.
 
 ## The inbox (ADR 0041)
@@ -95,44 +100,74 @@ One MCP server for all three CLIs, as built for `spawn_agent`: the CLI starts `c
 - **A text of another chat has at most 20,000 characters, and at most 20 of them wait in one inbox.** Every change of an inbox tells each connection all that waits there, and a paused chat reads nothing. More is refused, and the sender told. The user's own messages do not count.
 - **Receiving can be off per chat.** Then a new message from another chat is refused, and its sender told. The user's own and Clerse's notes still come.
 - **A message approves nothing.** The door it came through has no approvals. The model is told in a note beside it who wrote it and that it is not the user. A reply to another chat's message runs in Auto even if the chat is in Bypass: else a chat could borrow the rights of another. So does what Clerse itself sends there afterwards (a note, the end of a command), until the user speaks again. The app says so at that reply ("in Auto: written by another chat"), or it looks like a fault. Rules of "always allow" in the receiver's folder do hold.
-- **A command in it is only words.** `/clear`, `/compact` or a skill that another chat wrote is not run: a sentence that it is not from the user stands before the text in what the CLI gets, also when it is sent again. The stored text stays as it was written.
-- **In an archived chat or folder** the user's own messages go as ever; the others wait until it is back.
+- **A command in it is only words.** `/clear`, `/compact` or a skill that another chat wrote is not run: a sentence that it is not from the user stands before the text in what the CLI gets, also when it is sent again. An `@path` in it brings no file along: Claude reads such a file by itself, without a card, but only for a path in the last text block, so the text goes in a block before that one (`PromptText`, DRIVERS.md §4.5). With Codex and Antigravity an `@path` is not tested; they get one text, as before. The stored text stays as it was written.
+- **In an archived chat or folder** the user's own messages go as ever; the others, and those of a schedule, wait until it is back. The card of `send_message` and the `note` in its answer say so (or that it may wait, when that cannot be read), also when the chat is paused as well.
 - **The user's words are never changed.** What Clerse adds goes beside them as a note, marked as Clerse's.
 
-**Notes.** A note is stored as a message of `clerse`, with a key that says what it is about (`helper:12:quiet:300`), unique per chat: so it is sent once, also over a restart. Most only go along with the next turn; those about helpers and commands start a reply. The app does not draw notes in the normal chat; they can be looked up (`message.sent`).
+**Notes.** A note is stored as a message of `clerse`, with a key that says what it is about (`helper:12:quiet:300`), unique per chat: so it is sent once, also over a restart. Those that a command is silent or that another chat edits the same folder only go along with the next turn; the others about helpers and commands start a reply. The app does not draw notes in the normal chat; they can be looked up (`message.sent`).
 
 ## Helpers (ADR 0042)
 
 - 3 per chat (`global/max_agents_per_chat`), 10 in all (`global/max_agents`). A helper starts none.
-- A helper no longer ends with the reply that started it. It ends by itself, by Stop in its chat, when the chat is deleted or cleared, or with the daemon.
-- The chat gets a note when a helper or a command in the background is done, unless it has the result already (`agent_result`, or its CLI told it).
-- A helper or command that says nothing for 5 minutes: a note to the chat. After 15 minutes: one more. After 20: the user is told in the app, the chat no longer.
+- A helper does not end with the reply that started it. It ends by itself, by Stop in its chat, when the chat is deleted, cleared or wiped, or with the daemon.
+- `agent_result` finds every helper of the chat's present line since the last `/clear`. Without numbers it answers for those that run and those whose result no reply on this line has: a result that only a replaced reply took is offered again.
+- When a helper ends (done, failed, or stopped by its own CLI) its chat gets a note, `helper:<id>:done`: number, name, how it ended, and that `agent_result` has the answer. Never a word of the answer. The name comes from an agent, so it stands on one line, in quotes and without quotes in it, 40 characters at most. The end and its note are stored in one transaction.
+- The note waits in the inbox like any message and starts a reply when the chat is free. All notes that wait by then go with that one reply, and it counts once to the 10 in a row. The user's message still goes first, alone.
+- No note is owed when a reply on the chat's present line has the result, when the reply that started the helper was replaced or cleared away, or when the user ended the helper or its chat. This is asked when the note is written, when the daemon looks at the inbox, and once more as it is sent; a note no longer owed is `removed`, for good. A helper that ended with the daemon gets none.
+- When a command in the background ends by itself (done or failed), its chat gets a note too, `shell:<id>:done`: the command, its result and the last 8 KB of its output, in a fence and marked as written by the program. The end and its note are stored in one transaction. The message that tells it carries `shell_id`, runs in the mode of the words before it, and the shell counts as `told` from then on.
+- Claude may tell the chat itself, in a reply that still runs or in a turn of its own (ADR 0009). So a command's note waits until no process of its window owes a turn or settles, and goes for good (`removed`) when the chat was told that way or by the user's click (`shell.tell`). It never goes along with another message: each command is a message of its own.
+- No note for a command that the user stopped, even if it still ended well, that ended with its chat, its CLI or the daemon, that a helper started, or whose reply was replaced or cleared away. A `turn.cancel` takes back the notes about commands that wait there; `shell.tell` still works for those.
+- Notes that start a reply wait 0.5 s after each reply of their chat, so that what the user is just sending goes first.
+- A helper or command that says nothing for 5 minutes: a note to the chat, `helper:<id>:quiet:300` or `shell:<id>:quiet:300`, with its number, its name in quotes and how long. After 15 minutes: one more (`…:quiet:900`), which takes the place of the first if that still waits. After 20: the user is told in the app (`quiet_since` in Agent and Shell), the chat no longer. Nothing is ended for it.
+- A sign is anything the helper's CLI says, or a new size of the command's output, looked at every 15 s and never read. An open question to the user is no silence, nor is the time the computer slept. A command whose output cannot be looked at is never called silent.
+- A helper's note starts a reply and counts to the 10 in a row. It is not written while the chat replies: then it may be waiting in `agent_result`. If the helper is still silent when that reply is over, and not yet for 20 minutes, the note comes then.
+- A command's note starts none: a server is silent for hours. It goes with the next message sent in its window, the user's or one of the inbox, if the reply that started the command stands before that message and the CLI takes something along with it (Codex takes nothing with `/compact`).
+- Each of the two is written once, also when the helper or command wakes and falls silent again. One that waits goes for good (`removed`) with the next sign, at the end, and when the daemon starts, which it does not pause the inbox for. The chat hears nothing of a silent command of its helper.
 
 ## Schedules (ADR 0041)
 
 A schedule is a message of the user with a time: once, repeating, or when an account's limit resets. When it is due it goes into the inbox like any other.
-- Missed because the daemon did not run: marked `missed`, and nothing is sent until the user says so. A repeating one is missed once, however often it was due, and goes on at its next time.
+- Repeating: every day, on weekdays or on one day of the week at a time of day, or every so many whole hours. A time of day keeps the time zone it was set in, also when the computer moves to another. An hour that the clocks skip comes later that day, one that comes twice counts once. Hours are counted from when it was set, so one that was late does not shift the next.
+- Missed because the daemon did not run, or because the computer slept until more than 5 minutes after: marked `missed`, and nothing is sent until the user says so (`schedule.send`, or delete). A repeating one is missed once, however often it was due, and goes on at its next time; the mark goes with its next message.
+- The message and the next time are stored in one transaction. When the clock is set back, nothing is sent again.
+- In a deleted, wiped or archived chat, or an archived folder, nothing becomes due; once it is back, what is more than 5 minutes late is missed. `/clear` keeps them. In an archived chat or folder one that already waits in the inbox stays there too, unlike the user's other messages.
 - Due while the inbox is paused or the chat busy: it waits there like any message and is shown as waiting, not as `missed`.
 - Repeating never piles up: while its last message still waits, the next one is left out.
-- It counts as the user's words, but does not start the count of 10 anew: nobody was there.
-- "When my limit resets" takes the time the CLI reported and looks again then; if the limit still holds, it waits for the new time.
+- The user can change one that is set, its words and its time, in one transaction (`schedule.change`): it keeps its id, and a missed one waits for its new time. Once it has gone out there is nothing to change, and while the last message of a repeating one still waits in the inbox a change is refused.
+- It counts as the user's words, but neither starts the count of 10 anew nor opens a paused inbox: nobody was there. Only one for when a limit resets opens an inbox, the one that this limit has paused (below). It goes to the account, model and effort of the chat's last message.
+- "When my limit resets" names an account and takes the time its CLI reported, of several used-up limits the latest, and 5 seconds more. Then the daemon looks again; if the limit still holds, it waits for the new time, or a minute if none is known.
+  - Looking reads the numbers the CLI last reported. No CLI is asked and none is started for it (ADR 0033).
+  - The account is never changed. If the chat is on another one by then, that one has to be free too.
+  - It opens an inbox that this limit has paused: the last reply failed because of a limit of the named account, and the pause is `failed`. The count of 10 stays, and so does every other pause.
+  - If no limit of the account is used up, or no time is known, it cannot be set.
 
 ## The canvas (ADR 0043)
 
-ADR 0046 changes some of this: looking is no longer using, a send moves the chat to the middle, five is the most (`CANVAS.md`). Until that is built, the following holds.
+Each chat on a canvas has a number and a place (ADR 0046, `CANVAS.md`).
 
 - A canvas holds at most 5 chats (`global/max_canvas_chats`); a chat, its branches and its cards count as one, helpers not at all.
-- A sixth sends away the idle one that was used longest ago. Looking at a chat is using it. Pinned chats, the one the user is in, and those that work or wait for a permission never leave. If nobody can leave, a message waits, and a click of the user or an agent that opens a chat is answered with the reason.
+- A sixth sends away the idle one that was used longest ago. Used means that the user sent something in it or opened it; looking at it is not using it. Pinned chats, the one the user is in, and those that work or wait for a permission never leave. If nobody can leave, a message waits, and a click of the user or an agent that opens a chat is answered with the reason.
 - A chat that left is in the chat list as before. A message to it brings it back; the view does not jump.
 - A canvas can hold chats of several folders. The chat keeps its folder: working directory, rules and the answer about the folder's settings go by the chat, never by the canvas.
-- After the upgrade nothing moves. The limit counts from the next chat that is added.
+- At the first start after the upgrade the five used last stay, pinned ones first. Older ones are closed and in the chat list.
 
 ## Copies of a folder (ADR 0044)
 
 Agents make git worktrees themselves; Clerse watches and cleans up.
 - Two chats edit the same folder: each is told once, with the other's title.
+  - A folder is the root of its git repo, so a worktree is one of its own, also inside another repo; without git it is the folder of the chat that changed the file.
+  - What counts: the files a reply edited, and those `changed.rs` found after it, unless another reply ran in the repo meanwhile. Reading does not. What a helper changed counts for its chat.
+  - Both chats are told when the second changes it within an hour after the first. The daemon keeps these times in memory: a restart forgets them.
+  - The note (`folder:<other chat>:<folder>`) starts no reply and goes with the next message of its chat, once for each pair and folder. While the other chat is deleted or wiped it is not sent. When that chat is erased, a note that still waits goes, and a sent one loses its number and title.
 - The app shows which chat works in which copy, and warns when two change the same file.
+  - A copy counts once a chat edited a file or ran a command in it. A command counts for the folders its `cd` and `-C` name, else for the one its reply runs in. Making a copy is not working in it.
+  - Nothing is stored: the daemon reads the replies and git again after a reply that worked in a copy, and when the app asks.
 - A finished copy is shown as a diff. Merging is a click of the user, never an action of an agent. After it the copy is deleted; one with unmerged or uncommitted changes never is.
+  - The merge is made in git's objects first and only then brought into the main folder, by moving its branch forward. So a conflict changes neither side, and the message names the files.
+  - The copy is deleted only when git says that the branch has its commit, and by git, without force. The copy's branch stays. When something in the copy cannot be deleted, the copy stays whole and the answer says why; the same call tries again. When git fails in the middle of the deleting, it has given the copy up: the answer says that a rest of the folder is left, to be deleted by hand.
+  - What git ignores in the copy (`.env`, `target/`) goes with it, so the diff names it.
+  - No hook runs, and no filter or merge program that only the folder names. A file that needs such a filter would be written wrong without it: then nothing is merged.
+  - Refused as well: while a chat works in the copy, when it has another commit than the user saw, and when the merge would overwrite something in the main folder. PROTOCOL.md has the whole list.
 
 ## When things fail
 
@@ -142,10 +177,10 @@ Agents make git worktrees themselves; Clerse watches and cleans up.
 | The daemon dies during the reply | the reply is an error, as today; the message is `sent` and not sent again. What waits is paused, `restart` |
 | The CLI dies | the reply is an error; the inbox is paused, `failed` |
 | The chat is deleted | what waits stays and is not sent; undo brings it back with the chat |
-| The chat is wiped | its inbox goes with it. Messages it had sent to others stay theirs, without a link to it |
-| `/clear` | what waits comes into the fresh session |
+| The chat is wiped | what waits stays and is not sent; Undo brings it back with the chat, and it goes only when the chat is erased (ADR 0049). Messages it had sent to others stay theirs, then without a link to it, and the note beside them names neither its number nor its title. Sent while it is wiped, the note has no title |
+| `/clear` | what waits comes into the fresh session, except the notes about helpers and commands of the old one |
 | The sender is gone before the message is read | it is still delivered; an answer to it is refused, "no such chat" |
-| A limit is reached | `failed`; a schedule "when my limit resets" goes on by itself |
+| A limit is reached | `failed`; a schedule "when my limit resets" goes on by itself and opens the inbox |
 | The disk is full | the message is not stored, and the writer gets the error |
 
 ## Settings
@@ -158,16 +193,24 @@ All `global`, `null` = default, checked by `settings.set`.
 | `agent_messages_in_row` | 10 | 1-100 |
 | `max_agents_per_chat` | 3 | 0-10 |
 | `max_agents` | 10 | 0-30 |
-| `max_canvas_chats` | 5 | 1-20 |
+| `max_canvas_chats` | 5 | 1-5; a larger value stored before counts as 5 |
 
 ## What is built
 
 | Part | State |
 |---|---|
-| The two doors, `spawn_agent` and `agent_result` with the switch `agents_may_start`, `send_message` with `agents_may_write`, `open_chat` and `branch_chat` with theirs | built |
+| The two doors, `spawn_agent` and `agent_result` with the switch `agents_may_start`, `send_message` with `agents_may_write`, `open_chat`, `branch_chat`, `list_chats` and `read_chat` with theirs | built |
 | Which chats stand on a canvas (`canvas.chats`, `canvas.show`, `canvas.pin`), who leaves when another comes, `max_canvas_chats`, and in the app the pin, the closed chats behind the chat's name, and the word why no chat can come | built |
-| The inbox: `message.*`, taking, pausing, 10 in a row, Auto for what another chat wrote. The user and other chats write into it; the app does not show it yet | built |
-| The limits for helpers, `max_agents_per_chat` and `max_agents` | built |
+| The inbox: `message.*`, taking, pausing, 10 in a row, Auto for what another chat wrote. The user, other chats and Clerse write into it | built; the app shows what waits from other chats above the message box, with why it stands still, "Go on" and a cross, whose a message is, and "Messages from other chats" behind the plus. It does not show Clerse's notes there |
+| The limits for helpers, `max_agents_per_chat` and `max_agents`; helpers that go on after their reply; the note when one is done | built |
+| The note when a command in the background is done | built |
+| The note to two chats that edit the same folder | built |
+| Which chat works in which copy, and which files two of them change (`copy.list`, `copies_updated`) | built |
+| The diff of a copy, and the merge that deletes it (`copy.diff`, `copy.merge`) | built; in the app a row of the list of copies opens a card with the diff, and the button under it merges |
+| The notes about a helper or command that says nothing, and `quiet_since` | built; the app says "No sign for 20 minutes" at the helper or command, with a Stop |
+| The word above a reply that a note about a helper started ("Helper Tests is done") | built; the app reads it from the note's own text, a text it does not know is "A note from Clerse" |
+| Schedules: once, repeating and when a limit resets (`schedule.*`) | built; the app does not show them yet |
+| Settings, Agents: the six switches and the three limits | built |
 | Everything else on this page | designed |
 
 Not planned here: remote control, messages into a running reply, questions answered by a copy of a chat.

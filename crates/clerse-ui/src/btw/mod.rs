@@ -23,15 +23,19 @@ use crate::canvas::paint::shown_agent;
 use crate::canvas::room::Beside;
 use crate::canvas::scene::{Rect, WinId, WinKind};
 use crate::chat::input::Submitted;
+use crate::chat::items::CommandPart;
 use crate::chat::live::{Live, unix_ms};
 use crate::chat::note_editor::{NoteEditor, btw_box};
 use crate::chat::queue::Message;
+use crate::derive::question_about;
 use crate::figures::{self, Change};
 use crate::markdown::{Block, Inline};
 use crate::popups::{after_close, popup_beside};
 use crate::state::BtwMode;
 use crate::state::unsent::Card;
 use crate::viewer::{view_of_win, view_win};
+
+const CHAT_GONE: &str = "this chat is gone";
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Hash)]
 pub(crate) enum AskOn {
@@ -56,6 +60,7 @@ pub(crate) struct Panel {
     serial: usize,
     mode: BtwMode,
     figures: figures::Shared,
+    offered: Option<String>,
     _sub: Subscription,
 }
 
@@ -93,13 +98,21 @@ impl Btw {
     pub(crate) fn typed_on(&self, cx: &App) -> Option<(AskOn, String)> {
         let p = self.panel.as_ref().filter(|p| p.asked.is_none())?;
         let text = p.input.read(cx).text();
-        (!text.trim().is_empty()).then(|| (p.on, text.to_string()))
+        let is_typed = !text.trim().is_empty() && p.offered.as_deref() != Some(text);
+        is_typed.then(|| (p.on, text.to_string()))
     }
 
     fn put_typed_away(&mut self, cx: &App) {
         if let Some((on, text)) = self.typed_on(cx) {
             let unsent = self.unsent.entry(on).or_default();
             *unsent = Message::in_front(unsent, &text);
+        }
+    }
+
+    pub(crate) fn forget(&mut self, gone: impl Fn(AskOn) -> bool, cx: &mut App) {
+        self.unsent.retain(|on, _| !gone(*on));
+        if let Some(p) = self.panel.as_ref().filter(|p| gone(p.on)) {
+            p.input.update(cx, |i, _| i.fill(String::new()));
         }
     }
 
@@ -295,18 +308,50 @@ impl Workbench {
         self.open_btw_on(win, window, cx);
     }
 
-    pub(crate) fn open_btw_on(&mut self, win: WinId, window: &mut Window, cx: &mut Context<Self>) {
+    pub(crate) fn open_btw_on(
+        &mut self,
+        win: WinId,
+        window: &mut Window,
+        cx: &mut Context<Self>,
+    ) -> bool {
         if self.refuses_btw(win, cx) {
-            return;
+            return false;
         }
         self.open_panel(win, BtwMode::Ask, window, cx);
         if self.btw.panel.is_none() {
-            return;
+            return false;
         }
         if let Some(l) = self.live_mut() {
             l.model.status = "btw: answered now, not added to the chat".into();
             l.dirty = true;
         }
+        true
+    }
+
+    pub(crate) fn ask_about_part(
+        &mut self,
+        win: WinId,
+        part: &CommandPart,
+        window: &mut Window,
+        cx: &mut Context<Self>,
+    ) {
+        if !self.is_thread(win) {
+            self.refuse_btw(CHAT_GONE.into(), cx);
+            return;
+        }
+        if !self.open_btw_on(win, window, cx) {
+            return;
+        }
+        let Some(p) = &mut self.btw.panel else {
+            return;
+        };
+        let question = question_about(&part.named, &part.command);
+        p.input.update(cx, |i, cx| {
+            let text = Message::in_front(&question.text, i.text());
+            i.fill_at(text, question.asks_until);
+            cx.notify();
+        });
+        p.offered = Some(question.text);
     }
 
     fn refuses_btw(&mut self, win: WinId, cx: &mut Context<Self>) -> bool {
@@ -382,6 +427,7 @@ impl Workbench {
             serial: self.btw.serial,
             mode,
             figures: Default::default(),
+            offered: None,
             _sub: sub,
         });
         self.focus_btw_mode(mode, window, cx);
@@ -531,6 +577,7 @@ impl Workbench {
         });
         if let Some(p) = &mut self.btw.panel {
             p.asked = Some((node, q));
+            p.offered = None;
         }
         window.focus(&self.focus, cx);
         cx.notify();
@@ -948,6 +995,7 @@ fn place(
         .pr(u(16.))
         .children(parts);
     let reach = ui::Reached::default();
+    let closing = look.closing;
     let shell = div()
         .debug_selector(|| "btw-panel".into())
         .child(if inside {
@@ -970,7 +1018,7 @@ fn place(
         .justify_end()
         .min_h(u(bottom - top + room_t + room_b))
         .child(shell);
-    let beside = popup_beside(win, r, ui::Hang::Up { top, bottom }, &reach);
+    let beside = popup_beside(win, r, ui::Hang::Up { top, bottom }, &reach, closing);
     (panel.into_any_element(), Some(beside))
 }
 

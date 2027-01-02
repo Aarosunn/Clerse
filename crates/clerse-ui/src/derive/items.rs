@@ -2,6 +2,7 @@ use super::*;
 use crate::state::sentence;
 use clerse_math::doc::as_typed;
 use clerse_protocol::{Agent, Shell};
+use clerse_theme::components::CommandPlace;
 
 pub(crate) fn plan_steps(tasks: &[PlanTask]) -> Vec<PlanStep> {
     tasks
@@ -77,7 +78,7 @@ pub(super) fn last_words(said: &str) -> Option<String> {
     (lines.len() > 1).then(|| last.join("\n"))
 }
 
-fn tip_line(line: &str) -> String {
+pub(crate) fn tip_line(line: &str) -> String {
     plain_text(&shown(line).chars().take(TIP_LINE_CHARS).collect::<String>())
 }
 
@@ -120,12 +121,12 @@ pub(crate) fn plain_command(s: &str) -> String {
     mark(s, |c| is_hidden(c) && !joins(c) && !is_space(c))
 }
 
+pub(crate) fn plain_code(s: &str) -> String {
+    mark(s, |c| is_hidden(c) && !matches!(c, '\n' | '\t'))
+}
+
 pub(crate) fn plain_text(s: &str) -> String {
-    let lines: Vec<_> = s
-        .split('\n')
-        .map(|l| plain_line(&l.replace('\t', "    ")))
-        .collect();
-    lines.join("\n")
+    plain_code(s).replace('\t', "    ")
 }
 
 pub(crate) fn by_agent(name: Option<&str>) -> String {
@@ -183,6 +184,35 @@ pub(crate) fn file_count(n: usize) -> String {
     format!("{n} {}", if n == 1 { "file" } else { "files" })
 }
 
+fn tool_words(who: &str, req: &PermissionRequest) -> (String, String, CommandPlace) {
+    let named = !req.files.is_empty();
+    let whole = req.driver != Driver::Claude && !named;
+    let (title, command) = match req.kind {
+        ToolKind::Command => (format!("{who} wants to run"), str_of(&req.input, "command")),
+        ToolKind::Edit if whole => (format!("{who} wants to edit"), target(&req.input)),
+        ToolKind::Web if whole => (format!("{who} wants to reach"), target(&req.input)),
+        _ if whole => (format!("{who} wants to use"), other_ask(req)),
+        ToolKind::Edit if named => (format!("{who} wants to edit"), file_count(req.files.len())),
+        ToolKind::Edit => (format!("{who} wants to edit"), target(&req.input)),
+        _ => (
+            format!("{who} wants to use {}", req.tool_name),
+            String::new(),
+        ),
+    };
+    let command = if command.is_empty() && whole && req.kind == ToolKind::Edit {
+        "files it did not name".into()
+    } else if command.is_empty() {
+        serde_json::to_string(&req.input).unwrap_or_default()
+    } else {
+        command
+    };
+    let place = match whole {
+        true => CommandPlace::Below,
+        false => CommandPlace::Beside,
+    };
+    (title, plain_text(&command), place)
+}
+
 pub(super) fn card(
     model: &Model,
     req: &PermissionRequest,
@@ -215,7 +245,7 @@ pub(super) fn card(
         let words = str_of(&req.input, "description");
         details.extend((!words.is_empty()).then(|| plain_line(&format!("{who} says: {words}"))));
     }
-    if is_question(req) {
+    if is_question(req) && req.opens.is_none() {
         let qs = questions(req);
         let (cursor, answers, ticks) = model.half_given(&req.request_id);
         let q = &qs[answers.len().min(qs.len() - 1)];
@@ -227,12 +257,14 @@ pub(super) fn card(
                 question: answers.len(),
                 title: format!("{who} asks"),
                 command: texts.join("\n"),
+                asked: None,
                 active: front,
-                whole: true,
+                place: CommandPlace::Below,
                 seconds_left,
                 options: vec![decline],
                 files: Default::default(),
                 open,
+                opening: None,
                 details,
             };
         }
@@ -277,37 +309,25 @@ pub(super) fn card(
             question: answers.len(),
             title: plain_text(&q.question),
             command: plain_line(&q.header),
+            asked: None,
             active: front,
-            whole: false,
+            place: CommandPlace::Beside,
             seconds_left,
             options,
             files: Default::default(),
             open,
+            opening: None,
             details,
         };
     }
-    let named = !req.files.is_empty();
-    let whole = req.driver != Driver::Claude && !named;
-    let (title, command) = match req.kind {
-        ToolKind::Command => (format!("{who} wants to run"), str_of(&req.input, "command")),
-        ToolKind::Edit if whole => (format!("{who} wants to edit"), target(&req.input)),
-        ToolKind::Web if whole => (format!("{who} wants to reach"), target(&req.input)),
-        _ if whole => (format!("{who} wants to use"), other_ask(req)),
-        ToolKind::Edit if named => (format!("{who} wants to edit"), file_count(req.files.len())),
-        ToolKind::Edit => (format!("{who} wants to edit"), target(&req.input)),
-        _ => (
-            format!("{who} wants to use {}", req.tool_name),
-            String::new(),
+    let (title, command, place) = match &req.opens {
+        Some(opens) => (
+            opening_title(who, opens),
+            opening_words(opens),
+            CommandPlace::Quote,
         ),
+        None => tool_words(who, req),
     };
-    let command = if command.is_empty() && whole && req.kind == ToolKind::Edit {
-        "files it did not name".into()
-    } else if command.is_empty() {
-        serde_json::to_string(&req.input).unwrap_or_default()
-    } else {
-        command
-    };
-    let command = plain_text(&command);
     let (always, short) = always_label(req);
     let always = PermOption {
         short,
@@ -319,13 +339,16 @@ pub(super) fn card(
         ToolKind::Edit => "reject",
         _ => "deny",
     };
-    let mut options = vec![
-        opt("y", "allow once", front),
-        always,
-        opt("n", deny, false),
-        opt("d", "defer", false),
-        opt("r", &deny_why, false),
-    ];
+    let mut options = match is_question(req) {
+        true => vec![opt("n", "decline", false)],
+        false => vec![
+            opt("y", "allow once", front),
+            always,
+            opt("n", deny, false),
+            opt("d", "defer", false),
+            opt("r", &deny_why, false),
+        ],
+    };
     options.retain(|o| match o.key.as_ref() {
         "y" => req.allow.takes(clerse_protocol::Decision::Allow),
         "a" => req.allow.takes(clerse_protocol::Decision::AllowAlways),
@@ -336,11 +359,13 @@ pub(super) fn card(
         question: 0,
         title,
         command,
+        asked: asked_command(model, req),
         active: front,
-        whole,
+        place,
         seconds_left,
         files: ask_files(req),
         open,
+        opening: opening(req),
         details,
         options,
     }
@@ -383,13 +408,12 @@ pub(super) fn reply_pieces<'a>(
 )]
 pub(super) fn reply_items<'a>(
     n: &Node,
-    folder: &str,
+    ran_in: &RanIn,
     said: Vec<(usize, Item)>,
     ui: &UiState,
     plan: Option<&[PlanStep]>,
     plan_pinned: bool,
     pending: &[&PermissionRequest],
-    question_answers: &HashMap<String, String>,
     agent_of: impl Fn(&ToolCall) -> Option<&'a Agent>,
     left: &Left,
     shells: &[&Shell],
@@ -420,6 +444,7 @@ pub(super) fn reply_items<'a>(
         Item::Tool(ToolRow {
             verb: verb.into(),
             target,
+            file: None,
             stat: None,
             time: None,
             state: ToolState::Done,
@@ -427,6 +452,7 @@ pub(super) fn reply_items<'a>(
             opens: false,
             also: None,
             background: None,
+            command: None,
         })
     };
     let first_left = n.content.tools.iter().position(leaves_question);
@@ -453,11 +479,7 @@ pub(super) fn reply_items<'a>(
             if is_pending {
                 continue;
             }
-            if let Some(chosen) = question_answers
-                .get(&t.id)
-                .cloned()
-                .or_else(|| answer_from_input(&t.input))
-            {
+            if let Some(chosen) = answer_from_input(&t.input) {
                 flush(&mut run, &mut items);
                 items.push(about_question(i, "You chose:", chosen));
                 continue;
@@ -474,7 +496,11 @@ pub(super) fn reply_items<'a>(
             }
         }
         let mut row = tool_row(n, i, t, pending, clock);
-        row.target = in_folder(t, row.target, folder);
+        row.target = in_folder(t, row.target, ran_in);
+        if t.kind == ToolKind::Edit {
+            let path = Some(edit_path(t)).filter(|path| !path.is_empty());
+            row.file = path.map(|path| ran_in.whole(&path));
+        }
         if n.content.coming.as_ref().is_some_and(|c| c.id == t.id) {
             (row.stat, row.opens) = (None, false);
             if t.kind == ToolKind::Edit {
@@ -487,6 +513,9 @@ pub(super) fn reply_items<'a>(
         }
         if let Some(s) = shells.iter().find(|s| s.tool_call_id == t.id) {
             shells::show_on(&mut row, s);
+        }
+        if row.opens {
+            row.command = command_row((n.id, i), t, ran_in, ui);
         }
         let c = class(t.kind);
         if c == 0 || run.first().is_some_and(|(_, f)| class(f.kind) != c) {
@@ -554,6 +583,9 @@ pub(super) fn asked(input: &Value) -> String {
 
 fn answer_from_input(input: &Value) -> Option<String> {
     let map = input.get("answers")?.as_object()?;
+    if !map.is_empty() && map.values().all(Value::is_null) {
+        return Some(LEAVE_EMPTY.into());
+    }
     let said = chosen(map, &questions_in(input));
     (!said.is_empty()).then_some(said)
 }
@@ -573,10 +605,11 @@ fn also_edited_by(
     edits_by_win: &[(WinId, String, BTreeSet<String>)],
     win: WinId,
     path: &str,
+    told: impl Fn(WinId) -> bool,
 ) -> Option<AlsoEdited> {
     let other = edits_by_win
         .iter()
-        .find(|(w, _, paths)| *w != win && paths.contains(path))?;
+        .find(|(w, _, paths)| *w != win && paths.contains(path) && !told(*w))?;
     Some(AlsoEdited {
         win: other.0,
         name: other.1.clone(),
@@ -599,19 +632,17 @@ pub fn branch_point(windows: &[Win], links: &[Link], win: WinId) -> Option<(WinI
     Some((link.from_win, link.from_item, BRANCH_POINT_TIP.to_string()))
 }
 
-fn edited_file(r: &ToolRow) -> bool {
-    r.state == ToolState::Done && matches!(r.verb.as_str(), "Edit" | "Write")
+fn edited_file(r: &ToolRow) -> Option<&String> {
+    r.file.as_ref().filter(|_| r.state == ToolState::Done)
 }
 
 pub(crate) const CHANGED_BY_COMMANDS: &str = "Changed by commands";
 pub(crate) const MAYBE_CHANGED: &str = "Maybe changed by commands";
 const NAMES_SHOWN: usize = 3;
 
-pub(super) fn changed_row(n: &Node, folder: &str) -> Option<ChangedRow> {
+pub(super) fn changed_row(n: &Node) -> Option<ChangedRow> {
     let changed = n.content.changed_files.as_ref()?;
-    let paths: Vec<String> = (changed.paths.iter())
-        .map(|p| tool_rows::from_folder(p.clone(), folder))
-        .collect();
+    let paths = changed.paths.clone();
     let mut names = paths
         .iter()
         .take(NAMES_SHOWN)
@@ -629,6 +660,7 @@ pub(super) fn changed_row(n: &Node, folder: &str) -> Option<ChangedRow> {
     let row = ToolRow {
         verb: verb.into(),
         target: names,
+        file: None,
         stat: None,
         time: None,
         state: ToolState::Done,
@@ -636,11 +668,12 @@ pub(super) fn changed_row(n: &Node, folder: &str) -> Option<ChangedRow> {
         opens: false,
         also: None,
         background: None,
+        command: None,
     };
     Some(ChangedRow { row, paths })
 }
 
-pub(super) fn mark_shared_edits(windows: &mut [Win]) {
+pub(super) fn mark_shared_edits(windows: &mut [Win], daemon: &HashMap<WinId, DaemonWindow>) {
     let edits: Vec<(WinId, String, BTreeSet<String>)> = windows
         .iter()
         .filter_map(|w| match &w.body {
@@ -648,16 +681,11 @@ pub(super) fn mark_shared_edits(windows: &mut [Win]) {
                 let mut paths = BTreeSet::new();
                 for it in items {
                     match it {
-                        Item::Tool(r) if edited_file(r) => {
-                            paths.insert(r.target.clone());
-                        }
+                        Item::Tool(r) => paths.extend(edited_file(r).cloned()),
                         Item::Changed(c) => paths.extend(c.paths.iter().cloned()),
-                        Item::ToolGroup(g) => paths.extend(
-                            g.rows
-                                .iter()
-                                .filter(|r| edited_file(r))
-                                .map(|r| r.target.clone()),
-                        ),
+                        Item::ToolGroup(g) => {
+                            paths.extend(g.rows.iter().filter_map(edited_file).cloned());
+                        }
                         _ => {}
                     }
                 }
@@ -674,16 +702,29 @@ pub(super) fn mark_shared_edits(windows: &mut [Win]) {
         let Body::Thread { items, .. } = &mut w.body else {
             continue;
         };
+        let lines = items.iter().filter_map(|it| match it {
+            Item::SameFile(same) => Some(same.clone()),
+            _ => None,
+        });
+        let lines: Vec<_> = lines.collect();
+        let also = |path: &String| {
+            also_edited_by(&edits, id, path, |other| {
+                let about = lines.iter().filter(|same| same.paths.contains(path));
+                let mut workers = about.flat_map(|same| &same.workers);
+                (daemon.get(&other))
+                    .is_some_and(|w| workers.any(|chat| copies::is_shown_or_own_line(w, *chat)))
+            })
+        };
         let mark = |r: &mut ToolRow| {
-            if edited_file(r) {
-                r.also = also_edited_by(&edits, id, &r.target);
+            if let Some(path) = edited_file(r) {
+                r.also = also(path);
             }
         };
         for it in items.iter_mut() {
             match it {
                 Item::Tool(r) => mark(r),
                 Item::Changed(c) => {
-                    c.row.also = (c.paths.iter()).find_map(|p| also_edited_by(&edits, id, p));
+                    c.row.also = c.paths.iter().find_map(also);
                 }
                 Item::ToolGroup(g) => {
                     g.rows.iter_mut().for_each(mark);
@@ -746,12 +787,18 @@ mod tests {
                 "paths": ["/w/a.rs", "/w/src/b.rs", "/w/c.rs", "/w/d.rs", "/elsewhere/e.rs"]}},
             "account_id": 1, "claude_session_id": null, "x": 0.0, "y": 0.0, "created_at": 0
         });
-        let c = changed_row(&serde_json::from_value(n).unwrap(), "/w/").unwrap();
+        let c = changed_row(&serde_json::from_value(n).unwrap()).unwrap();
         assert_eq!(c.row.verb, MAYBE_CHANGED);
         assert_eq!(c.row.target, "a.rs, b.rs, c.rs and 2 more");
         assert_eq!(
             c.paths,
-            ["a.rs", "src/b.rs", "c.rs", "d.rs", "/elsewhere/e.rs"]
+            [
+                "/w/a.rs",
+                "/w/src/b.rs",
+                "/w/c.rs",
+                "/w/d.rs",
+                "/elsewhere/e.rs"
+            ]
         );
     }
 
@@ -807,6 +854,7 @@ mod tests {
             Item::Tool(ToolRow {
                 verb: "Read".into(),
                 target: "a.rs".into(),
+                file: None,
                 stat: None,
                 time: None,
                 state,
@@ -814,6 +862,7 @@ mod tests {
                 opens: true,
                 also: None,
                 background: None,
+                command: None,
             })
         };
         let words = || {
@@ -889,6 +938,7 @@ mod tests {
             input,
             files: vec![],
             details: vec!["a\u{200b}b".into()],
+            opens: None,
             tool_use_id: None,
             description: None,
             decision_reason: None,
@@ -906,7 +956,7 @@ mod tests {
                 false,
                 &Clock::at(0),
             );
-            (card.title, card.command, card.whole)
+            (card.title, card.command, card.place)
         };
         for hides in [
             '\u{a0}',
@@ -930,7 +980,7 @@ mod tests {
             (
                 "Codex wants to run".into(),
                 "ls\n    rm \u{fffd}fr-\u{fffd}\u{fffd}".into(),
-                true
+                CommandPlace::Below
             )
         );
         assert_eq!(
@@ -938,7 +988,7 @@ mod tests {
             (
                 "Claude wants to run".into(),
                 "ls\n    rm \u{fffd}fr-\u{fffd}\u{fffd}".into(),
-                false
+                CommandPlace::Beside
             )
         );
         let said = serde_json::json!({ "command": "ls", "description": "List \u{202e}all" });
@@ -968,7 +1018,7 @@ mod tests {
             (
                 "Codex wants to reach".into(),
                 "https://a.example".into(),
-                true
+                CommandPlace::Below
             )
         );
         let other = serde_json::json!({ "message": "Send?" });
@@ -977,7 +1027,7 @@ mod tests {
             (
                 "Codex wants to use".into(),
                 "mail\u{fffd}\n{\n  \"message\": \"Send?\"\n}".into(),
-                true
+                CommandPlace::Below
             )
         );
         let unnamed = serde_json::json!({ "file_path": null });
@@ -1033,6 +1083,7 @@ mod tests {
             files: vec![],
             attempts: vec![],
             unsent: false,
+            from: None,
         };
         let windows = vec![
             bare_thread(1, "main", vec![user(), Item::ToolsFolded(vec![]), user()]),
@@ -1061,6 +1112,7 @@ mod tests {
         let edit = |path: &str, index| ToolRow {
             verb: "Edit".into(),
             target: path.into(),
+            file: Some(path.into()),
             stat: None,
             time: None,
             state: ToolState::Done,
@@ -1068,6 +1120,7 @@ mod tests {
             opens: true,
             also: None,
             background: None,
+            command: None,
         };
         let group = |rows: Vec<ToolRow>| {
             Item::ToolGroup(ToolGroup {
@@ -1089,7 +1142,7 @@ mod tests {
             ),
             thread(5, "Per-tool timeouts", vec![Item::Tool(edit("b.rs", 0))]),
         ];
-        mark_shared_edits(&mut wins);
+        mark_shared_edits(&mut wins, &HashMap::new());
         let Body::Thread { items, .. } = &wins[0].body else {
             panic!()
         };
@@ -1168,7 +1221,10 @@ mod tests {
                     id: "q1".into(),
                     name: "AskUserQuestion".into(),
                     kind: crate::fixtures::kind_of("AskUserQuestion"),
-                    input: serde_json::json!({"questions": []}),
+                    input: serde_json::json!({
+                        "questions": [{"question": "How?", "options": [{"label": "Update the test"}]}],
+                        "answers": {"How?": "Update the test"},
+                    }),
                     result: Some("ok".into()),
                     has_more: false,
                     is_error: false,
@@ -1184,17 +1240,14 @@ mod tests {
             claude_session_id: None,
             created_at: 0,
         };
-        let mut answers = HashMap::new();
-        answers.insert("q1".to_string(), "Update the test".to_string());
         let items = reply_items(
             &n,
-            "",
+            &RanIn::default(),
             vec![],
             &UiState::default(),
             None,
             false,
             &[],
-            &answers,
             |_| None,
             &Left::Nothing,
             &[],

@@ -1,9 +1,28 @@
 use std::sync::Arc;
 
 use super::*;
+use crate::app::client::Incoming;
 use crate::chat::SentHistory;
 use crate::chat::queue::{Held, Message, Until};
 use crate::undo::{Cleared, Local};
+
+const CHANGED_MEANWHILE: &str =
+    "not sent: the text box changed while the app looked for the folder";
+
+pub(super) struct SendsAfterLook {
+    look: u64,
+    submitted: String,
+    draft: String,
+    left_in_box: BoxHolds,
+}
+
+#[derive(PartialEq)]
+struct BoxHolds {
+    at: BoxAt,
+    selected_line: Option<NodeId>,
+    edits: Option<NodeId>,
+    message: Message,
+}
 
 fn many(held: &Held) -> (String, &'static str) {
     match held.paragraphs.len() {
@@ -60,14 +79,30 @@ impl Workbench {
         }
     }
 
+    fn queue_stays_with_wiped(&mut self) {
+        let Source::Live(l) = &mut self.source else {
+            return;
+        };
+        let wiped: Vec<NodeId> = l.model.wiped_windows().collect();
+        for head in wiped {
+            let held = self.queue.clear(head as WinId);
+            (l.model.returned).extend(held.map(|h| (head, h.whole())));
+        }
+    }
+
     pub(crate) fn pump_queue(&mut self, cx: &mut Context<Self>) {
+        self.forget_erased(cx);
+        self.queue_stays_with_wiped();
         self.queue_follows(cx);
         let Source::Live(l) = &mut self.source else {
             return;
         };
         let m = &l.model;
         let ended = self.queue.ended(
-            |id| m.index_of(id).map(|i| m.nodes[i].status),
+            |id| match m.window_is_wiped(id) {
+                true => Some(clerse_protocol::NodeStatus::Streaming),
+                false => m.index_of(id).map(|i| m.nodes[i].status),
+            },
             |project| m.nodes_of == Some(project),
         );
         let mut back = vec![];
@@ -117,7 +152,8 @@ impl Workbench {
             return;
         }
         let all = std::mem::take(&mut m.returned);
-        let (here, away) = (all.into_iter()).partition(|(node, _)| m.index_of(*node).is_some());
+        let (here, away) = (all.into_iter())
+            .partition(|(node, _)| m.index_of(*node).is_some() && !m.is_looked_up(*node));
         m.returned = away;
         let here: Vec<(NodeId, Message)> = here;
         let of = |m: &crate::state::Model, node| m.own_line(node).map_or(node, |l| l.head) as WinId;
@@ -226,11 +262,22 @@ impl Workbench {
     }
 
     pub(crate) fn on_submit(&mut self, text: String, window: &mut Window, cx: &mut Context<Self>) {
+        self.sends_after_look = None;
         if self.not_for_this_chat(&text, cx) {
             return;
         }
+        let draft = self.take_message_from_walk(cx);
+        self.fill_box(draft.clone(), cx);
         if let Some(line) = self.composer_win.filter(|_| self.sees_also_open(cx)) {
             return self.branch_here(line, text, window, cx);
+        }
+        let wiped = (self.live_ref().zip(self.composer_win))
+            .is_some_and(|(l, line)| l.model.window_is_wiped(l.win_of_line(line) as NodeId));
+        if wiped && !text.trim().is_empty() {
+            return self.with_live(window, cx, |l| {
+                l.model.prompt.set(&text);
+                l.model.status = "not sent: this chat is being wiped, press Enter again".into();
+            });
         }
         let resending = self
             .live_ref()
@@ -242,7 +289,7 @@ impl Workbench {
             });
         }
         self.refused_drop = None;
-        let stays = !text.trim().is_empty() && self.box_lacks_a_repo();
+        let stays = !text.trim().is_empty() && self.lacks_a_repo(self.composer_win);
         if !resending
             && !stays
             && let Some(win) = self.composer_win
@@ -254,14 +301,14 @@ impl Workbench {
             {
                 let files = std::mem::take(&mut l.model.attachments);
                 let message = Message { text, files };
+                l.model.goes_out(win as NodeId, true);
                 self.queue.hold_until(win, project, waits, message);
             }
-            self.end_walk();
             self.redraw_queue(cx);
             self.keep_now(cx);
             return;
         }
-        let mut sent = false;
+        let (mut sent, mut look) = (false, None);
         let describes = self.describing.chat_in_box().is_some();
         let options = self
             .composer_win
@@ -270,9 +317,18 @@ impl Workbench {
             l.model.turn_options = options;
             let calls = l.model.submit(&text);
             sent = l.model.prompt.text.is_empty() && l.model.returned.is_empty();
-            l.send_all(calls);
+            let looks = matches!(calls[..], [clerse_protocol::Call::RepoList { .. }]);
+            let written = l.ask(calls);
+            look = written.first().copied().filter(|_| looks);
         });
-        self.end_walk();
+        self.sends_after_look =
+            look.zip(self.box_holds(cx))
+                .map(|(look, left_in_box)| SendsAfterLook {
+                    look,
+                    submitted: text.clone(),
+                    draft,
+                    left_in_box,
+                });
         if sent && !describes {
             self.sent_history(self.composer_win).push(text.trim());
             if let Some(win) = self.composer_win {
@@ -282,16 +338,74 @@ impl Workbench {
         self.keep_now(cx);
     }
 
-    fn box_lacks_a_repo(&self) -> bool {
-        let chat = self.composer_win.filter(|win| *win != EMPTY_WIN);
+    fn lacks_a_repo(&self, line: Option<WinId>) -> bool {
+        let chat = line.filter(|win| *win != EMPTY_WIN);
         let live = self.live_ref();
         live.is_some_and(|l| l.model.lacks_a_repo(chat.map(|win| win as NodeId)))
+    }
+
+    fn box_holds(&self, cx: &gpui::App) -> Option<BoxHolds> {
+        let model = &self.live_ref()?.model;
+        let line = model.live_selected().and_then(|id| model.line_of(id));
+        Some(BoxHolds {
+            at: self.box_now(),
+            selected_line: line.map(|line| line.head),
+            edits: model.resend,
+            message: Message {
+                text: self.input.read(cx).text().to_owned(),
+                files: model.attachments.clone(),
+            },
+        })
+    }
+
+    pub(super) fn hear_one(&mut self, msg: Incoming) -> Option<SendsAfterLook> {
+        let answers = msg.answers();
+        let l = self.live_mut()?;
+        l.on_incoming(msg);
+        if !l.model.connected {
+            self.sends_after_look = None;
+        }
+        let waited = (self.sends_after_look).take_if(|s| answers == Some(s.look))?;
+        (!self.lacks_a_repo(waited.left_in_box.at.line)).then_some(waited)
+    }
+
+    pub(super) fn send_if_unchanged(
+        &mut self,
+        waited: SendsAfterLook,
+        window: &mut Window,
+        cx: &mut Context<Self>,
+    ) {
+        let unchanged = self.box_holds(cx).as_ref() == Some(&waited.left_in_box);
+        let Some(l) = self.live_mut() else { return };
+        if unchanged && !l.model.says_also_open() {
+            self.input.update(cx, |i, _| i.fill(waited.draft));
+            return self.on_submit(waited.submitted, window, cx);
+        }
+        if !unchanged {
+            l.model.status = CHANGED_MEANWHILE.into();
+        }
+        l.dirty = true;
+        cx.notify();
     }
 
     pub(crate) fn typed(&self, cx: &gpui::App) -> String {
         let shown = self.input.read(cx).text();
         let history = self.history.get(&self.history_key(self.composer_win));
         history.map_or_else(|| shown.to_string(), |h| h.typed(shown))
+    }
+
+    pub(crate) fn draft_is_picked(&self) -> bool {
+        let history = self.history.get(&self.history_key(self.composer_win));
+        history.is_some_and(|h| h.draft_is_picked)
+    }
+
+    pub(crate) fn take_message_from_walk(&mut self, cx: &gpui::App) -> String {
+        let message = self.typed(cx);
+        if self.draft_is_picked() {
+            self.wipe_picked.extend(self.composer_win);
+        }
+        self.end_walk();
+        message
     }
 
     pub(crate) fn end_walk(&mut self) {
@@ -352,7 +466,10 @@ impl Workbench {
                 return;
             }
         }
-        let history = self.sent_history(self.composer_win);
+        let win = self.composer_win;
+        let picked = win.is_some_and(|win| self.wipe_picked.contains(&win));
+        let history = self.sent_history(win);
+        let walked = history.is_walking();
         let next = if step < 0 {
             history.up(&current).map(str::to_string)
         } else {
@@ -361,6 +478,11 @@ impl Workbench {
         let Some(text) = next else {
             return;
         };
+        if !walked {
+            history.draft_is_picked = picked;
+        } else if !history.is_walking() && std::mem::take(&mut history.draft_is_picked) {
+            self.wipe_picked.extend(win);
+        }
         self.input.update(cx, |i, cx| {
             i.recall(text);
             cx.notify();

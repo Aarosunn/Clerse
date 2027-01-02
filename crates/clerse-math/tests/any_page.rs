@@ -59,6 +59,28 @@ fn assert_drawn_as_read_back(editor: &Editor, width: f32) {
 }
 
 #[test]
+fn a_pasted_formula_between_dollars_is_drawn_as_it_is_read_back() {
+    let editor = typed(&[
+        Key::Char('$'),
+        Key::Paste(r"b\(\frac{1}{2}\)"),
+        Key::Char('$'),
+    ]);
+    assert_eq!(editor.text(), r"$b\(\frac{1}{2}\)$");
+    for width in [20., 60., 700.] {
+        assert_drawn_as_read_back(&editor, width);
+    }
+}
+
+#[test]
+fn a_formula_with_a_line_break_is_drawn_as_it_is_read_back() {
+    let editor = typed(&[Key::Char('$'), Key::Paste("\\(x +\ny\\)"), Key::Char('$')]);
+    assert_eq!(editor.text(), "$\\(x +\ny\\)$");
+    for width in [20., 60., 300.] {
+        assert_drawn_as_read_back(&editor, width);
+    }
+}
+
+#[test]
 fn a_brace_that_ends_in_a_bracket_holds_no_empty_box() {
     for close in [')', ']'] {
         for behind in ["", "b"] {

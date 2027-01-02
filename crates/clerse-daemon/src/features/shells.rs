@@ -1,11 +1,13 @@
 //! Commands a reply leaves running in the background (ADR 0026).
 
 use crate::App;
-use crate::data::store::{DbResult, ShellEnd, Store, now_ms};
+use crate::data::store::{About, DbResult, NewMessage, Runs, ShellEnd, Silence, Store, now_ms};
 use crate::drivers::event::BackgroundLine;
 use crate::errors::{bad_request, internal, not_found};
 use crate::execution::start::{root_of, start_shell_turn};
-use crate::features::{agents, mode};
+use crate::features::agent_tools::MAX_NAME;
+use crate::features::quiet::Watch;
+use crate::features::{agents, inbox, mode, spawned};
 use clerse_protocol::{
     AgentStatus, ErrorCode, Event, EventMsg, NodeId, NodeStatus, ProjectId, Role, RpcError, Shell,
     ShellId, ShellOutput, ShellStatus, ToolCall, TurnOptions, TurnStarted,
@@ -24,7 +26,7 @@ use tokio::time::timeout;
 const MAX_PIECE: u64 = 256 * 1024;
 const MAX_TAIL: u64 = 64 * 1024;
 const MAX_TOLD: usize = 8 * 1024;
-const USER_FIRST: Duration = Duration::from_millis(500);
+pub(crate) const USER_FIRST: Duration = Duration::from_millis(500);
 
 const STOP_WAIT: Duration = Duration::from_secs(20);
 
@@ -79,6 +81,7 @@ struct Task {
     output: Option<PathBuf>,
     ours: bool,
     over: bool,
+    watch: Option<Watch>,
 }
 
 impl Running {
@@ -126,6 +129,7 @@ impl Running {
                     output: None,
                     ours: false,
                     over: false,
+                    watch: None,
                 };
                 if self.tasks.insert(task, new).is_none_or(|t| t.over) {
                     self.busy.0.fetch_add(1, Ordering::SeqCst);
@@ -142,6 +146,13 @@ impl Running {
                     && let Err(e) = self.app.store.set_shell_output(id, &path)
                 {
                     eprintln!("clerse-daemon: could not save where shell {id} writes: {e}");
+                }
+                if let Some(id) = t.shell
+                    && !t.over
+                    && t.output.as_ref() != Some(&path)
+                {
+                    drop(t.watch.take());
+                    t.watch = Some(Watch::command(&self.app, id, path.clone()));
                 }
                 (t.output, t.ours) = (Some(path), ours);
             }
@@ -175,7 +186,13 @@ impl Running {
             }
             BackgroundLine::Told { task } => {
                 if let Some(id) = self.tasks.get(&task).and_then(|t| t.shell) {
-                    announce(&self.app, id, self.app.store.shell_heard(id));
+                    let app = &self.app;
+                    let _order = app.clear_changes();
+                    let heard = app.store.shell_heard(id);
+                    if let Ok(Some(shell)) = &heard {
+                        remove_its_note(app, shell);
+                    }
+                    announce(app, id, heard);
                 }
             }
         }
@@ -210,6 +227,7 @@ impl Running {
             ended_at: None,
             waited: false,
             told: false,
+            quiet_since: None,
         };
         match self.app.store.insert_shell(&shell, task) {
             Ok(shell) => {
@@ -234,6 +252,7 @@ impl Running {
 impl Task {
     fn end(&mut self, app: &App, status: ShellStatus, exit_code: Option<i32>, waited: bool) {
         self.over = true;
+        drop(self.watch.take());
         if self.is_shell {
             app.shells.count.fetch_sub(1, Ordering::SeqCst);
         }
@@ -245,14 +264,71 @@ impl Task {
                 tail: tail(id, self.output.as_deref()),
                 waited,
             };
-            announce(app, id, app.store.end_shell(id, &end));
-            app.shells.running().remove(&id);
+            save_end(app, id, &end);
         }
         if let Some(path) = self.output.take_if(|_| self.ours)
             && let Err(e) = std::fs::remove_file(&path)
         {
             eprintln!("clerse-daemon: could not remove {}: {e}", path.display());
         }
+    }
+}
+
+fn save_end(app: &App, id: ShellId, end: &ShellEnd) {
+    let by_itself = matches!(end.status, ShellStatus::Done | ShellStatus::Failed);
+    let _order = by_itself.then(|| app.clear_changes());
+    let owed = match by_itself {
+        true => note_owed(app, id, end).unwrap_or_else(|e| {
+            let why = e.message;
+            eprintln!("clerse-daemon: nobody is told that command {id} ended: {why}");
+            None
+        }),
+        false => None,
+    };
+    let mut running = app.shells.running();
+    let is_stopped = running.get(&id).is_some_and(|e| !e.waiting.is_empty());
+    let owed = owed.filter(|_| !is_stopped);
+    let note =
+        (owed.as_ref()).map(|(head, text)| NewMessage::note(*head, About::CommandDone(id), text));
+    announce(app, id, app.store.end_shell(id, end, note.as_ref()));
+    running.remove(&id);
+    drop(running);
+    if let Some((head, _)) = owed {
+        inbox::has_note(app, head);
+    }
+}
+
+fn note_owed(app: &App, id: ShellId, end: &ShellEnd) -> Result<Option<(NodeId, String)>, RpcError> {
+    let Some(shell) = app.store.shell(id).map_err(internal)? else {
+        return Ok(None);
+    };
+    if app
+        .store
+        .agent_of_shell(&shell)
+        .map_err(internal)?
+        .is_some()
+    {
+        return Ok(None);
+    }
+    let head = mode::window_head(&app.store, shell.parent_node_id)?;
+    let shell = Shell {
+        status: end.status,
+        exit_code: end.exit_code,
+        ..shell
+    };
+    let text = report(&shell, end.tail.as_deref());
+    Ok(is_owed(app, head, &shell)?.then_some((head, text)))
+}
+
+pub(crate) fn is_owed(app: &App, head: NodeId, shell: &Shell) -> Result<bool, RpcError> {
+    Ok(!shell.told && inbox::is_current(app, head, shell.parent_node_id)?)
+}
+
+fn remove_its_note(app: &App, shell: &Shell) {
+    let head = mode::window_head(&app.store, shell.parent_node_id);
+    if let Err(e) = head.and_then(|head| inbox::remove_notes_not_owed(app, head)) {
+        let (id, why) = (shell.id, e.message);
+        eprintln!("clerse-daemon: the note about command {id} still waits: {why}");
     }
 }
 
@@ -268,6 +344,55 @@ impl Drop for Running {
 }
 
 fn tell_of(app: &App, shell: Shell) {
+    app.quiet.tell_with(Runs::Command(shell.id), |quiet_since| {
+        emit(
+            app,
+            Shell {
+                quiet_since,
+                ..shell
+            },
+        );
+    });
+}
+
+pub(crate) fn tell_quiet(app: &App, id: ShellId, quiet_since: Option<i64>) {
+    match app.store.shell(id) {
+        Ok(Some(shell)) => emit(
+            app,
+            Shell {
+                quiet_since,
+                ..shell
+            },
+        ),
+        Ok(None) => {}
+        Err(e) => eprintln!("clerse-daemon: could not read background shell {id}: {e}"),
+    }
+}
+
+pub(crate) fn silence_in_words(
+    app: &App,
+    id: ShellId,
+    silence: Silence,
+) -> Result<Option<(NodeId, String)>, RpcError> {
+    let Some(shell) = app.store.shell(id).map_err(internal)? else {
+        return Ok(None);
+    };
+    if (app.store.agent_of_shell(&shell).map_err(internal)?).is_some() {
+        return Ok(None);
+    }
+    let name = match shell.title.is_empty() {
+        true => &shell.command,
+        false => &shell.title,
+    };
+    let (name, minutes) = (spawned::in_quotes(name, MAX_NAME), silence.minutes());
+    let text = format!(
+        "Command {id}{name}, which you left running in the background, still runs and has written \
+         nothing for at least {minutes} minutes."
+    );
+    Ok(Some((shell.parent_node_id, text)))
+}
+
+fn emit(app: &App, shell: Shell) {
     match app.store.agent_of_shell(&shell) {
         Ok(from_agent) => {
             let (project, event) = (shell.project_id, Event::ShellUpdated { shell });
@@ -280,7 +405,7 @@ fn tell_of(app: &App, shell: Shell) {
     }
 }
 
-fn announce(app: &App, id: ShellId, changed: rusqlite::Result<Option<Shell>>) {
+pub(crate) fn announce(app: &App, id: ShellId, changed: rusqlite::Result<Option<Shell>>) {
     match changed {
         Ok(Some(shell)) => tell_of(app, shell),
         Ok(None) => {}
@@ -367,7 +492,7 @@ pub(crate) fn settle(store: &Store, now: i64) -> DbResult<()> {
             tail: tail(shell.id, file.as_deref()),
             waited: false,
         };
-        store.end_shell(shell.id, &end)?;
+        store.end_shell(shell.id, &end, None)?;
     }
     store.untell_waiting()
 }
@@ -401,7 +526,20 @@ fn get(app: &App, id: ShellId) -> Result<Shell, RpcError> {
 pub(crate) fn list(app: &App, node_id: NodeId) -> Result<Vec<Shell>, RpcError> {
     let root = root_of(app, node_id)?;
     let chat = app.store.agents_chat(root).map_err(internal)?;
-    app.store.shells(chat).map_err(internal)
+    let shells = app.store.shells(chat).map_err(internal)?;
+    Ok(with_silence(app, shells))
+}
+
+pub(crate) fn running(app: &App) -> Result<Vec<Shell>, RpcError> {
+    let shells = app.store.running_shells().map_err(internal)?;
+    Ok(with_silence(app, shells))
+}
+
+fn with_silence(app: &App, mut shells: Vec<Shell>) -> Vec<Shell> {
+    for shell in &mut shells {
+        shell.quiet_since = app.quiet.since(Runs::Command(shell.id));
+    }
+    shells
 }
 
 pub(crate) async fn stop(app: &App, id: ShellId) -> Result<(), RpcError> {
@@ -424,14 +562,18 @@ pub(crate) async fn stop(app: &App, id: ShellId) -> Result<(), RpcError> {
 }
 
 pub(crate) fn tell(app: &Arc<App>, id: ShellId) -> Result<Shell, RpcError> {
-    let Some(shell) = app.store.tell_shell(id).map_err(internal)? else {
-        return Err(bad_request(match get(app, id)? {
-            shell if shell.told => "it was told already",
-            shell if shell.status == ShellStatus::Running => "it is still running",
-            _ => "it did not end by itself",
-        }));
-    };
-    tell_of(app, shell);
+    {
+        let _order = app.clear_changes();
+        let Some(shell) = app.store.tell_shell(id).map_err(internal)? else {
+            return Err(bad_request(match get(app, id)? {
+                shell if shell.told => "it was told already",
+                shell if shell.status == ShellStatus::Running => "it is still running",
+                _ => "it did not end by itself",
+            }));
+        };
+        remove_its_note(app, &shell);
+        tell_of(app, shell);
+    }
     tell_now(app, id)?;
     get(app, id)
 }
@@ -457,10 +599,11 @@ pub(crate) fn untell(
     only: Option<ShellId>,
 ) -> Result<(), RpcError> {
     let waiting = || app.store.shells_to_tell().map_err(internal);
-    if waiting()?.is_empty() {
+    if waiting()?.is_empty() && chats_owed_a_note(app)?.is_empty() {
         return Ok(());
     }
     let _one = (app.shells.telling.lock()).unwrap_or_else(std::sync::PoisonError::into_inner);
+    let _order = app.clear_changes();
     let window = |id| mode::window_head(&app.store, id);
     let head = node_id.map(window).transpose()?;
     for id in waiting()? {
@@ -471,7 +614,26 @@ pub(crate) fn untell(
             tell_of(app, shell);
         }
     }
+    for chat in chats_owed_a_note(app)? {
+        if head.is_none_or(|head| head == chat) {
+            inbox::remove_notes(app, chat, |about| match about {
+                About::CommandDone(id) => only.is_none_or(|o| o == *id),
+                About::HelperDone(_) | About::Quiet(..) | About::SameFolder(..) => false,
+            })?;
+        }
+    }
     Ok(())
+}
+
+fn chats_owed_a_note(app: &App) -> Result<Vec<NodeId>, RpcError> {
+    let mut owed = vec![];
+    for chat in app.store.windows_with_messages().map_err(internal)? {
+        let notes = app.store.waiting_notes(chat).map_err(internal)?;
+        if (notes.iter()).any(|(_, about)| matches!(about, About::CommandDone(_))) {
+            owed.push(chat);
+        }
+    }
+    Ok(owed)
 }
 
 fn start_turn(app: &Arc<App>, id: ShellId) -> Result<TurnStarted, RpcError> {
@@ -523,7 +685,7 @@ fn report(shell: &Shell, output: Option<&str>) -> String {
     };
     format!(
         "[Written by Clerse, not by the user: a command you left running in the background has \
-         ended, and the user wants you to know.]\n\nCommand: {}\nResult: {how}\n\n{said}",
+         ended.]\n\nCommand: {}\nResult: {how}\n\n{said}",
         shell.command
     )
 }
@@ -829,7 +991,7 @@ mod tests {
         let file = dir.path().join("b1.output");
         std::fs::write(&file, "half").unwrap();
         app.store.set_shell_output(kept, &file).unwrap();
-        app.store.end_shell(id, &finished()).unwrap();
+        app.store.end_shell(id, &finished(), None).unwrap();
         app.store.tell_shell(id).unwrap().expect("it can be told");
         settle(&app.store, now_ms()).unwrap();
         let shells = list(&app, reply).unwrap();
@@ -851,7 +1013,7 @@ mod tests {
         let mut running = Running::new(&app, 1);
         start(&mut running, "b1", reply);
         let id = list(&app, reply).unwrap()[0].id;
-        app.store.end_shell(id, &finished()).unwrap();
+        app.store.end_shell(id, &finished(), None).unwrap();
         let (have_it, twice) = (AtomicUsize::new(0), AtomicUsize::new(0));
         let ask = || {
             for _ in 0..500 {
@@ -880,7 +1042,7 @@ mod tests {
         let project = app.store.list_projects().unwrap().remove(0);
         let home = (app.store).update_project(project.id, None, None, None, Some(&project.path));
         home.unwrap().unwrap();
-        app.store.end_shell(id, &finished()).unwrap();
+        app.store.end_shell(id, &finished(), None).unwrap();
         app.store.tell_shell(id).unwrap().expect("it can be told");
         start_turn(&app, id).unwrap();
         settle(&app.store, now_ms()).unwrap();
@@ -908,7 +1070,7 @@ mod tests {
             let node = (app.store).insert_node(project.id, Some(last), role, done, of_the_terminal);
             last = node.unwrap().id;
         }
-        app.store.end_shell(id, &finished()).unwrap();
+        app.store.end_shell(id, &finished(), None).unwrap();
         app.store.tell_shell(id).unwrap().expect("it can be told");
         let report = start_turn(&app, id).unwrap().user_node;
         assert_eq!(report.parent_id, Some(last));
@@ -937,7 +1099,7 @@ mod tests {
         let mut running = Running::new(&app, 1);
         start(&mut running, "b1", reply);
         let id = list(&app, reply).unwrap()[0].id;
-        app.store.end_shell(id, &finished()).unwrap();
+        app.store.end_shell(id, &finished(), None).unwrap();
         app.store.tell_shell(id).unwrap().expect("it can be told");
         crate::log::take_said();
         turn_over(&app);
@@ -948,6 +1110,163 @@ mod tests {
             panic!("{said:?}")
         };
         assert!(line.contains("could not read the shells to tell"), "{line}");
+    }
+
+    fn ends(running: &mut Running, task: &str, status: ShellStatus, reply: NodeId) {
+        let end = BackgroundLine::Ended {
+            task: task.into(),
+            status,
+            exit_code: Some(0),
+            output: None,
+        };
+        running.on_line(end, reply, &[], false);
+    }
+
+    fn waits(app: &App, head: NodeId) -> Vec<About> {
+        let notes = app.store.waiting_notes(head).unwrap();
+        notes.into_iter().map(|(_, about)| about).collect()
+    }
+
+    #[tokio::test]
+    async fn a_note_goes_when_the_chat_hears_of_the_command_another_way() {
+        for by_a_click in [false, true] {
+            let (_dir, app, root, reply) = chat();
+            let mut running = Running::new(&app, 1);
+            for task in ["b1", "b2"] {
+                start(&mut running, task, reply);
+                ends(&mut running, task, ShellStatus::Done, reply);
+            }
+            let [heard, other] = [0, 1].map(|i| list(&app, reply).unwrap()[i].id);
+            assert_eq!(waits(&app, root), [heard, other].map(About::CommandDone));
+            let (id, _) = app.store.waiting_notes(root).unwrap()[0];
+            let taken = crate::data::store::Taken {
+                head: root,
+                id,
+                along: vec![],
+                counts: crate::data::store::Count::OneMore,
+            };
+            assert!(inbox::may_go(&app, &taken).unwrap());
+            let _its_turn_begins = app.claim_turn(Some(root), 1).unwrap();
+            if by_a_click {
+                assert!(tell(&app, heard).unwrap().told);
+            } else {
+                let task = "b1".to_owned();
+                running.on_line(BackgroundLine::Told { task }, reply, &[], true);
+                assert!(get(&app, heard).unwrap().told);
+            }
+            assert_eq!(waits(&app, root), [About::CommandDone(other)]);
+            let sent = crate::execution::start::start_message_turn(&app, taken.clone());
+            assert!(sent.is_err() && !inbox::may_go(&app, &taken).unwrap());
+            assert_eq!(app.store.chat_inbox(root).unwrap().paused, None);
+        }
+    }
+
+    #[tokio::test]
+    async fn a_command_the_user_stopped_is_not_told_even_if_it_ended_well() {
+        let (_dir, app, root, reply) = chat();
+        let mut running = Running::new(&app, 1);
+        start(&mut running, "b1", reply);
+        let id = list(&app, reply).unwrap()[0].id;
+        let driver = async {
+            running.stop_asked().await;
+            ends(&mut running, "b1", ShellStatus::Done, reply);
+        };
+        let (stopped, ()) = tokio::join!(stop(&app, id), driver);
+        assert_eq!(stopped, Ok(()));
+        assert_eq!(get(&app, id).unwrap().status, ShellStatus::Done);
+        assert_eq!(waits(&app, root), []);
+
+        start(&mut running, "b2", reply);
+        let id = list(&app, reply).unwrap()[1].id;
+        let driver = async {
+            let (task, why) = (running.stop_asked().await, "it cannot".to_owned());
+            running.on_line(BackgroundLine::NotEnded { task, why }, reply, &[], false);
+            ends(&mut running, "b2", ShellStatus::Done, reply);
+        };
+        let (stopped, ()) = tokio::join!(stop(&app, id), driver);
+        assert!(stopped.is_err());
+        assert_eq!(waits(&app, root), [About::CommandDone(id)], "by itself");
+    }
+
+    #[test]
+    fn only_a_command_that_ended_by_itself_in_the_chat_as_it_stands_is_told() {
+        let (_dir, app, root, reply) = chat();
+        let ended = |status: ShellStatus, reply: NodeId| {
+            let mut running = Running::new(&app, 1);
+            let before = list(&app, reply).unwrap().len();
+            let task = format!("b{before}");
+            start(&mut running, &task, reply);
+            assert_eq!(list(&app, reply).unwrap().len(), before + 1);
+            ends(&mut running, &task, status, reply);
+            waits(&app, root).len()
+        };
+        for (status, notes) in [
+            (ShellStatus::Stopped, 0),
+            (ShellStatus::Unknown, 0),
+            (ShellStatus::Done, 1),
+            (ShellStatus::Failed, 2),
+        ] {
+            assert_eq!(ended(status, reply), notes, "{status:?}");
+        }
+        let project = app.store.get_node(reply).unwrap().unwrap().project_id;
+        let helper = clerse_protocol::Agent {
+            account_id: Some(1),
+            ..clerse_protocol::Agent::started(project, reply, "toolu_h", 1)
+        };
+        let none = NodeContent::default;
+        let (_, task, its_reply) = app.store.insert_agent(&helper, none(), none()).unwrap();
+        assert_eq!(ended(ShellStatus::Done, its_reply.id), 2, "a helper's own");
+        assert_eq!(waits(&app, task.id), []);
+        let content = NodeContent {
+            session_epoch: 1,
+            ..none()
+        };
+        let after_a_clear =
+            (app.store).insert_node(project, Some(reply), Role::User, NodeStatus::Done, content);
+        after_a_clear.unwrap();
+        for status in [ShellStatus::Done, ShellStatus::Failed] {
+            assert_eq!(app.store.window_epoch(root).unwrap(), 1);
+            assert_eq!(ended(status, reply), 2, "of the session before");
+        }
+    }
+
+    #[tokio::test]
+    async fn a_stop_takes_back_the_notes_of_its_chat_and_leaves_the_click() {
+        let (_dir, app, root, reply) = chat();
+        let mut running = Running::new(&app, 1);
+        for task in ["b1", "b2"] {
+            start(&mut running, task, reply);
+            ends(&mut running, task, ShellStatus::Failed, reply);
+        }
+        let [one, two] = [0, 1].map(|i| list(&app, reply).unwrap()[i].id);
+        let project = app.store.list_projects().unwrap()[0].id;
+        let (user, done) = (Role::User, NodeStatus::Done);
+        let other = (app.store).insert_node(project, None, user, done, NodeContent::default());
+        untell(&app, Some(other.unwrap().id), None).unwrap();
+        assert_eq!(waits(&app, root), [one, two].map(About::CommandDone));
+        untell(&app, Some(reply), Some(one)).unwrap();
+        assert_eq!(waits(&app, root), [About::CommandDone(two)]);
+        untell(&app, None, None).unwrap();
+        assert_eq!(waits(&app, root), []);
+        let _busy = app.claim_turn(Some(root), 1).unwrap();
+        for id in [one, two] {
+            assert!(!get(&app, id).unwrap().told);
+            assert!(tell(&app, id).unwrap().told);
+        }
+    }
+
+    #[test]
+    fn an_end_is_kept_when_its_note_cannot_be() {
+        let (_dir, app, root, reply) = chat();
+        let mut running = Running::new(&app, 1);
+        start(&mut running, "b1", reply);
+        app.store.hide_table("messages", true);
+        let id = list(&app, reply).unwrap()[0].id;
+        let note = NewMessage::note(root, About::CommandDone(id), "done");
+        let ended = app.store.end_shell(id, &finished(), Some(&note));
+        assert_eq!(ended.unwrap().unwrap().status, ShellStatus::Done);
+        app.store.hide_table("messages", false);
+        assert_eq!(waits(&app, root), []);
     }
 
     #[tokio::test]

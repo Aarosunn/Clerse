@@ -28,9 +28,12 @@ mod wire;
 
 pub(crate) use chat::AcpSession;
 
+pub(crate) const COMMAND_FOLDER: [&str; 3] = ["cwd", "Cwd", "working_directory"];
+
 pub(crate) fn capabilities() -> Capabilities {
     Capabilities {
         modes: vec![PermissionMode::Auto],
+        agents: true,
         ..Capabilities::default()
     }
 }

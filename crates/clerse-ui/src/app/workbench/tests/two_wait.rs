@@ -189,6 +189,51 @@ fn a_card_out_of_sight_is_shown_before_a_key_answers_it(cx: &mut TestAppContext)
 }
 
 #[gpui::test]
+fn a_card_behind_a_large_name_is_shown_before_a_key_answers_it(cx: &mut TestAppContext) {
+    let (wb, cx) = three_windows(cx);
+    super::plus::stand(&wb, cx, &[(1, 0), (7, 1)]);
+    select(&wb, cx, 1);
+    click_on(cx, "minimap-open");
+    pause(&wb, cx);
+    let goes_far = |cx: &mut VisualTestContext, by_hand: Option<f32>| match by_hand {
+        None => click_on(cx, "see-all"),
+        Some(zoom) => wb.update(cx, |t, cx| t.set_zoom(zoom, gpui::point(1200., 700.), cx)),
+    };
+    let view =
+        |cx: &mut VisualTestContext| wb.read_with(cx, |t, _| (t.drawn_camera().zoom, t.sees_all()));
+    goes_far(cx, None);
+    comes(&wb, cx, at("r", 2));
+    for (by_hand, key) in [
+        (None, "y"),
+        (None, "a"),
+        (None, "n"),
+        (Some(0.2), "y"),
+        (Some(0.3), "a"),
+        (Some(0.37), "y"),
+    ] {
+        pause(&wb, cx);
+        if view(cx).0 >= 0.4 {
+            goes_far(cx, by_hand);
+            pause(&wb, cx);
+        }
+        let (zoom, all) = view(cx);
+        assert!(
+            zoom < 0.4 && all == by_hand.is_none(),
+            "{by_hand:?}: {zoom}"
+        );
+        cx.simulate_keystrokes(key);
+        assert_eq!(responses(&sent(&wb, cx)), [], "{key} at {zoom}");
+        let said = status(&wb, cx);
+        assert!(said.contains("out of sight"), "{key} at {zoom}: {said}");
+        pause(&wb, cx);
+        let (near, all) = view(cx);
+        assert!(near >= 0.4 && !all, "{key} at {zoom}: {near}");
+    }
+    cx.simulate_keystrokes("y");
+    assert_eq!(responses(&sent(&wb, cx)), to("r", Decision::Allow));
+}
+
+#[gpui::test]
 fn clicks_in_turns_on_two_questions_stay_apart(cx: &mut TestAppContext) {
     let (wb, cx) = three_windows(cx);
     comes(&wb, cx, question("p", 2));
@@ -443,6 +488,189 @@ fn a_sentence_typed_beside_the_chat_that_waits_answers_nothing(cx: &mut TestAppC
         let (wb, cx) = waits_beside(cx);
         types(cx, sentence);
         only_a_pause_gives_the_card_its_keys(&wb, cx);
+    }
+}
+
+fn writes(cx: &mut VisualTestContext, text: &str) {
+    for c in text.chars() {
+        cx.executor().advance_clock(Duration::from_millis(120));
+        cx.simulate_keystrokes(&match c {
+            ' ' => "space".to_string(),
+            '\n' => "enter".to_string(),
+            c => c.to_string(),
+        });
+        draw(cx);
+    }
+}
+
+fn no_box_has_a_letter(wb: &Entity<Workbench>, cx: &mut VisualTestContext, typed: &str) {
+    let (box_open, words) = cx.update(|w, cx| {
+        let t = wb.read(cx);
+        let mut words: Vec<String> = t.drafts.values().map(|m| m.text.clone()).collect();
+        words.push(t.input.read(cx).text().to_string());
+        words.retain(|w| !w.is_empty());
+        (t.input.read(cx).focus.is_focused(w), words)
+    });
+    assert_eq!(words, Vec::<String>::new(), "{typed:?}");
+    assert!(!box_open, "{typed:?}: the caret is in no box");
+    let calls = sent_all(wb, cx);
+    let message = |c: &&Call| matches!(c, Call::TurnSend { .. });
+    assert_eq!(calls.iter().find(message), None, "{typed:?}");
+    assert_eq!(responses(&calls), [], "{typed:?}");
+}
+
+#[gpui::test]
+fn no_i_of_a_sentence_opens_the_box_of_the_chat_that_waits(cx: &mut TestAppContext) {
+    let (wb, cx) = waits_beside(cx);
+    writes(cx, "try it again\n");
+    no_box_has_a_letter(&wb, cx, "try it again");
+    only_a_pause_gives_the_card_its_keys(&wb, cx);
+}
+
+#[gpui::test]
+fn no_i_or_enter_in_the_middle_of_the_words_opens_the_box(cx: &mut TestAppContext) {
+    for typed in ["save this file\n", "send\nthen wait\n", "will do", "go\non"] {
+        let (wb, cx) = waits_beside(cx);
+        writes(cx, typed);
+        no_box_has_a_letter(&wb, cx, typed);
+    }
+}
+
+#[gpui::test]
+fn no_i_opens_the_box_when_another_card_comes_to_the_front_meanwhile(cx: &mut TestAppContext) {
+    for hangs in [Duration::ZERO, Duration::from_secs(1)] {
+        let (wb, cx) = waits_beside(cx);
+        comes(&wb, cx, at("next", 2));
+        writes(cx, "try");
+        cx.dispatcher.scheduler().clock().advance(hangs);
+        resolved(&wb, cx, "old", true);
+        draw(cx);
+        assert_eq!(active(&wb, cx), ["next"]);
+        cx.simulate_keystrokes("i");
+        writes(cx, "t again\n");
+        no_box_has_a_letter(&wb, cx, "try it again");
+    }
+}
+
+#[gpui::test]
+fn no_i_or_enter_opens_the_box_after_the_key_that_goes_to_the_waiting_chat(
+    cx: &mut TestAppContext,
+) {
+    for typed in ["hi\n", "hi\nthere\n", "if so\n", "\nit works\n", "\n\nso\n"] {
+        let (wb, cx) = waits_beside(cx);
+        writes(cx, typed);
+        assert_eq!(selected(&wb, cx), Some(1), "{typed:?}");
+        no_box_has_a_letter(&wb, cx, typed);
+    }
+}
+
+#[gpui::test]
+fn no_enter_opens_the_box_after_an_i_that_is_held(cx: &mut TestAppContext) {
+    for goes_there in ["i", "enter"] {
+        let (wb, cx) = waits_beside(cx);
+        cx.simulate_keystrokes(goes_there);
+        draw(cx);
+        cx.simulate_event(gpui::KeyDownEvent {
+            keystroke: gpui::Keystroke::parse("i").unwrap(),
+            is_held: true,
+            prefer_character_input: false,
+        });
+        writes(cx, "\nso\n");
+        no_box_has_a_letter(&wb, cx, goes_there);
+    }
+}
+
+#[derive(Clone, Copy, Debug)]
+enum NotReady {
+    OutOfSight,
+    Moves,
+    Folded,
+}
+
+#[gpui::test]
+fn no_i_opens_the_box_after_a_letter_that_only_shows_the_card(cx: &mut TestAppContext) {
+    use NotReady::*;
+    for (card, typed) in [
+        (OutOfSight, "will do\n"),
+        (OutOfSight, "nice work\n"),
+        (OutOfSight, "right, do it\n"),
+        (OutOfSight, "time to go\n"),
+        (OutOfSight, "kill it\n"),
+        (Moves, "will do\n"),
+        (Moves, "right, do it\n"),
+        (Folded, "nice work\n"),
+        (Folded, "did it\n"),
+    ] {
+        let (wb, cx) = waits_beside(cx);
+        select(&wb, cx, 1);
+        pause(&wb, cx);
+        wb.update(cx, |t, cx| {
+            match card {
+                OutOfSight => {
+                    t.camera_auto = false;
+                    t.camera.pan.x -= 5000.;
+                }
+                Moves => t.zooming = Some(gpui::Task::ready(())),
+                Folded => {
+                    let l = t.live_mut().unwrap();
+                    l.ui.folded_chats.insert(1);
+                    l.dirty = true;
+                }
+            }
+            cx.notify();
+        });
+        pause(&wb, cx);
+        writes(cx, typed);
+        no_box_has_a_letter(&wb, cx, &format!("{card:?} {typed}"));
+    }
+}
+
+fn opens_the_box(wb: &Entity<Workbench>, cx: &mut VisualTestContext, key: &str, why: &str) {
+    cx.simulate_keystrokes(key);
+    draw(cx);
+    writes(cx, "it is");
+    let text = wb.read_with(cx, |t, cx| t.input.read(cx).text().to_string());
+    assert_eq!(text, "it is", "{key}, {why}");
+    assert_eq!(selected(wb, cx), Some(1), "{key}, {why}");
+    assert_eq!(responses(&sent(wb, cx)), [], "{key}, {why}");
+}
+
+#[gpui::test]
+fn i_and_enter_open_the_box_when_nothing_was_typed_before(cx: &mut TestAppContext) {
+    for key in ["i", "enter"] {
+        let (wb, cx) = three_windows(cx);
+        select(&wb, cx, 1);
+        comes(&wb, cx, at("old", 2));
+        opens_the_box(&wb, cx, key, "the first key");
+
+        let (wb, cx) = waits_beside(cx);
+        select(&wb, cx, 1);
+        opens_the_box(&wb, cx, key, "after a click");
+
+        let (wb, cx) = waits_beside(cx);
+        select(&wb, cx, 1);
+        cx.simulate_keystrokes("shift-left ctrl-shift-y left");
+        opens_the_box(&wb, cx, key, "after keys that type nothing");
+
+        let (wb, cx) = waits_beside(cx);
+        writes(cx, "try");
+        cx.executor().advance_clock(PAUSE);
+        opens_the_box(&wb, cx, key, "after a pause");
+
+        let (wb, cx) = waits_beside(cx);
+        writes(cx, "try");
+        let head = super::windows::head_of(cx, 1).center();
+        click(cx, head);
+        draw(cx);
+        opens_the_box(&wb, cx, key, "after letters and a click");
+
+        let (wb, cx) = waits_beside(cx);
+        select(&wb, cx, 1);
+        cx.simulate_keystrokes("i");
+        writes(cx, "wait");
+        wb.update(cx, |t, cx| t.input.update(cx, |i, _| i.fill(String::new())));
+        cx.simulate_keystrokes("escape");
+        opens_the_box(&wb, cx, key, "after letters in the box");
     }
 }
 

@@ -62,12 +62,29 @@ fn ask<'a>(title: &'a str, command: &'a str, preview: Option<AnyElement>) -> Per
     PermAsk {
         title,
         command,
-        whole: false,
+        asked: None,
+        on_part: None,
+        place: CommandPlace::Beside,
         time_left: "41 s left",
         soon: false,
         preview,
         agent: AgentLook::Claude,
         room: None,
+    }
+}
+
+fn sample_opening() -> PermOpening {
+    let row = |label, place: &str| PermOpeningRow {
+        label,
+        place: s(place),
+        is_path: true,
+    };
+    PermOpening {
+        rows: vec![row("Folder", "/srv/shop"), row("Repo", "/srv/designs")],
+        says: vec![
+            "Starts at once, in Auto mode".into(),
+            "Uses the quota of \u{201c}Claude\u{201d}".into(),
+        ],
     }
 }
 
@@ -145,15 +162,27 @@ fn selected_body() -> Div {
             None,
         )))
         .child(perm_card(PermAsk {
-            whole: true,
+            place: CommandPlace::Below,
             ..ask(
                 "Codex wants to run",
                 "/usr/bin/zsh -lc 'cargo build --release && cp target/release/clerse ~/bin/'",
-                Some(perm_facts(vec!["in the folder /srv/data".into()], vec![]).into_any_element()),
+                Some(
+                    perm_facts(None, vec!["in the folder /srv/data".into()], vec![])
+                        .into_any_element(),
+                ),
+            )
+        }))
+        .child(perm_card(PermAsk {
+            place: CommandPlace::Quote,
+            ..ask(
+                "Claude wants to open a new chat",
+                "\u{201c}Look through the drawings and list what is still missing.\u{201d}",
+                Some(perm_facts(Some(sample_opening()), vec![], vec![]).into_any_element()),
             )
         }))
         .child(folder_card(
-                "This folder has its own Claude settings",
+            "api has its own Claude settings",
+            "~/code/api",
             [
                 ("Hook Stop \u{b7} .claude/settings.json".into(), vec!["make lint".into()]),
                 ("Sets variables \u{b7} .claude/settings.json".into(), vec!["RUST_LOG=debug".into(), "PORT=8080".into()]),
@@ -172,6 +201,7 @@ fn selected_body() -> Div {
             "2 files",
             Some(
                 perm_facts(
+                    None,
                     vec!["also opens /srv/data for writing".into()],
                     vec![
                         perm_file("src/settings.rs", None, Some((2, 1)), None),
@@ -215,7 +245,7 @@ fn selected_body() -> Div {
                 quiet: false,
                 busy: false,
                 turn: false,
-                agents: 0,
+                agents: Default::default(),
                 status: None,
                 branch: "main".into(),
                 mode: "normal".into(),
@@ -250,6 +280,26 @@ fn branch_body(content: Vec<AnyElement>, placeholder: &str) -> Div {
                     AgentLook::Claude,
                 )),
         )
+}
+
+fn rail_chats() -> Vec<RailChat> {
+    use DotState::{None, Running, Waiting};
+    [
+        (1, None, "Stay signed in"),
+        (2, Running, "Faster search"),
+        (3, None, "New landing page"),
+        (4, Waiting, "Offline mode"),
+        (5, None, "Fix the docs"),
+    ]
+    .map(|(number, dot, name)| RailChat {
+        id: number.into(),
+        number,
+        here: number == 1,
+        dot,
+        name: name.into(),
+        repo: "projectexample".into(),
+    })
+    .to_vec()
 }
 
 fn legend_row(state: DotState, word: &str) -> Div {
@@ -449,15 +499,16 @@ fn canvas_page() -> impl IntoElement {
         ],
     )
     .on_canvas(world)
-    .overlay(rail(Some(1)))
+    .overlay(rail(Some(1)).chats(rail_chats()))
     .overlay(popout((573., 12., 500., 50.)).child(crumb("clerse", "Permission timeouts", "main")))
     .overlay(popout((673., 934., 300., 54.)).child(bottom_bar(std::rc::Rc::new(72.into()))))
     .overlay(
         popout((1350., 850., 212., 22.))
             .justify_between()
-            .child(minimap_header_on(false, None).w_full()),
+            .child(minimap_header_on(false, None, None).w_full()),
     )
-    .overlay(minimap_marks(marks, (1390., 884., 90., 58.)))
+    .overlay(minimap_marks(marks))
+    .overlay(minimap_view((1390., 884., 90., 58.)))
     .overlay(
         at((1090., 30., 300., 16.)).child(caption("canvas family: rail, popouts, windows, lines")),
     )

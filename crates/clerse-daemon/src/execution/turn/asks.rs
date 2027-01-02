@@ -6,7 +6,7 @@ use crate::drivers::event::{Ask, AskId};
 use crate::execution::reply;
 use crate::features::spawned::Spawned;
 use crate::features::{agent_tools, new_chats, send_message, spawned};
-use clerse_protocol::{PermissionOutcome, ToolPermission};
+use clerse_protocol::{ChatOpening, NodeId, PermissionOutcome, ToolPermission};
 use serde_json::Value;
 
 impl Turn {
@@ -23,7 +23,17 @@ impl Turn {
     }
 
     pub(super) fn yes_not_said(&mut self, ask: AskId, told_no: bool, why: &str) {
-        match self.asks.yes_not_said(ask, told_no, why) {
+        let settled = self.asks.yes_not_said(ask, told_no, why);
+        self.settled_again(settled);
+    }
+
+    pub(super) fn phone_answered(&mut self, ask: AskId) {
+        let settled = self.asks.phone_answered(ask);
+        self.settled_again(settled);
+    }
+
+    fn settled_again(&mut self, settled: Option<(NodeId, PermUpdate)>) {
+        match settled {
             Some((node, update)) if node == self.node.id => self.apply_permission(update),
             Some((node, update)) if !self.agents.answer_tool(&self.app, &update) => {
                 reply::answer_late(&self.app, node, &update);
@@ -37,7 +47,15 @@ impl Turn {
         if spawned.is_some_and(|agent| agent.other_cli) {
             a.without_rules();
         }
-        self.ask_of_ours(&mut a);
+        let tool = agent_tools::acting(&a.tool);
+        let opens = if agent_tools::says_nothing_is_done(&mut a, tool) {
+            if tool != Some(agent_tools::SEND) {
+                a.without_rules();
+            }
+            None
+        } else {
+            self.ask_of_ours(&mut a)
+        };
         if let Some(tid) = &a.tool_id
             && !reply::ask_tool(&self.app, &mut self.node, tid)
             && !self.agents.ask_tool(&self.app, tid)
@@ -49,12 +67,13 @@ impl Turn {
             .or_else(|| Some((spawned?.id(), false)));
         let ask = permissions::Ask {
             started_by: spawned.map(Spawned::started_by),
+            opens,
             ..permissions::Ask::new(a, self.setup.cli.driver, self.mode, agent)
         };
         self.asks.ask(self.project_id, self.node.id, ask);
     }
 
-    fn ask_of_ours(&self, a: &mut Ask) {
+    fn ask_of_ours(&self, a: &mut Ask) -> Option<ChatOpening> {
         let shown = agent_tools::acting(&a.tool).map(|tool| (tool, a.input.clone()));
         let mut about = shown.clone();
         let starts = |about: Option<&(&str, Value)>| match about {
@@ -69,7 +88,9 @@ impl Turn {
                     if about.is_none() {
                         // Codex can ask about a call without its input (approvals: dev/fixtures/codex).
                         about = calls.said(call);
-                        let said = about.iter();
+                        let said = about
+                            .iter()
+                            .filter(|(tool, _)| !agent_tools::opens_a_chat(tool));
                         (a.details)
                             .extend(said.map(|(_, s)| format!("it is about this call: {s}")));
                     }
@@ -84,25 +105,31 @@ impl Turn {
             Some((agent_tools::SPAWN, input)) => {
                 a.without_rules();
                 (a.details).extend(spawned::start_says(&self.app, &self.setup, &input));
+                None
             }
             Some((agent_tools::SEND, input)) => {
                 (a.details).push(send_message::goes_to(&self.app, self.node.id, &input));
+                None
             }
             Some((agent_tools::OPEN, input)) => {
                 a.without_rules();
                 let place = new_chats::place(&self.app, self.node.id, &input);
-                let says = new_chats::opens(&self.app, self.node.id, &self.setup, &input, &place);
-                a.details.extend(says);
+                let (opening, asks) =
+                    new_chats::opens(&self.app, self.node.id, &self.setup, &input, &place);
+                a.details.extend(asks);
                 if let (Some(calls), Some(call)) = (&self.calls, &a.tool_id) {
                     calls.asked_to_open(call, place.ok());
                 }
+                Some(opening)
             }
-            Some((_, input)) => {
+            Some((agent_tools::BRANCH, input)) => {
                 a.without_rules();
-                let says = new_chats::branches(&self.app, self.node.id, &self.setup, &input);
-                a.details.extend(says);
+                let (opening, asks) =
+                    new_chats::branches(&self.app, self.node.id, &self.setup, &input);
+                a.details.extend(asks);
+                Some(opening)
             }
-            None => {}
+            _ => None,
         }
     }
 

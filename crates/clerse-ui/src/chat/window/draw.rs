@@ -69,6 +69,7 @@ impl ThreadWindow {
             &self.win,
             rows::Beside {
                 nodes: self.key_nodes(),
+                lasting: self.lasting_nodes(),
                 metas: &self.reply_meta,
                 times: &self.turn_times,
             },
@@ -78,6 +79,8 @@ impl ThreadWindow {
             return;
         }
         self.hover.retain(self.rows.ids());
+        (self.sent_texts).retain(|row, _| self.rows.ids().contains(row));
+        (self.formula_clicks.borrow_mut()).retain(|row, _| self.rows.ids().contains(row));
         let asks = |(id, question): &(String, usize)| {
             rows::items_of(&self.win).iter().any(|it| {
                 matches!(it, Item::Permission(p) if (&p.request_id, &p.question) == (id, question))
@@ -175,11 +178,17 @@ impl ThreadWindow {
         if self.step_reveals() && !self.win.folded {
             window.request_animation_frame();
         }
-        if self.holding() {
+        let tray_moves = self.tray.step(clerse_theme::components::now_ms());
+        let missed_moves = self.missed.step(clerse_theme::components::now_ms());
+        let talk_moves = self.step_talk(cx);
+        if self.holding() || tray_moves || missed_moves || talk_moves || self.changes_move() {
             window.request_animation_frame();
         }
 
         self.follow_tail |= self.at_tail.take();
+        if std::mem::take(&mut self.keeps_place) {
+            cx.defer_in(window, |t, _, _| t.follow_if_at_end());
+        }
         if self.follow_tail && self.first_card().is_none() {
             self.scroll.scroll_to_bottom();
         }
@@ -308,6 +317,7 @@ impl ThreadWindow {
             .folded(w.folded)
             .expanded(self.expanded.is_some())
             .tile(self.tile)
+            .names_copy(matches!(w.body, Body::Copy(_)))
             .clay(w.clay)
             .fixed(id == crate::derive::EMPTY_WIN || look.is_some_and(|l| !l.minimises))
             .on_minimize(self.emit_click(WinEvent::Park(id)))
@@ -393,6 +403,10 @@ impl ThreadWindow {
                 ),
                 self.emit_ring(WinEvent::Mode(id, PillClick(()))),
             );
+        }
+        if let Some(chip) = crate::chat::remote::chip(w, self.modes) {
+            let (see, end) = (WinEvent::Remote(id), WinEvent::RemoteEnd(id));
+            frame = frame.remote(chip, self.emit_ring(see), self.emit_ring(end));
         }
         if !w.side.chips.is_empty() {
             let chips = w.side.chips.iter().map(|c| self.side_chip(c)).collect();

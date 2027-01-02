@@ -1,10 +1,22 @@
 use std::ops::RangeInclusive;
 
+mod agents;
+
 use super::*;
 use crate::derive::{is_old, plain_line, relative_time};
 use crate::state::sentence;
 use clerse_protocol::{AllowRule, Driver, FolderAnswered, FolderChoice, RulesGo, UsageWindow};
 use std::path::Path;
+
+use agents::agents_page;
+pub use agents::{
+    AgentSetting, AgentSettings, agent_setting_answered, agent_setting_changed,
+    agent_setting_refused,
+};
+pub(super) use agents::{
+    AgentsState, LIMIT_LETTERS, enter_limit, finish_limit, on_agents, set_for_agents, type_limit,
+    usual_limit,
+};
 
 pub(super) fn timeout_of(live: &Live) -> u64 {
     live.timeout_secs
@@ -71,6 +83,14 @@ pub(super) fn set_figures(draws: bool) -> Action {
         scope: s("global"),
         key: s("figures"),
         value: json!(draws),
+    })
+}
+
+pub(super) fn set_agent_talk(how: crate::chat::window::AgentTalk) -> Action {
+    Action::Send(Call::SettingsSet {
+        scope: s("global"),
+        key: s(crate::state::AGENT_TALK),
+        value: json!(how.key()),
     })
 }
 
@@ -168,7 +188,7 @@ fn not_linked(live: &Live, project_id: ProjectId) -> Vec<String> {
         return vec![];
     };
     let paths: Vec<&str> = repos.iter().map(|(path, _)| path.as_str()).collect();
-    let names = clerse_theme::components::folder_names(&paths);
+    let names = clerse_protocol::folder_names(&paths);
     (names.iter().zip(repos))
         .map(|(name, (_, why))| format!("No link in {name}: {why}."))
         .collect()
@@ -280,10 +300,12 @@ impl Section {
         match self {
             Section::Daemon => "Daemon",
             Section::Permissions => "Permissions",
+            Section::Agents => "Agents",
             Section::Usage => "Usage",
             Section::Cost => "Cost",
             Section::Replies => "Replies",
             Section::Rules => "Rules",
+            Section::Debug => "Debug",
         }
     }
 
@@ -291,10 +313,12 @@ impl Section {
         match self {
             Section::Daemon => Glyph::Server,
             Section::Permissions => Glyph::Alert,
+            Section::Agents => Glyph::Bot,
             Section::Usage => Glyph::Gauge,
             Section::Cost => Glyph::Coins,
             Section::Replies => Glyph::Message,
             Section::Rules => Glyph::BookOpen,
+            Section::Debug => Glyph::Bug,
         }
     }
 
@@ -326,6 +350,7 @@ pub struct SheetState {
     pub rules_refused: HashMap<ProjectId, String>,
     pub leaving: Option<(AllowRule, usize)>,
     pub usage_shut: HashSet<AccountId>,
+    pub agents: AgentsState,
     pub adding: Option<NewAccount>,
     pub cost_by: CostBy,
 }
@@ -377,6 +402,7 @@ pub fn open_settings(st: &mut MenuState, section: Option<Section>) {
     st.sheet.when = None;
     st.sheet.leaving = None;
     st.sheet.rules_refused.clear();
+    st.sheet.agents.start_over();
     if let Some(s) = section {
         st.sheet.section = s;
     }
@@ -397,6 +423,10 @@ pub(super) fn settings(cx: &Ctx) -> Settings {
         Section::Permissions => (
             s("How long an agent waits, and what it can do without asking."),
             Page::Permissions(Box::new(permissions(live, st))),
+        ),
+        Section::Agents => (
+            s("What agents may do with your chats, and how much of it."),
+            Page::Agents(agents_page(live, st)),
         ),
         Section::Usage => (
             s("Your plan limits, as each provider's CLI reports them."),
@@ -428,6 +458,10 @@ pub(super) fn settings(cx: &Ctx) -> Settings {
         Section::Rules => (
             s("Where each project keeps the rules its agents write."),
             Page::Rules(rules_page(cx)),
+        ),
+        Section::Debug => (
+            s("Looks to try, until one of them stays."),
+            Page::Debug(live.agent_talk.unwrap_or_default()),
         ),
     };
     Settings {
@@ -1204,7 +1238,12 @@ pub(super) fn settings_key(st: &mut MenuState, live: &Live, key: &str) -> Option
         SheetZone::Page => match st.sheet.section {
             Section::Usage => usage_key(st, live, key),
             Section::Permissions => permissions_key(st, live, key, armed),
-            Section::Daemon | Section::Cost | Section::Replies | Section::Rules => None,
+            Section::Daemon
+            | Section::Agents
+            | Section::Cost
+            | Section::Replies
+            | Section::Rules
+            | Section::Debug => None,
         },
     }
 }

@@ -429,7 +429,7 @@ impl NoteEditor {
         match self.field.map(|f| f.enter) {
             Some(Enter::Send) => self.submit_now(cx),
             Some(Enter::Save) => cx.emit(NoteEvent::Submitted),
-            None => self.new_line(cx),
+            Some(Enter::Line) | None => self.new_line(cx),
         }
     }
     fn newline(&mut self, _: &NewLine, _: &mut Window, cx: &mut Context<Self>) {
@@ -694,7 +694,7 @@ impl Render for NoteEditor {
                 .whitespace_normal(),
         };
         let context = match self.field.map(|f| f.enter) {
-            Some(Enter::Save) => "TextInput NoteEditor NoteField",
+            Some(Enter::Save | Enter::Line) => "TextInput NoteEditor NoteField",
             _ => "TextInput NoteEditor",
         };
         let editor = lines

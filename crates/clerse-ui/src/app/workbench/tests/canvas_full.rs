@@ -237,7 +237,7 @@ fn every_kept_view_goes_along_with_the_open_chat(cx: &mut TestAppContext) {
         });
         t.keep_side_view();
         t.left_slide = t.side_view;
-        t.go_along(-100.);
+        t.go_along((0., -100.));
         assert_eq!((t.camera.pan, t.camera.zoom), (point(7., 60.), 0.5));
         assert_eq!(t.key_pan.goal, Some((3., 90.)));
         let glide = t.glide.unwrap();
@@ -253,7 +253,7 @@ fn every_kept_view_goes_along_with_the_open_chat(cx: &mut TestAppContext) {
             arriving: true,
         });
         let glide = t.glide;
-        t.go_along(-100.);
+        t.go_along((0., -100.));
         assert_eq!(t.expanded.unwrap().camera, cam(60., 0.5));
         assert_eq!((t.camera.pan, t.glide), (point(7., 60.), glide));
     });
@@ -334,6 +334,40 @@ fn full_canvas_under_new_chat_with_a_typed_draft(cx: &mut TestAppContext) {
     check_full_canvas_under_new_chat(cx, "Keep these words");
 }
 
+#[gpui::test]
+fn news_of_two_lines_stands_under_the_box_of_a_new_chat_one_under_the_other(
+    cx: &mut TestAppContext,
+) {
+    super::zoom_places::with_fonts(cx);
+    let (wb, cx) = open_new_chat(cx);
+    wb.update(cx, |t, _| {
+        let l = t.live_mut().unwrap();
+        l.ui.new_chat_size = None;
+        l.dirty = true;
+    });
+    draw(cx);
+    let the_box = place(cx, "composer-box");
+    let [wiped, left] = ["chat wiped", "\"Chat 3\" left the canvas"];
+    let mut says = |words: String| {
+        let news = clerse_theme::components::Tone::News;
+        let window = wb.read_with(cx, |t, _| t.windows.values().next().unwrap().clone());
+        window.update(cx, |w, cx| {
+            w.status = Some((words, news));
+            cx.notify();
+        });
+        draw(cx);
+        assert_eq!(place(cx, "composer-box"), the_box, "the box stays");
+        place(cx, "composer-status")
+    };
+    let first = says(wiped.into());
+    let last = says(format!("{wiped}\n{left}"));
+    assert!(last.top() >= first.bottom(), "{last:?} {first:?}");
+    assert_eq!(
+        super::refused::inks(cx, "composer-status").len(),
+        super::refused::letters(cx, left)
+    );
+}
+
 pub(super) fn canvas_says(wb: &Entity<Workbench>, cx: &mut VisualTestContext, pinned: bool) {
     let canvas = clerse_protocol::CanvasChats {
         project_id: 1,
@@ -342,6 +376,8 @@ pub(super) fn canvas_says(wb: &Entity<Workbench>, cx: &mut VisualTestContext, pi
             folder_id: 1,
             pinned,
             used_at: 0,
+            number: None,
+            place: None,
         }],
     };
     let now = ServerMsg::event(Event::CanvasChatsUpdated { canvas });
@@ -564,6 +600,8 @@ fn the_line_of_a_full_canvas_leaves_the_box_when_another_chat_closes(cx: &mut Te
             folder_id: 1,
             pinned: true,
             used_at: 0,
+            number: None,
+            place: None,
         };
         let canvas = clerse_protocol::CanvasChats {
             project_id: 1,
@@ -597,6 +635,8 @@ fn stand(wb: &Entity<Workbench>, cx: &mut VisualTestContext, chats: &[NodeId]) {
         folder_id: 1,
         pinned: false,
         used_at: 0,
+        number: None,
+        place: None,
     };
     let canvas = clerse_protocol::CanvasChats {
         project_id: 1,

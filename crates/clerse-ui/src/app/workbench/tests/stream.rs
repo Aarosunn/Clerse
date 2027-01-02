@@ -561,29 +561,28 @@ fn a_chat_scrolled_up_stays_where_it_is_read(cx: &mut TestAppContext) {
 #[gpui::test]
 fn a_chat_brought_to_its_end_by_a_key_rests_there(cx: &mut TestAppContext) {
     let (wb, cx) = long_chat_beside_a_branch(cx);
+    let write = |cx: &mut VisualTestContext, id, text: String| {
+        wb.update(cx, |t, _| {
+            let l = t.live_mut().unwrap();
+            let n = l.model.nodes.iter_mut().find(|n| n.id == id).unwrap();
+            n.content.text = text;
+            l.dirty = true;
+        });
+    };
+    write(cx, 1, "a line\n\n".repeat(80));
     wb.update(cx, |t, _| {
-        let l = t.live_mut().unwrap();
-        let mut n = |id, text: String| {
-            l.model
-                .nodes
-                .iter_mut()
-                .find(|n| n.id == id)
-                .unwrap()
-                .content
-                .text = text;
-        };
-        n(1, "a line\n\n".repeat(80));
-        n(2, "Short".into());
-        l.model.select(Some(1));
-        l.dirty = true;
+        t.live_mut().unwrap().model.select(Some(1));
     });
-    super::sections::settle(&wb, cx);
-    for key in ["k", "j"] {
-        cx.simulate_keystrokes(key);
+    for words in [1, 505] {
+        write(cx, 2, "word ".repeat(words));
         super::sections::settle(&wb, cx);
+        for key in ["j", "k", "j"] {
+            cx.simulate_keystrokes(key);
+            super::sections::settle(&wb, cx);
+        }
+        let (follow, at, max) = follow_state(&wb, cx);
+        assert_eq!((follow, at), (true, -max), "a last reply of {words} words");
     }
-    let (follow, at, max) = follow_state(&wb, cx);
-    assert_eq!((follow, at), (true, -max));
 }
 
 #[gpui::test]

@@ -28,11 +28,11 @@ mod outputs;
 mod path;
 mod plans;
 mod projects;
-#[cfg(test)]
 mod purge;
 mod reports;
 mod repos;
 mod saved_prompts;
+mod schedules;
 mod schema;
 mod sessions;
 mod settings;
@@ -48,7 +48,7 @@ pub(crate) use attempts::{Along, NewBranch};
 pub(crate) use clear::{Replaced, ReplacedSession};
 pub(crate) use collections::{Outcome, Refusal};
 use live::{Coming, Late, LiveText, Unsaved, overlaid, why_unsaved};
-pub(crate) use messages::{NewMessage, Taken};
+pub(crate) use messages::{About, Count, NewMessage, Runs, Silence, Taken};
 use nodes::{
     NODE_SELECT, account_of, agent_of, insert_node_on, is_hidden_db, node_from_row, save_node_on,
 };
@@ -57,15 +57,17 @@ pub(crate) use old_words::is_the_mark_of_old_words;
 pub(crate) use path::Step;
 use path::chat_of;
 use projects::{PROJECT_COLS, project_from_row};
-pub(crate) use repos::FirstRepos;
+pub(crate) use purge::{ListedSession, SessionsOfTheChat};
+pub(crate) use repos::{FirstRepos, works_in};
+pub(crate) use schedules::{Alarm, Came, Go, NewSchedule, next_after};
 #[cfg(test)]
 use schema::schema_version;
 use schema::{MIGRATIONS, migrate_and, refuse_foreign, refuse_newer};
-pub(crate) use sessions::{Added, OurLabels, SessionEnd};
+pub(crate) use sessions::{Added, Opened, OurLabels, SessionEnd};
 use settings::mark_head_on;
 pub(crate) use shells::ShellEnd;
 use tokio::sync::Notify;
-pub(crate) use wipe::Moved;
+pub(crate) use wipe::{CANVAS_LAYOUT, Leaves, MAX_SECTIONS, Moved};
 
 const SCHEMA_WHOSE_LOG_QUOTES_NO_CHAT: usize = 12;
 
@@ -82,6 +84,7 @@ pub(crate) struct Store {
     coming: Mutex<Coming>,
     live_asides: Mutex<HashMap<AsideId, String>>,
     wiped_asides: Mutex<HashSet<AsideId>>,
+    erased_nodes: Mutex<HashSet<NodeId>>,
     view_changes: Mutex<HashMap<ViewId, u64>>,
     late: Mutex<Late>,
     text_waits: Notify,
@@ -173,6 +176,7 @@ impl Store {
             coming: Mutex::default(),
             live_asides: Mutex::default(),
             wiped_asides: Mutex::default(),
+            erased_nodes: Mutex::default(),
             view_changes: Mutex::default(),
             late: Mutex::default(),
             text_waits: Notify::default(),

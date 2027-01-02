@@ -2,8 +2,8 @@ use clerse_protocol::{Call, NodeId, SectionLayout};
 use clerse_theme::components::TabRowHit;
 
 use super::*;
+use crate::canvas::fit::{FitZoom, SectionFit};
 use crate::canvas::landing::Held;
-use crate::canvas::scene::Rect;
 use crate::canvas::section;
 use crate::chat::side::{side_win, words};
 use crate::chat::window::SideHit;
@@ -31,7 +31,7 @@ impl Workbench {
         };
         self.open_all_sides(key, cx);
         self.toggle_side_list(key, cx);
-        self.with_shells(cx, |m| {
+        self.send_from_model(cx, |m| {
             if ask {
                 let shells = vec![1, 2];
                 m.shell_ask = Some(crate::state::shells::ShellAsk { shells, back: true });
@@ -98,15 +98,7 @@ impl Workbench {
                 self.select_side(key, cx);
                 self.carry_side(key, at, cx);
             }
-            SideHit::Stop => {
-                if let Some(id) = self
-                    .live_ref()
-                    .and_then(|l| l.ui.sides.get(key))
-                    .map(|t| t.shown)
-                {
-                    self.stop_shell(id, cx);
-                }
-            }
+            SideHit::Stop(of) => self.stop_side(key.kind, of, cx),
             SideHit::Dash => self.side_step(key, |s| s.minimise(key), cx),
             SideHit::Close => self.side_step(key, |s| s.close(key), cx),
             SideHit::Owner => {
@@ -118,24 +110,30 @@ impl Workbench {
             }
             SideHit::Fit => {
                 self.select_side(key, cx);
-                let at = self.scene.windows.iter().find(|w| w.id == id);
-                if let Some(r) = at.map(|w| w.rect) {
-                    self.fit_side(r, cx);
-                }
+                self.fit_window(id);
+                cx.notify();
             }
         }
     }
 
     pub(crate) fn carry_side(&mut self, key: SideKey, at: Point<Pixels>, cx: &mut Context<Self>) {
-        let root = self.live_ref().and_then(|l| l.model.root_of(key.owner));
+        let root = self.live_ref().map(|l| l.section_of(key.owner));
         if let Some(root) = root {
             self.start_carry(Held::Tile(key.tile()), root, at, None, cx);
         }
     }
 
-    fn fit_side(&mut self, r: Rect, cx: &mut Context<Self>) {
-        self.section_fit = Some((r, false));
-        cx.notify();
+    fn fit_window(&mut self, win: WinId) {
+        let shown = self.scene.windows.iter().find(|w| w.id == win);
+        let fit = shown.zip(self.live_ref()).and_then(|(w, l)| {
+            let s = l.sections.iter().find(|s| Some(s.id) == w.section)?;
+            Some(SectionFit {
+                chat: s.layout.root,
+                frame: self.at_home(w.section, w.rect),
+                zoom: FitZoom::ShowsAll,
+            })
+        });
+        self.section_fit = fit.or(self.section_fit);
     }
 
     pub(crate) fn select_side(&mut self, key: SideKey, cx: &mut Context<Self>) {
@@ -243,20 +241,19 @@ impl Workbench {
     }
 
     fn reveal_side(&mut self, win: WinId) {
-        let (Some(c), Some(r)) = (
+        let (Some(c), Some(shown)) = (
             self.last_canvas,
-            (self.scene.windows.iter())
-                .find(|w| w.id == win)
-                .map(|w| w.rect),
+            self.scene.windows.iter().find(|w| w.id == win),
         ) else {
             return;
         };
+        let r = shown.rect;
         let cam = self.target_camera();
         let (x, y) = (cam.pan.x + r.x * cam.zoom, cam.pan.y + r.y * cam.zoom);
         let (w, h) = (r.w * cam.zoom, r.h * cam.zoom);
         let seen = x >= c.x && y >= c.y && x + w <= c.x + c.w && y + h <= c.y + c.h;
         if !seen {
-            self.section_fit = Some((r, false));
+            self.fit_window(win);
         }
     }
 
@@ -310,15 +307,22 @@ impl Workbench {
         cx.notify();
     }
 
+    pub(crate) fn stop_side(&mut self, kind: SideKind, id: SideId, cx: &mut Context<Self>) {
+        match kind {
+            SideKind::Agents => self.send_from_model(cx, |m| m.stop_agent(id)),
+            SideKind::Shells => self.stop_shell(id, cx),
+        }
+    }
+
     pub(crate) fn stop_shell(&mut self, id: SideId, cx: &mut Context<Self>) {
-        self.with_shells(cx, |m| m.stop_shell(id));
+        self.send_from_model(cx, |m| m.stop_shell(id));
     }
 
     pub(crate) fn tell_shell(&mut self, id: SideId, cx: &mut Context<Self>) {
-        self.with_shells(cx, |m| m.tell_shell(id));
+        self.send_from_model(cx, |m| m.tell_shell(id));
     }
 
-    pub(crate) fn with_shells(
+    pub(crate) fn send_from_model(
         &mut self,
         cx: &mut Context<Self>,
         f: impl FnOnce(&mut crate::state::Model) -> Vec<Call>,

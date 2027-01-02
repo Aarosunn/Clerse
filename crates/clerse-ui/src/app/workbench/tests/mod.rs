@@ -11,6 +11,7 @@ use serde_json::json;
 
 mod abroad;
 mod agent_mark;
+mod agent_talk;
 mod also_open;
 mod antigravity;
 mod attempts;
@@ -22,12 +23,17 @@ mod cards;
 mod changing;
 mod chrome_blocks;
 mod clear;
+mod command_parts;
+mod command_parts_on_card;
+mod command_rows;
 mod composer;
 mod controls;
+mod copies;
 mod description;
 mod drawer;
 mod edges;
 mod edits;
+mod erased_text;
 mod expand;
 mod figure_btw;
 mod figures;
@@ -36,7 +42,9 @@ mod folder;
 mod formula_fix;
 mod formulas;
 mod held;
+mod helpers;
 mod hub_tapes;
+mod inbox;
 mod items;
 mod jump;
 mod keys_at;
@@ -54,19 +62,27 @@ mod panels;
 mod partial;
 mod parts;
 mod pictures;
+mod plus;
 mod questions;
 mod rail;
 mod reconnect;
 mod refused;
+mod remote;
 mod rename;
 mod reopened;
 mod repo_pill;
 mod requests;
 mod rest;
+mod schedules;
 mod scroll;
 mod sections;
 mod shells;
 mod side;
+mod slash_resume;
+mod slash_terminal;
+mod slash_wipe;
+mod slash_wipe_now;
+mod slash_wipe_other;
 mod start;
 mod status_line;
 mod still_box;
@@ -75,7 +91,9 @@ mod suggest;
 mod tab_row;
 mod tables;
 mod text_box;
+mod text_chips;
 mod tips;
+mod two_views;
 mod two_wait;
 mod unsent;
 mod unsent_branch;
@@ -244,6 +262,7 @@ fn permission(id: &str, project: i64) -> PermissionRequest {
         description: None,
         decision_reason: None,
         ask_rule: None,
+        opens: None,
         files: vec![],
         details: vec![],
         requested_at: None,
@@ -269,6 +288,7 @@ fn sent(wb: &Entity<Workbench>, cx: &mut VisualTestContext) -> Vec<Call> {
         !matches!(
             c,
             Call::ChatGetMode { .. }
+                | Call::ChatGetRemoteControl { .. }
                 | Call::AgentList { .. }
                 | Call::ShellList { .. }
                 | Call::UsageRefresh { .. }
@@ -276,6 +296,8 @@ fn sent(wb: &Entity<Workbench>, cx: &mut VisualTestContext) -> Vec<Call> {
                 | Call::CanvasChats { .. }
                 | Call::CanvasShow { .. }
                 | Call::SessionElsewhere { .. }
+                | Call::WipeList {}
+                | Call::MessageSent { .. }
         )
     });
     calls

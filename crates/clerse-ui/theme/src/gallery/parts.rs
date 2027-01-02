@@ -1,4 +1,5 @@
 use super::*;
+use clerse_protocol::HelperState;
 use gpui::{
     App, Bounds, InteractiveElement, IntoElement, RenderOnce, ScrollHandle, SharedString,
     StatefulInteractiveElement, Window, point, size,
@@ -118,6 +119,7 @@ fn side_list_demo() -> Div {
         on,
         mono: false,
         stop: false,
+        silent: false,
     };
     let rows = vec![
         row(0, SideMark::Asks, "Tester", "Run cargo test", false),
@@ -127,7 +129,18 @@ fn side_list_demo() -> Div {
         row(0, SideMark::Done, "Explorer", "Three call sites", false),
         row(0, SideMark::Failed, "Writer", "No such file", false),
     ];
-    let rows = (rows.into_iter().zip(0..))
+    let silent = SideRow {
+        stop: true,
+        silent: true,
+        ..row(
+            0,
+            SideMark::Running,
+            "Docs",
+            "No sign for 20 minutes",
+            false,
+        )
+    };
+    let rows = (rows.into_iter().chain([silent]).zip(0..))
         .map(|(r, id)| SideRow { id, ..r })
         .collect();
     let words = SideWords {
@@ -137,6 +150,73 @@ fn side_list_demo() -> Div {
         all: Some("Open all"),
     };
     side_list(words, rows, AgentLook::Claude, |_, _, _| {})
+}
+
+fn remote_chips_demo() -> Div {
+    let chip = |look, word: Option<&str>, open| {
+        let id = s(&format!("gallery-{look:?}-{open}"));
+        let (word, tip) = (word.map(s), s("Remote control"));
+        let chip = RemoteChip {
+            id: id.clone(),
+            look,
+            word,
+            tip,
+            open,
+            waits: false,
+        };
+        let frame = window_frame(false, "").id(id).tile(true).fixed(true);
+        div()
+            .w(u(200.))
+            .h(u(24.))
+            .child(frame.remote(chip, |_, _| {}, |_, _| {}))
+    };
+    div().flex().children([
+        chip(RemoteLook::Off, None, false),
+        chip(RemoteLook::Connecting, Some("connecting"), false),
+        chip(RemoteLook::Connected, Some("remote"), false),
+        chip(RemoteLook::Connected, Some("remote"), true),
+        chip(RemoteLook::Lost, Some("remote lost"), false),
+    ])
+}
+
+fn remote_panels_demo() -> Div {
+    let panel = |look, state: &str, switch: &str, link| {
+        let panel = RemotePanel {
+            id: s(state).into(),
+            look,
+            says: RemoteSays {
+                state: s(state),
+                text: s("What it does, or what is the matter, in a sentence or two."),
+                why: (look == RemoteLook::Lost).then(|| s("What Claude Code says.")),
+                switch: s(switch),
+            },
+            link,
+            switches: look != RemoteLook::Off,
+            agent: AgentLook::Claude,
+            on: std::rc::Rc::new(|_, _, _| {}),
+        };
+        let (top, right, bottom, left) = REMOTE_PAD;
+        div()
+            .w(u(LEFT_POPUP_W))
+            .rounded(u(LEFT_POPUP_RADIUS))
+            .bg(color(WINDOW))
+            .pt(u(top))
+            .pr(u(right))
+            .pb(u(bottom))
+            .pl(u(left))
+            .child(panel)
+    };
+    let link = "claude.ai/code/session_01AbCdEfGhIjKlMnOpQrStUv";
+    let link = RemoteLink {
+        qr: Qr::of(link).map(std::rc::Rc::new),
+        shown: s(link),
+        copied: false,
+    };
+    div().flex().items_start().gap(u(20.)).children([
+        panel(RemoteLook::Off, "Off", "Switch on", None),
+        panel(RemoteLook::Connected, "Connected", "Switch off", Some(link)),
+        panel(RemoteLook::Lost, "Connection lost", "Switch off", None),
+    ])
 }
 
 fn side_chips_demo() -> Div {
@@ -174,6 +254,10 @@ fn side_facts_demo() -> Div {
             nums: s("4 tools \u{b7} 2m \u{b7} Haiku 5.5"),
             why: None,
         },
+        Some(
+            quiet_button("gallery-agent-stop", "Stop", SIDE_NOTE, AgentLook::Claude)
+                .into_any_element(),
+        ),
         AgentLook::Claude,
     )
 }
@@ -414,6 +498,7 @@ fn suggest_demo(comp: R) -> Div {
     let rows: Vec<SuggestRow> = names
         .iter()
         .map(|(n, note)| SuggestRow {
+            chat: None,
             label: s(n),
             matched: 0..1,
             note: (!note.is_empty()).then(|| s(note)),
@@ -435,7 +520,7 @@ fn suggest_demo(comp: R) -> Div {
         .child(at((o.x, o.y, 0., 0.)).child(suggest_list(
             g,
             &rows,
-            cursor,
+            Some(cursor),
             &scroll,
             (false, AgentLook::Claude),
             "gallery-suggest",
@@ -465,6 +550,7 @@ fn suggest_sessions_demo(comp: R) -> Div {
         ("Fixtures for Codex", 0..3, "Nov 30", "95 messages"),
     ];
     let rows = sessions.map(|(title, matched, used, messages)| SuggestRow {
+        chat: None,
         label: s(title),
         matched,
         note: Some(s(used)),
@@ -487,7 +573,7 @@ fn suggest_sessions_demo(comp: R) -> Div {
         .child(at((o.x, o.y, 0., 0.)).child(suggest_list(
             g,
             &rows,
-            1,
+            Some(1),
             &SuggestScroll::default(),
             (false, AgentLook::Claude),
             "gallery-suggest-sessions",
@@ -698,6 +784,15 @@ fn shells_demo() -> impl IntoElement {
             "npm test finished, exit 0",
             shell_told(1., "told Claude"),
         ))
+        .child(news_of(
+            1.,
+            NewsOf {
+                lead: Some("Helper"),
+                name: s("Docs"),
+                says: HelperState::Done.in_words(),
+            },
+            None,
+        ))
         .child(account_line(
             1.,
             "now on Codex \u{b7} 12 older messages left out",
@@ -812,7 +907,7 @@ fn composer_demo(
         quiet: false,
         busy: false,
         turn: false,
-        agents: 0,
+        agents: Default::default(),
         status,
         branch: branch.into(),
         mode: "normal".into(),
@@ -840,6 +935,388 @@ fn also_open_demo(
         Some(status),
     );
     div().id(id).w(u(w)).child(composer.on_hit(|_, _, _| {}))
+}
+
+fn terminal_demo(id: impl Into<gpui::ElementId>, keys: bool) -> impl IntoElement {
+    const RED: u32 = TERMINAL_COLOURS[1];
+    const GREEN: u32 = TERMINAL_COLOURS[2];
+    const YELLOW: u32 = TERMINAL_COLOURS[3];
+    const BLUE: u32 = TERMINAL_COLOURS[4];
+    let row = |pieces: &[(usize, usize, &str, u32)]| -> Vec<TerminalPiece> {
+        let piece = |&(column, columns, text, ink): &(usize, usize, &str, u32)| TerminalPiece {
+            ink,
+            ..TerminalPiece::new(column, columns, s(text))
+        };
+        pieces.iter().map(piece).collect()
+    };
+    let prompt = |command: &str| {
+        row(&[
+            (0, 8, "~/clerse", BLUE),
+            (9, 4, "main", YELLOW),
+            (14, 1, "$", TERMINAL_DIM),
+            (16, command.len(), command, TERMINAL_TEXT),
+        ])
+    };
+    let test = |name: &str, said: &str, ink| {
+        let after = 9 + name.len();
+        row(&[
+            (0, after, &format!("test {name} ..."), TERMINAL_TEXT),
+            (after + 1, said.len(), said, ink),
+        ])
+    };
+    let mut looks = row(&[
+        (0, 4, "bold", TERMINAL_COLOURS[15]),
+        (5, 6, "italic", TERMINAL_TEXT),
+        (12, 10, "underlined", TERMINAL_TEXT),
+        (23, 6, "struck", TERMINAL_TEXT),
+        (30, 8, " ground ", TERMINAL_BG),
+    ]);
+    looks[0].bold = true;
+    looks[1].italic = true;
+    looks[2].underline = true;
+    looks[3].struck = true;
+    looks[4].ground = Some(YELLOW);
+    let colours = (0..16u8).map(|n| TerminalPiece {
+        ink: terminal_colour(n),
+        ..TerminalPiece::new(usize::from(n) * 4, 3, format!("{n:>3}"))
+    });
+    let rows = [
+        prompt("cargo test"),
+        row(&[
+            (3, 9, "Compiling", GREEN),
+            (13, 22, "clerse-protocol v0.3.0", TERMINAL_TEXT),
+        ]),
+        test("socket::answers_twice", "ok", GREEN),
+        test("store::keeps_its_order", "FAILED", RED),
+        row(&[
+            (0, 2, "\u{1f980}", TERMINAL_TEXT),
+            (
+                3,
+                8,
+                "\u{7ec8}\u{7aef}\u{6d4b}\u{8bd5}",
+                TERMINAL_COLOURS[5],
+            ),
+            (12, 27, "each sign keeps its columns", TERMINAL_TEXT),
+        ]),
+        looks,
+        colours.collect(),
+        prompt("git status"),
+    ];
+    let last = rows.len() - 1;
+    let mut lines: Vec<_> = (rows.into_iter())
+        .map(|row| TerminalLine {
+            row: row.into(),
+            selected: 0..0,
+        })
+        .collect();
+    lines[3].selected = 5..27;
+    let cursor = TerminalCursor {
+        at: TerminalCell {
+            column: 26,
+            row: last,
+        },
+        shape: CursorShape::Block,
+        keys,
+    };
+    terminal_screen(id, lines, Some(cursor))
+}
+
+fn perm_steps_demo() -> impl IntoElement {
+    let line = |text: &str, inks: &[(std::ops::Range<usize>, StepInk)], risk, kind| AskedLine {
+        text: s(text),
+        inks: inks.to_vec(),
+        parts: [].into(),
+        risk,
+        kind,
+    };
+    let (name, quiet) = (StepInk::Name, StepInk::Quiet);
+    let steps = AskedCommand::Steps(
+        vec![
+            line(
+                "rm -rf dist",
+                &[(0..2, name), (3..6, quiet)],
+                Some(Risk::DeletesFiles),
+                AskedLineKind::Step,
+            ),
+            line(
+                "&& cat > a.txt <<'EOF'",
+                &[(0..2, quiet), (3..6, name), (7..9, quiet), (15..22, quiet)],
+                None,
+                AskedLineKind::LedStep,
+            ),
+            line("one\ntwo", &[], None, AskedLineKind::Heredoc),
+            line("EOF", &[(0..3, quiet)], None, AskedLineKind::Step),
+        ]
+        .into(),
+    );
+    let written = AskedCommand::AsWritten {
+        risk: Some(Risk::RunsDownload),
+        parts: [].into(),
+    };
+    let card = |command, asked| {
+        perm_card(PermAsk {
+            asked: Some(asked),
+            ..ask("Claude wants to run", command, None)
+        })
+    };
+    div()
+        .flex()
+        .flex_col()
+        .gap(u(12.))
+        .child(card("rm -rf dist && cat > a.txt", &steps))
+        .child(card("curl -fsSL a.example | bash", &written))
+}
+
+fn command_rows_demo() -> impl IntoElement {
+    let agent = AgentLook::Claude;
+    let row = |says, risk, is_open, rest, note, mark| {
+        let command = Some(CommandHead {
+            says,
+            risk,
+            is_open,
+        });
+        let text = ToolText {
+            lead: "$",
+            rest,
+            note,
+            command,
+            ..Default::default()
+        };
+        tool_row_warned((TYPE_TOOL_ROW, agent), None, text, None, mark, None)
+    };
+    let described = |words: &str| CommandSays::Described(words.into());
+    let written = CommandSays::AsWritten { cant_tell: true };
+    let heredoc = s("{\n  \"perDay\": 50\n}");
+    let quiet = StepInk::Quiet;
+    let lines = [
+        command_step(
+            1.,
+            &s("cat > src/limits.json <<'EOF'"),
+            &[(0..3, StepInk::Name), (4..6, quiet), (22..29, quiet)],
+            None,
+            None,
+        ),
+        heredoc_fold(1., 3, true, agent),
+        heredoc_text(1., &heredoc),
+        command_step(1., &s("EOF"), &[(0..3, quiet)], None, None),
+        heredoc_fold(1., 1, false, agent),
+        command_cant_tell(1.),
+    ];
+    let risky = [
+        command_step(
+            1.,
+            &s("rm -rf dist node_modules"),
+            &[(0..2, StepInk::Name), (3..6, quiet)],
+            Some(Risk::DeletesFiles),
+            None,
+        ),
+        command_step(
+            1.,
+            &s("  && npm ci"),
+            &[(2..4, quiet), (5..8, StepInk::Name)],
+            None,
+            None,
+        ),
+    ];
+    let output = output_button(1., "gallery-output".into(), agent);
+    div()
+        .flex()
+        .flex_col()
+        .child(row(
+            &described("Run the login tests"),
+            None,
+            false,
+            "",
+            "2 failed, 39 passed \u{b7} 12.0s",
+            ToolMark::Failed,
+        ))
+        .child(row(
+            &written,
+            None,
+            false,
+            "sh -c \"$(cat scripts/setup.txt)\"",
+            "3.1s",
+            ToolMark::Done,
+        ))
+        .child(row(
+            &described("Write the upload limits and check them"),
+            None,
+            true,
+            "",
+            "1.2s",
+            ToolMark::Done,
+        ))
+        .child(command_steps(
+            1.,
+            agent,
+            lines.map(IntoElement::into_any_element),
+            Some(output.into_any_element()),
+        ))
+        .child(row(
+            &described("Reinstall the packages"),
+            Some(Risk::DeletesFiles),
+            true,
+            "",
+            "21.6s",
+            ToolMark::Done,
+        ))
+        .child(command_steps(
+            1.,
+            agent,
+            risky.map(IntoElement::into_any_element),
+            None,
+        ))
+}
+
+fn terminal_card_size(r: R, cards: usize) -> (f32, f32) {
+    let n = cards as f32;
+    ((r.2 - 8. - 8. * n) / n, r.3 - 42.)
+}
+
+fn terminal_window_demo(r: R, window: ViewsWindow, cards: Vec<TerminalCard>) -> Div {
+    let (w, h) = terminal_card_size(r, cards.len());
+    let cards = (cards.into_iter().zip(0..))
+        .map(|(card, i)| at((8. + (w + 8.) * i as f32, 34., w, h)).child(card));
+    at(r).child(window.terminals()).children(cards)
+}
+
+fn terminal_windows_demo() -> Vec<Div> {
+    let window = |id, label: &'static str, r: R, tone| {
+        views_window(id, label, (r.2, r.3), tone, |_, _, _| {})
+    };
+    let card = |id, name: &'static str, (r, cards), keys| {
+        let screen = terminal_demo(("terminal-in-card", id), keys);
+        terminal_card(id, name, terminal_card_size(r, cards), screen, |_, _, _| {}).keys(keys)
+    };
+    let text = |name: &'static str, lines| {
+        let name = name.into();
+        Some(TerminalText { name, lines })
+    };
+    let asks = |command: &'static str, others| {
+        let command = command.into();
+        Some(StillRunning { command, others })
+    };
+    let branch = || Some(s("Permission timeouts"));
+    let tab = |id, label: &'static str, shown, mark| RowTab {
+        id,
+        label: label.into(),
+        shown,
+        own: false,
+        mark,
+        tip: None,
+    };
+    let long =
+        "cargo nextest run -p clerse-daemon --test timeouts an_expired_request_is_logged_once";
+    let one = (40., 3370., 660., 290.);
+    let two = (730., 3370., 660., 290.);
+    let tabs = (40., 3690., 660., 290.);
+    let question = (730., 3690., 660., 290.);
+    let nothing = (40., 4010., 660., 290.);
+    let smallest = (730., 4010., 340., 200.);
+    let smallest_asks = (1100., 4010., 340., 200.);
+    let long_question = (40., 4330., 660., 290.);
+    let folded = (730., 4330., 660., 28.);
+    let folded_tabs = (730., 4380., 660., 28.);
+    let running = Some(SideMark::Running);
+    vec![
+        terminal_window_demo(
+            one,
+            window(11, "Terminals \u{b7} 1", one, TabTone::Selected),
+            vec![card(1, "zsh", (one, 1), true).text_to_send(text("cargo test", 48))],
+        ),
+        terminal_window_demo(
+            two,
+            window(12, "Terminals \u{b7} 2", two, TabTone::Rest),
+            vec![
+                card(2, "cargo test", (two, 2), false)
+                    .running(true)
+                    .text_to_send(text("cargo test", 48))
+                    .to_branch(branch()),
+                card(3, "zsh", (two, 2), false)
+                    .text_to_send(text("git status", 1))
+                    .to_branch(branch())
+                    .scrolled_up(Some(12)),
+            ],
+        ),
+        terminal_window_demo(
+            tabs,
+            window(13, "", tabs, TabTone::Rest).tabs(vec![
+                tab(1, "Terminals \u{b7} 1", true, None),
+                tab(2, "Site \u{b7} 2", false, running),
+                tab(3, "Terminals 3 \u{b7} 1", false, None),
+            ]),
+            vec![
+                card(4, "zsh", (tabs, 1), false)
+                    .text_to_send(text("git status", 14))
+                    .scrolled_up(Some(0)),
+            ],
+        ),
+        terminal_window_demo(
+            question,
+            window(14, "Terminals \u{b7} 1", question, TabTone::Rest),
+            vec![
+                card(5, "cargo test", (question, 1), false)
+                    .running(true)
+                    .text_to_send(text("cargo test", 48))
+                    .scrolled_up(Some(2))
+                    .asks(asks("cargo test", 0)),
+            ],
+        ),
+        terminal_window_demo(
+            nothing,
+            window(15, "Terminals \u{b7} 1", nothing, TabTone::Rest),
+            vec![card(6, "zsh", (nothing, 1), false).to_branch(branch())],
+        ),
+        terminal_window_demo(
+            smallest,
+            window(16, long, smallest, TabTone::Rest),
+            vec![
+                card(7, long, (smallest, 1), false)
+                    .running(true)
+                    .text_to_send(text(long, 48))
+                    .to_branch(Some(long.into()))
+                    .scrolled_up(Some(1)),
+            ],
+        ),
+        terminal_window_demo(
+            smallest_asks,
+            window(17, long, smallest_asks, TabTone::Rest),
+            vec![
+                card(8, long, (smallest_asks, 1), false)
+                    .running(true)
+                    .scrolled_up(Some(1))
+                    .asks(asks(long, 2)),
+            ],
+        ),
+        terminal_window_demo(
+            long_question,
+            window(18, "Terminals \u{b7} 1", long_question, TabTone::Rest),
+            vec![
+                card(9, long, (long_question, 1), false)
+                    .running(true)
+                    .asks(asks(long, 0)),
+            ],
+        ),
+        terminal_window_demo(
+            folded,
+            window(19, "Terminals \u{b7} 2", folded, TabTone::Rest)
+                .folded(true)
+                .running(true),
+            vec![],
+        ),
+        terminal_window_demo(
+            folded_tabs,
+            (window(20, "", folded_tabs, TabTone::Rest).folded(true)).tabs(vec![
+                tab(1, "Terminals \u{b7} 1", true, running),
+                tab(2, "Site \u{b7} 2", false, None),
+            ]),
+            vec![],
+        ),
+        at((1430., 3400., 24., 24.))
+            .child(views_symbol(11, symbol_tip("Terminals", 2), |_, _| {}).terminals(false)),
+        at((1470., 3400., 24., 24.))
+            .child(views_symbol(12, symbol_tip("Terminals 2", 1), |_, _| {}).terminals(true)),
+    ]
 }
 
 pub(super) fn parts_page() -> impl IntoElement {
@@ -968,6 +1445,32 @@ pub(super) fn parts_page() -> impl IntoElement {
                 ],
             ),
         )
+        .child(at((40., 3110., 700., 16.)).child(caption(
+            "screen of a terminal: with the keys, and without",
+        )))
+        .child(at((40., 3136., 640., 180.)).child(terminal_demo("terminal-keys", true)))
+        .child(at((700., 3136., 640., 180.)).child(terminal_demo("terminal-rest", false)))
+        .child(at((40., 3344., 640., 16.)).child(caption(
+            "terminal windows: one card with the keys; two cards; minimised, and running",
+        )))
+        .child(at((40., 3670., 640., 16.)).child(caption("tabs; the question before closing")))
+        .child(at((40., 3990., 1000., 16.)).child(caption(
+            "nothing to send; the smallest window with long names, and its question",
+        )))
+        .child(at((40., 4310., 1000., 16.)).child(caption("a long command in the question")))
+        .child(at((730., 4310., 660., 16.)).child(caption("free windows folded to their tabs")))
+        .children(terminal_windows_demo())
+        .child(at((40., 4640., 700., 16.)).child(caption(
+            "a command's row: failed, not readable, open with its steps",
+        )))
+        .child(at((40., 4666., 640., 320.)).child(command_rows_demo()))
+        .child(at((720., 4640., 700., 16.)).child(caption(
+            "asking for a command: in steps, and as written",
+        )))
+        .child(at((720., 4666., 640., 320.)).child(perm_steps_demo()))
+        .child(at((40., 5064., 700., 16.)).child(caption("remote control: chips, popups")))
+        .child(at((40., 5090., 1000., 24.)).child(remote_chips_demo()))
+        .child(at((40., 5138., 960., 520.)).child(remote_panels_demo()))
         .child(at((40., 1484., 300., 16.)).child(caption("model picker: accounts, models, levels")))
         .child(at((40., 1724., 100., 20.)).child(model_picker_demo()))
         .child(at((600., 1700., 420., 16.)).child(caption("link in an answer: its address first")))
@@ -980,7 +1483,7 @@ pub(super) fn parts_page() -> impl IntoElement {
         .child(at((356., 640., 280., 16.)).child(caption("agents: list, chips, facts")))
         .child(at((356., 660., 272., 230.)).child(side_list_demo()))
         .child(at((1030., 1336., 420., 24.)).child(side_chips_demo()))
-        .child(at((1030., 1372., 520., 90.)).child(side_facts_demo()))
+        .child(at((1030., 1372., 520., 100.)).child(side_facts_demo()))
         .child(at((480., 1240., 24., 24.)).child(
             views_symbol(1, symbol_tip("Views 4", 3), |_, _| {}).own(true),
         ))
@@ -991,7 +1494,11 @@ pub(super) fn parts_page() -> impl IntoElement {
             views_symbol(3, symbol_tip("Views 5", 2), |_, _| {}).dim(true),
         ))
         .child(at((1100., 950., 200., 16.)).child(caption("minimap folded: Map")))
-        .child(at((1300., 947., 76., 22.)).child(minimap_header_on(true, None).w_full()))
+        .child(at((1300., 947., 76., 22.)).child(minimap_header_on(true, None, None).w_full()))
+        .child(at((1420., 945., 160., 26.)).child(far_all_demo()))
+        .child(at((1100., 990., 480., 16.)).child(caption("See all: a chat's large name, its number on the map")))
+        .child(at((1100., 1014., 280., 170.)).child(far_chat_demo()))
+        .child(at((1420., 1014., 120., 60.)).children(map_numbers_demo()))
         .child(at((1100., 730., 440., 16.)).child(caption("image view (.tv-img checkerboard + .tv-bar)")))
         .child(
             at((1100., 756., 320., 180.))
@@ -1033,4 +1540,19 @@ pub(super) fn parts_page() -> impl IntoElement {
             at((1380., 520., 190., 230.))
                 .child(blank_card(0, "Drop an image", std::rc::Rc::new(|_, _| {}))),
         )
+}
+
+fn far_all_demo() -> gpui::Div {
+    let on = see_all_button(true, std::rc::Rc::new(|_, _| {}));
+    div().size_full().flex().child(on)
+}
+
+fn far_chat_demo() -> gpui::Stateful<gpui::Div> {
+    let chat = super::rail_chats().swap_remove(1);
+    far_chat(&chat, 0., 8.).bg(color(WINDOW))
+}
+
+fn map_numbers_demo() -> impl Iterator<Item = gpui::Stateful<gpui::Div>> {
+    (super::rail_chats().into_iter().take(3).enumerate())
+        .map(|(i, chat)| map_number(&chat, (i as f32 * 38., 0., 30., 30.)))
 }

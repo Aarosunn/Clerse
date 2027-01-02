@@ -1,7 +1,9 @@
+use super::clear::{cleared, cut, open_family, tell};
 use super::*;
 use crate::app::unsent::{Keeper, Said};
+use crate::app::workbench::about::{AboutEdit, AboutEnd};
 use crate::state::unsent::{Made, Unsent, What};
-use clerse_protocol::{Aside, AttachmentInput, AttachmentKind, NodeStatus, TurnOptions};
+use clerse_protocol::{Aside, AttachmentInput, AttachmentKind, Author, NodeStatus, TurnOptions};
 use clerse_theme::components::EditMode;
 use futures::channel::mpsc::{UnboundedReceiver, UnboundedSender, unbounded};
 
@@ -70,6 +72,7 @@ fn at(node: NodeId, what: What) -> Unsent {
         project: Some(Made { id: 1, at: 0 }),
         node: Some(Made { id: node, at: 0 }),
         what,
+        wiped: None,
     }
 }
 
@@ -293,7 +296,17 @@ fn a_closed_btw_panel_opens_with_the_question_that_was_not_asked(cx: &mut TestAp
 fn a_description_that_was_being_typed_is_saved(cx: &mut TestAppContext) {
     let (wb, cx) = app(cx, chat(NodeStatus::Done));
     let text = "what this is".to_string();
-    finds(&wb, cx, vec![at(1, What::About { text })]);
+    finds(
+        &wb,
+        cx,
+        vec![at(
+            1,
+            What::About {
+                text,
+                typed_on: None,
+            },
+        )],
+    );
     let calls = sent(&wb, cx);
     let saved = |c: &Call| matches!(c, Call::ChatUpdate { node_id: 1, description: Some(d), .. } if d == "what this is");
     let call = calls.iter().find(|c| saved(c)).expect("it is saved");
@@ -588,6 +601,7 @@ fn a_text_typed_before_any_workspace_was_open_is_for_the_first(cx: &mut TestAppC
         project: None::<Made>,
         node: None,
         what: draft("early"),
+        wiped: None,
     };
     finds(&wb, cx, vec![nowhere]);
     assert_eq!(box_text(&wb, cx), "early");
@@ -686,6 +700,217 @@ fn a_description_stays_in_its_field_while_the_daemon_is_away(cx: &mut TestAppCon
         Some(edit.editor.read(cx).text().to_string())
     });
     assert_eq!(typed.as_deref(), Some("about this"));
+}
+
+fn descriptions(calls: &[Call]) -> Vec<(NodeId, String)> {
+    (calls.iter())
+        .filter_map(|c| match c {
+            Call::ChatUpdate {
+                node_id,
+                description: Some(text),
+                ..
+            } => Some((*node_id, text.clone())),
+            _ => None,
+        })
+        .collect()
+}
+
+fn described_while_away<'a>(cx: &'a mut TestAppContext, typed: &str) -> App<'a> {
+    let (wb, cx) = app(cx, chat(NodeStatus::Done));
+    wb.update_in(cx, |t, w, cx| t.start_about_edit(1, w, cx));
+    draw(cx);
+    cx.simulate_input(typed);
+    wb.update(cx, |t, _| {
+        t.live_mut().unwrap().model.on_disconnected("gone");
+    });
+    click(cx, point(px(5.), px(700.)));
+    wb.update(cx, |t, _| {
+        let m = &mut t.live_mut().unwrap().model;
+        m.on_connected();
+        let list = Call::NodeList { project_id: 1 };
+        m.on_response(&list, Ok(json!(chat(NodeStatus::Done))));
+    });
+    draw(cx);
+    sent(&wb, cx);
+    (wb, cx)
+}
+
+#[gpui::test]
+fn a_description_the_daemon_did_not_get_is_saved_when_its_workspace_is_back(
+    cx: &mut TestAppContext,
+) {
+    for (typed, kept) in [("about this", vec!["about this"]), ("", vec![])] {
+        let (wb, cx) = described_while_away(cx, typed);
+        open_workspace(&wb, cx, 2, &[]);
+        advance_chats(cx, 2.);
+        let about = |text: &&str| {
+            at(
+                1,
+                What::About {
+                    text: (*text).into(),
+                    typed_on: Some(String::new()),
+                },
+            )
+        };
+        let all: Vec<Unsent> = kept.iter().map(about).collect();
+        assert_eq!(left(&wb, cx), all);
+        assert_eq!(descriptions(&sent(&wb, cx)), []);
+        open_workspace(&wb, cx, 1, &chat(NodeStatus::Done));
+        draw(cx);
+        let saved: Vec<_> = kept.iter().map(|text| (1, text.to_string())).collect();
+        assert_eq!(descriptions(&sent(&wb, cx)), saved);
+    }
+}
+
+#[gpui::test]
+fn a_description_the_daemon_did_not_get_is_saved_when_its_chat_is_closed(cx: &mut TestAppContext) {
+    let (wb, cx) = described_while_away(cx, "about this");
+    let mut closed = chat(NodeStatus::Done).remove(0);
+    closed.content.off_canvas = true;
+    turn_ends(&wb, cx, Event::NodeUpdated { node: closed });
+    advance_chats(cx, 2.);
+    assert!(wb.read_with(cx, |t, _| t.about_edit.is_none()));
+    let saved = [(1, "about this".to_string())];
+    assert_eq!(descriptions(&sent(&wb, cx)), saved);
+}
+
+fn described_by(author: Author) -> Vec<clerse_protocol::Node> {
+    let mut nodes = chat(NodeStatus::Done);
+    nodes[0].content.description = Some("newer".into());
+    nodes[0].content.described_by = Some(author);
+    nodes
+}
+
+fn newer_one_stays(wb: &Entity<Workbench>, cx: &mut VisualTestContext) {
+    draw(cx);
+    draw(cx);
+    assert_eq!(descriptions(&sent(wb, cx)), []);
+    assert_eq!(box_text(wb, cx), "about this");
+    let (stored, says) = wb.read_with(cx, |t, _| {
+        let m = &t.live_ref().unwrap().model;
+        (m.description_of(1).to_string(), m.status.clone())
+    });
+    assert_eq!(stored, "newer");
+    assert!(says.contains("changed in another window"), "{says}");
+    assert_eq!(left(wb, cx).len(), 1);
+    cx.simulate_keystrokes("enter");
+    let saved = [(1, "about this".to_string())];
+    assert_eq!(descriptions(&sent(wb, cx)), saved);
+}
+
+#[gpui::test]
+fn a_description_put_away_does_not_go_over_a_newer_one(cx: &mut TestAppContext) {
+    let (wb, cx) = described_while_away(cx, "about this");
+    open_workspace(&wb, cx, 2, &[]);
+    advance_chats(cx, 2.);
+    open_workspace(&wb, cx, 1, &described_by(Author::Owner));
+    newer_one_stays(&wb, cx);
+}
+
+#[gpui::test]
+fn a_description_left_in_its_field_does_not_go_over_a_newer_one(cx: &mut TestAppContext) {
+    let (wb, cx) = described_while_away(cx, "about this");
+    let node = described_by(Author::Owner).remove(0);
+    turn_ends(&wb, cx, Event::NodeUpdated { node });
+    wb.update_in(cx, |t, w, cx| t.finish_about_edit(AboutEnd::Save, w, cx));
+    newer_one_stays(&wb, cx);
+}
+
+#[gpui::test]
+fn a_description_goes_over_the_one_this_window_saved_just_before(cx: &mut TestAppContext) {
+    let (wb, cx) = app(cx, chat(NodeStatus::Done));
+    for (typed, first_comes_back) in [("newer", false), ("about this", true)] {
+        wb.update_in(cx, |t, w, cx| t.start_about_edit(1, w, cx));
+        draw(cx);
+        cx.simulate_input(typed);
+        if first_comes_back {
+            let node = described_by(Author::Owner).remove(0);
+            tell(&wb, cx, Event::NodeUpdated { node });
+        }
+        cx.simulate_keystrokes("enter");
+        let saved = [(1, typed.to_string())];
+        assert_eq!(descriptions(&sent(&wb, cx)), saved);
+    }
+}
+
+#[gpui::test]
+fn a_description_kept_over_a_restart_does_not_go_over_a_newer_one(cx: &mut TestAppContext) {
+    let (wb, cx) = described_while_away(cx, "about this");
+    let all = left(&wb, cx);
+    let (wb, cx) = app(cx, described_by(Author::Owner));
+    finds(&wb, cx, all);
+    newer_one_stays(&wb, cx);
+}
+
+#[gpui::test]
+fn a_description_beside_a_newer_one_waits_while_its_chat_is_closed(cx: &mut TestAppContext) {
+    let (wb, cx) = described_while_away(cx, "about this");
+    let mut closed = described_by(Author::Owner).remove(0);
+    closed.content.off_canvas = true;
+    turn_ends(&wb, cx, Event::NodeUpdated { node: closed });
+    advance_chats(cx, 2.);
+    draw(cx);
+    assert_eq!(descriptions(&sent(&wb, cx)), []);
+    assert_eq!(box_text(&wb, cx), "");
+    assert_eq!(left(&wb, cx).len(), 1);
+    let node = described_by(Author::Owner).remove(0);
+    turn_ends(&wb, cx, Event::NodeUpdated { node });
+    newer_one_stays(&wb, cx);
+}
+
+#[gpui::test]
+fn a_description_put_away_goes_over_one_an_agent_wrote(cx: &mut TestAppContext) {
+    let (wb, cx) = described_while_away(cx, "about this");
+    open_workspace(&wb, cx, 2, &[]);
+    advance_chats(cx, 2.);
+    open_workspace(&wb, cx, 1, &described_by(Author::Agent));
+    draw(cx);
+    let saved = [(1, "about this".to_string())];
+    assert_eq!(descriptions(&sent(&wb, cx)), saved);
+}
+
+fn branch_described_while_away(cx: &mut TestAppContext) -> App<'_> {
+    let (wb, cx) = open_family(cx);
+    wb.update_in(cx, |t, w, cx| t.start_about_edit(3, w, cx));
+    draw(cx);
+    cx.simulate_input("about the branch");
+    wb.update_in(cx, |t, w, cx| {
+        t.live_mut().unwrap().model.on_disconnected("gone");
+        t.finish_about_edit(AboutEnd::Save, w, cx);
+        let m = &mut t.live_mut().unwrap().model;
+        let nodes = m.nodes.clone();
+        m.on_connected();
+        let list = Call::NodeList { project_id: 1 };
+        m.on_response(&list, Ok(json!(nodes)));
+    });
+    draw(cx);
+    sent(&wb, cx);
+    assert_eq!(
+        wb.read_with(cx, |t, _| t.about_edit.as_ref().map(AboutEdit::win)),
+        Some(3)
+    );
+    (wb, cx)
+}
+
+#[gpui::test]
+fn a_description_is_saved_when_its_branch_became_a_chat_meanwhile(cx: &mut TestAppContext) {
+    let (wb, cx) = branch_described_while_away(cx);
+    tell(&wb, cx, cut(3, false, 1));
+    tell(&wb, cx, cleared(1));
+    cx.simulate_keystrokes("enter");
+    let all = descriptions(&sent(&wb, cx));
+    let [(3, text)] = all.as_slice() else {
+        panic!("{all:?}")
+    };
+    assert!(text.contains("about the branch"), "{text}");
+}
+
+#[gpui::test]
+fn a_description_typed_on_a_branch_is_not_sent(cx: &mut TestAppContext) {
+    let (wb, cx) = branch_described_while_away(cx);
+    cx.simulate_keystrokes("enter");
+    assert!(wb.read_with(cx, |t, _| t.about_edit.is_none()));
+    assert_eq!(descriptions(&sent(&wb, cx)), []);
 }
 
 #[gpui::test]

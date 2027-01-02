@@ -3,11 +3,10 @@ name = "clerse-ui"
 version.workspace = true
 edition.workspace = true
 license.workspace = true
-# The files in tests/ run inside the lib's test binary (see `lib.rs`), not as integration
-# tests: an integration test makes `cargo test` build and link `.target/debug/clerse` against
-# gpui with the dev-only `test-support` feature (features are unified per build), and that
-# binary panics when typing with a View open (gpui draws synchronously inside the platform's
-# input callback). Without integration tests, only `cargo build` makes the app binary.
+# The files in tests/ run inside the lib's test binary (see `lib.rs`): an integration test makes
+# `cargo test` build and link `.target/debug/clerse` against gpui with the dev-only `test-support`
+# feature (features are unified per build), and that binary panics when typing with a View open
+# (gpui draws synchronously inside the platform's input callback).
 autotests = false
 
 [lints]
@@ -27,6 +26,7 @@ perf-counters = []
 [dependencies]
 clerse-math.workspace = true
 clerse-protocol.workspace = true
+clerse-term.workspace = true
 clerse-theme.workspace = true
 clerse-genui.workspace = true
 clerse-tape = { workspace = true, optional = true }
@@ -39,32 +39,25 @@ futures.workspace = true
 pulldown-cmark.workspace = true
 base64 = "0.22"
 url = "2.5"
+flate2 = "1.1"
 # The composer's thumbnails: decoded and scaled down here, off the UI thread (gpui only decodes whole
 # pictures). The version and formats gpui already builds. MIT/Apache.
 image = { workspace = true, features = ["gif", "jpeg", "png", "webp"] }
-# The Hub reads "Last active" and its Today / This week groups on the local calendar: the
-# system time zone (with its DST rules) from the OS's own tz database.
 jiff.workspace = true
 # Tells whether a text is still the one that was parsed (`derive/parse_cache.rs`). gpui already builds it. MIT/Apache.
 rustc-hash = "2.1"
-# What a reader counts as one character (`chat/text_pos.rs`). gpui already builds it. MIT/Apache.
 unicode-segmentation = "1.13"
 # SIGTERM ends the app like a closed window (`app/signals.rs`). gpui already builds it. MIT/Apache.
 async-signal = "0.2.14"
-rustix = { version = "1", features = ["fs"] }
+rustix = { version = "1", features = ["fs", "process"] }
 
 [target.'cfg(all(target_os = "linux", target_env = "gnu"))'.dependencies]
-# `malloc_trim` (`app/memory.rs`). gpui already builds it. MIT/Apache.
 libc = "0.2"
 
 [dev-dependencies]
-# Random arrangements of a section (`canvas/section/tests.rs`): a failing one is shrunk to its few
-# steps. MIT/Apache.
 proptest = { version = "=1.12.0", default-features = false, features = ["std"] }
 gpui = { workspace = true, features = ["test-support"] }
 clerse-theme = { workspace = true, features = ["test-support"] }
-# A real daemon as the server of `tests/section_restart.rs` and `tests/folder_settings.rs`; the UI
-# side talks to it only over the socket.
 clerse-daemon = { path = "../clerse-daemon" }
 tempfile.workspace = true
 tokio = { workspace = true, features = ["rt-multi-thread"] }

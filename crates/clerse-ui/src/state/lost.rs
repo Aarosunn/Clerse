@@ -3,6 +3,9 @@
 //! again: the daemon's next list tells whether it was done.
 
 use super::*;
+use crate::chat::window::AgentTalk;
+use crate::hub::live::AgentSetting;
+use crate::state::copy_cards::copy_shown_in;
 use clerse_protocol::{Author, CollectionId, ItemState};
 use serde::{Deserialize, Serialize};
 use serde_json::json;
@@ -378,6 +381,10 @@ impl Model {
         }
     }
 
+    pub(super) fn forget_names(&mut self, gone: &erase::Parts) {
+        (self.again).retain(|a| !matches!(&a.of, Of::Chat(id, _) if gone.has(*id)));
+    }
+
     pub(super) fn set_answered(&mut self, call: &Call) {
         if !self.again.is_empty() {
             let done = sets(call);
@@ -472,6 +479,7 @@ impl Model {
             | Call::MessageInbox { .. }
             | Call::MessageWaiting {}
             | Call::MessageSent { .. }
+            | Call::ScheduleList {}
             | Call::ViewList { .. }
             | Call::AttachmentGet { .. }
             | Call::ContextUsage { .. }
@@ -499,7 +507,10 @@ impl Model {
             | Call::ShellOutput { .. }
             | Call::ToolOutput { .. }
             | Call::ChatGetMode { .. }
+            | Call::ChatGetRemoteControl { .. }
             | Call::ProjectFiles { .. }
+            | Call::CopyList { .. }
+            | Call::CopyDiff { .. }
             | Call::SessionList { .. }
             | Call::SessionLine { .. }
             | Call::SessionElsewhere { .. }
@@ -513,7 +524,11 @@ impl Model {
             }
             | Call::AccountAdd { .. }
             | Call::DaemonStop { .. } => return None,
-            Call::BranchCreate { .. } if self.first_message.is_some() => return None,
+            Call::BranchCreate { .. }
+                if self.first_message.is_some() || self.sets_time_in_first() =>
+            {
+                return None;
+            }
             Call::ReplyUpdate {
                 node_id,
                 display_text: Some(text),
@@ -535,23 +550,31 @@ impl Model {
             Call::CanvasPin { .. } => "pin a chat",
             Call::RepoAdd { .. } => "add a folder",
             Call::RepoRemove { .. } => "remove a folder",
+            Call::CopyMerge { .. } => "merge a copy",
             Call::MessagePost { .. } => "keep a message for later",
             Call::MessageDelete { .. } => "remove a waiting message",
             Call::MessageGoOn { .. } => "go on with the waiting messages",
             Call::MessageReceive { .. } => "let other chats write here or not",
+            Call::ScheduleAdd { .. } => "set a message with a time",
+            Call::ScheduleChange { .. } => "change a message with a time",
+            Call::ScheduleDelete { .. } => "remove a message with a time",
+            Call::ScheduleSend { .. } => "send a message with a time",
             Call::ProjectUpdate { .. } | Call::ProjectUpdateMany { .. } => "change a canvas",
             Call::CollectionAdd { .. } => "new collection",
             Call::AccountUpdate { .. } => "change an account",
             Call::SettingsSet { .. } => "change a setting",
             Call::PermissionRespond { .. } => "your answer",
             Call::ChatSetMode { .. } => "the permission mode",
+            Call::ChatRemoteControl { .. } => "remote control",
             Call::AllowRuleDelete { .. } => "remove an allowed tool",
             Call::AllowRuleRestore { .. } => "allow a tool again",
             Call::FolderAnswer { .. } => "your answer about the folder",
             Call::TurnCancel { .. } => "stop",
             Call::TurnRestore { .. } => "bring back a message",
             Call::ChatClear { .. } => "/clear",
+            Call::ChatWipe { now: true, .. } => "erase a chat",
             Call::ChatWipe { .. } => "wipe a chat",
+            Call::SessionOpen { .. } => "open a Claude Code session",
             Call::ChatUnwipe { .. } => "bring back a wiped chat",
             Call::ChatDescribe { .. } => "write a description",
             Call::ReplyUpdate { .. } => "change what a reply shows",
@@ -610,13 +633,19 @@ impl Model {
                 open.map(|project_id| Call::EventsSubscribe { project_id })
             }
             Call::CollectionMove { .. } => Some(Call::CollectionList {}),
+            Call::ScheduleAdd { .. }
+            | Call::ScheduleChange { .. }
+            | Call::ScheduleDelete { .. }
+            | Call::ScheduleSend { .. } => Some(Call::ScheduleList {}),
+            Call::ChatWipe { now: false, .. } | Call::ChatUnwipe { .. } => Some(Call::WipeList {}),
             Call::AllowRuleDelete { .. } | Call::AllowRuleRestore { .. } => {
                 Some(Call::AllowRuleList {})
             }
             Call::FolderAnswer { .. } => Some(Call::FolderList {}),
             Call::ProjectAdd { .. } | Call::ProjectCreate { .. } => Some(Call::ProjectList {}),
             Call::SettingsSet { scope, key, .. }
-                if [ON_TIMEOUT, QUESTIONS_WAIT, FIGURES].contains(&&**key) =>
+                if [ON_TIMEOUT, QUESTIONS_WAIT, FIGURES, AGENT_TALK].contains(&&**key)
+                    || AgentSetting::is_key(key) =>
             {
                 Some(Call::SettingsGet {
                     scope: scope.clone(),
@@ -665,7 +694,13 @@ impl Model {
                 let tip = self.own_line(*node_id).and_then(|l| self.any_node(l.tip));
                 tip.is_none_or(|n| n.status != NodeStatus::Streaming)
             }
-            Call::ViewCreate { item, .. } => self.views.iter().any(|v| v.item == *item),
+            Call::ViewCreate { node_id, item, .. } => {
+                let one_per_chat = copy_shown_in(item).is_some();
+                let is_it = |v: &clerse_protocol::View| {
+                    v.item == *item && (!one_per_chat || v.node_id == *node_id)
+                };
+                self.views.iter().any(is_it)
+            }
             Call::ViewUpdate {
                 view_id,
                 state,
@@ -694,7 +729,13 @@ impl Model {
             Call::CollectionMove { collection_id, to } => {
                 at(collection_id).is_none_or(|i| i == *to as usize)
             }
+            Call::ChatWipe { .. } => self.listed_wipe(call),
+            Call::ChatUnwipe { .. } => !self.listed_wipe(call),
             Call::AllowRuleDelete { rule_id } => !rule(*rule_id),
+            Call::ScheduleAdd { .. } | Call::ScheduleChange { .. } => self.has_schedule_like(call),
+            Call::ScheduleDelete { schedule_id } | Call::ScheduleSend { schedule_id } => {
+                !self.schedule_listed(*schedule_id)
+            }
             Call::AllowRuleRestore { rule_id } => rule(*rule_id),
             Call::FolderAnswer {
                 project_id,
@@ -721,12 +762,21 @@ impl Model {
                 json!(self.questions_wait) == *value
             }
             Call::SettingsSet { key, value, .. } if key == FIGURES => json!(self.figures) == *value,
+            Call::SettingsSet { key, value, .. } if key == AGENT_TALK => {
+                self.agent_talk == AgentTalk::read(value)
+            }
+            Call::SettingsSet { .. } if let Some(setting) = AgentSetting::set_by(call) => {
+                self.agent_settings.has(setting)
+            }
             Call::SettingsSet { value, .. } => json!(self.on_timeout) == *value,
             _ => false,
         }
     }
 
     pub fn lost_click(&mut self, call: &Call, arrived: bool) {
+        if self.schedule_call_lost(call, arrived) || self.copy_merge_lost(call) {
+            return;
+        }
         if let Some(what) = self.once(call) {
             self.lost_clicks.push(LostClick {
                 call: call.clone(),
@@ -749,8 +799,10 @@ impl Model {
                 Some(by) if by == call => {
                     let unsure = matches!(c.call, Call::PermissionRespond { .. });
                     let done = self.was_done(&c);
+                    let repeats = matches!(c.call, Call::ScheduleSend { schedule_id }
+                        if self.schedule_repeats(schedule_id));
                     if !done || unsure {
-                        self.not_done(c.what, !done);
+                        self.not_done(c.what, !done && !repeats);
                     }
                     if !done {
                         self.project_name_back(&c.call);
@@ -776,6 +828,9 @@ impl Model {
     }
 
     pub fn not_connected(&mut self, call: &Call, again: bool) {
+        if self.schedule_call_lost(call, false) {
+            return;
+        }
         match self.once(call) {
             _ if again => self.notice(WAITS.into()),
             Some(_) => self.notice("not connected".into()),
@@ -805,7 +860,7 @@ impl Model {
                 Call::ViewList { .. } | Call::AsideList { .. } | Call::EventsSubscribe { .. } => {
                     true
                 }
-                Call::ProjectList {} => true,
+                Call::ProjectList {} | Call::WipeList {} => true,
                 _ => false,
             };
             if !read && !out.contains(&call) {

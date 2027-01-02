@@ -24,9 +24,9 @@ impl Slide {
         Slide { before, to }
     }
 
-    pub(crate) fn go_along(&mut self, down: f32) {
-        self.before = gone_along(self.before, down);
-        self.to = gone_along(self.to, down);
+    pub(crate) fn go_along(&mut self, by: (f32, f32)) {
+        self.before = gone_along(self.before, by);
+        self.to = gone_along(self.to, by);
     }
 
     pub(crate) fn back(self, now: Cam) -> Option<Cam> {
@@ -162,10 +162,13 @@ impl Workbench {
 
     pub(crate) fn box_with_sides(&mut self, s: Rect) -> Rect {
         let opened = self.side_opened.take();
-        let rect = |id: WinId| (self.scene.windows.iter().find(|w| w.id == id)).map(|w| w.rect);
+        let rect = |id: WinId| {
+            let w = self.scene.windows.iter().find(|w| w.id == id)?;
+            Some(self.at_home(w.section, w.rect))
+        };
         let opened = opened.and_then(|k| {
             let w = (self.scene.windows.iter()).find(|w| w.side.key() == Some(k))?;
-            Some((w.rect, rect(k.owner as WinId)?))
+            Some((rect(w.id)?, rect(k.owner as WinId)?))
         });
         let list = self.left_popup_owner().and_then(|win| {
             let r = self.under_tab(win, rect(win)?);
@@ -195,6 +198,7 @@ impl Workbench {
     fn left_popup_stands(&self) -> bool {
         self.views.stands()
             || self.side_list.stands()
+            || self.remote.stands()
             || self.btw.panel.is_some()
             || self.tools.panel.is_some()
     }

@@ -1,11 +1,11 @@
-use super::link::LinksAt;
 use super::md_table::TextWidth;
+use super::over_words::OverWords;
 use super::*;
 use crate::icons::{Icon, icon};
 use gpui::{
-    AnyElement, App, ElementId, FontWeight, InteractiveElement, IntoElement, ParentElement,
-    RenderOnce, SharedString, Stateful, StatefulInteractiveElement, Styled, StyledText, TextRun,
-    Window, div, prelude::FluentBuilder,
+    AnyElement, App, ElementId, FontWeight, InteractiveElement, IntoElement, MouseButton,
+    ParentElement, RenderOnce, SharedString, Stateful, StatefulInteractiveElement, Styled,
+    StyledText, TextRun, Window, div, prelude::FluentBuilder,
 };
 
 /// A gpui `TextRun` has no font size: inline code is drawn at the size of the text around it.
@@ -217,11 +217,17 @@ impl RenderOnce for Prose {
             );
         }
         let on_press = cx.try_global::<OnLinkPress>().filter(|_| !links.is_empty());
-        let links = on_press.map(|on| LinksAt {
-            layout: layout.clone(),
-            links,
-            on_press: on.clone(),
-            drawn: vec![],
+        let links = on_press.map(|on| {
+            let on = on.clone();
+            let (places, addresses): (Vec<_>, Vec<_>) = links.into_iter().unzip();
+            OverWords::new(layout.clone(), places, move |i, row, place| {
+                let (on, address) = (on.clone(), addresses[i].clone());
+                place
+                    .debug_selector(move || format!("md-link-{i}-{row}"))
+                    .cursor_pointer()
+                    .on_mouse_down(MouseButton::Left, move |_, _, cx| on.0(address.clone(), cx))
+                    .into_any_element()
+            })
         });
         let size = self.size;
         let trail = trail.map(|el| TrailAt {
@@ -449,7 +455,7 @@ pub fn bubble_fit(
     bubble_box(content, size, mark, agent).max_w(gpui::relative(BUBBLE_MAX))
 }
 
-fn bubble_box(
+pub(super) fn bubble_box(
     content: impl IntoElement,
     size: f32,
     mark: Option<MessageMark>,
@@ -480,7 +486,32 @@ pub fn sent_files(files: impl IntoIterator<Item = AnyElement>) -> Div {
         .children(files)
 }
 
+pub fn around_open_text(files: Div, panel: impl IntoElement, words: Option<AnyElement>) -> Div {
+    let at_the_right = |part: Div| part.col_start(2).min_w_0();
+    div()
+        .grid()
+        .grid_cols(1)
+        .child(at_the_right(files))
+        .child(
+            div()
+                .col_start(1)
+                .col_end(3)
+                .min_w_0()
+                .when(words.is_some(), |d| d.mb(u(8.)))
+                .child(panel),
+        )
+        .children(words.map(|words| at_the_right(div().child(words))))
+}
+
 pub fn sent_file(name: SharedString, glyph: Icon, agent: AgentLook) -> Div {
+    sent_chip(glyph, sent_name(TYPE_META, TEXT, name), agent)
+}
+
+pub fn sent_text(name: &SharedString, agent: AgentLook) -> Div {
+    sent_chip(text_glyph(name), text_name(name), agent)
+}
+
+fn sent_chip(glyph: Icon, name: Div, agent: AgentLook) -> Div {
     div()
         .flex_none()
         .h(u(24.))
@@ -491,7 +522,7 @@ pub fn sent_file(name: SharedString, glyph: Icon, agent: AgentLook) -> Div {
         .rounded(u(6.))
         .bg(color(agent.grey(SENT_FILE_FILL)))
         .child(icon(glyph, u(11.), color(TEXT_PLACEHOLDER)))
-        .child(sent_name(TYPE_META, TEXT, name))
+        .child(name)
 }
 
 pub fn sent_picture(
@@ -517,12 +548,48 @@ pub fn sent_picture(
         .child(sent_name(TYPE_SENT_PICTURE, TEXT_PLACEHOLDER, name).px(u(2.)))
 }
 
-fn sent_name(size: f32, c: u32, name: SharedString) -> Div {
+pub(super) fn sent_name(size: f32, c: u32, name: SharedString) -> Div {
     mono(size, c)
-        .max_w(u(180.))
+        .max_w(u(CHIP_NAME_MAX_W))
         .overflow_hidden()
         .text_ellipsis()
         .child(name)
+}
+
+pub const BEFORE_COUNT: &str = " \u{b7} ";
+
+fn count_at(name: &str) -> Option<usize> {
+    name.rfind(BEFORE_COUNT).filter(|at| {
+        let mut words = name[at + BEFORE_COUNT.len()..].split(' ');
+        let count = words.next().is_some_and(|n| n.parse::<usize>().is_ok());
+        count && words.next().is_some_and(|w| w.starts_with("line"))
+    })
+}
+
+pub(super) fn text_glyph(name: &str) -> Icon {
+    match count_at(name) {
+        Some(_) => Icon::ShellPrompt,
+        None => Icon::File,
+    }
+}
+
+pub(super) fn text_name(name: &SharedString) -> Div {
+    let Some(at) = count_at(name) else {
+        return sent_name(TYPE_META, TEXT, name.clone());
+    };
+    let (named, count) = name.split_at(at);
+    mono(TYPE_META, TEXT)
+        .max_w(u(CHIP_COUNTED_NAME_MAX_W))
+        .overflow_hidden()
+        .flex()
+        .child(div().min_w_0().truncate().child(named.to_string()))
+        .child(
+            div()
+                .debug_selector(|| "chip-lines".into())
+                .flex_none()
+                .whitespace_nowrap()
+                .child(count.to_string()),
+        )
 }
 
 pub const UNSENT_TIP: &str = "Not sent yet: type the message below";
@@ -547,18 +614,26 @@ pub enum ToolMark {
     Waiting,
 }
 
-/// Geist Mono has none of these glyphs: the system's monospace face draws them.
 pub fn status_glyph(size: f32, k: f32, mark: ToolMark) -> Div {
-    let (glyph, c) = match mark {
-        ToolMark::Done => ("\u{2713}", TOOL_OK),
-        ToolMark::Failed => ("\u{2717}", TOOL_BAD),
-        ToolMark::Stopped => ("\u{25a0}", TEXT_HINT),
-        ToolMark::Waiting | ToolMark::Running => ("\u{2026}", TEXT_HINT),
+    let glyph = match mark {
+        ToolMark::Done => {
+            icon(Icon::Check, u(size * TOOL_CHECK), color(TOOL_OK)).into_any_element()
+        }
+        ToolMark::Failed => icon(Icon::X, u(size * TOOL_CROSS), color(TOOL_BAD)).into_any_element(),
+        ToolMark::Stopped => (div().relative().flex_none())
+            .top(u(size * TOOL_SQUARE_DROP))
+            .size(u(size * TOOL_SQUARE))
+            .bg(color(TEXT_HINT))
+            .into_any_element(),
+        ToolMark::Waiting | ToolMark::Running => {
+            mono(size, TEXT_HINT).child("\u{2026}").into_any_element()
+        }
     };
-    mono(size, c)
+    div()
         .flex_none()
         .w(u(TOOL_TAIL_MARK_W * k))
         .flex()
+        .items_center()
         .justify_center()
         .child(glyph)
 }
@@ -592,6 +667,7 @@ pub struct ToolText<'a> {
     pub rest: &'a str,
     pub counts: &'a str,
     pub note: &'a str,
+    pub command: Option<CommandHead<'a>>,
 }
 
 pub fn also_edited_line(size: f32, text: &str) -> Div {
@@ -657,7 +733,13 @@ pub fn tool_row_warned(
         rest,
         counts,
         note: note_full,
+        command,
     } = text;
+    let (described, cant_tell) = match command.map(|c| c.says) {
+        Some(CommandSays::Described(words)) => (Some(words), false),
+        Some(CommandSays::AsWritten { cant_tell }) => (None, *cant_tell),
+        None => (None, false),
+    };
     let (note, subline) = match note_full.split_once('\n') {
         Some((a, b)) => (a, Some(b)),
         None => (note_full, None),
@@ -703,13 +785,16 @@ pub fn tool_row_warned(
         .flex()
         .items_center()
         .gap(u(9. * k))
-        .children(wrench.map(|c| icon(Icon::Wrench, u(size), color(c))))
-        .child(
+        .map(|d| match command {
+            Some(c) => d.child(fold_arrow(size, c.is_open)),
+            None => d.children(wrench.map(|c| icon(Icon::Wrench, u(size), color(c)))),
+        })
+        .children(described.is_none().then(|| {
             mono(size, lead_c)
                 .font_weight(WEIGHT_SEMIBOLD)
                 .flex_none()
-                .child(s(lead)),
-        )
+                .child(s(lead))
+        }))
         .child(
             div()
                 .flex_grow_1()
@@ -718,7 +803,14 @@ pub fn tool_row_warned(
                 .when(!gives_way, |d| d.flex_basis(u(0.)))
                 .flex()
                 .gap(u(9. * k))
-                .children((!rest.is_empty()).then(|| {
+                .children(described.map(|words| {
+                    super::text(TYPE_COMMAND_SAYS * k, lead_c)
+                        .debug_selector(|| "tool-says".to_string())
+                        .min_w_0()
+                        .truncate()
+                        .child(s(words))
+                }))
+                .children((described.is_none() && !rest.is_empty()).then(|| {
                     let target = mono(size, rest_c)
                         .debug_selector(|| "tool-target".to_string())
                         .min_w_0();
@@ -741,6 +833,12 @@ pub fn tool_row_warned(
                         target.truncate().child(s(rest))
                     })
                 }))
+                .children(
+                    command
+                        .and_then(|c| c.risk)
+                        .map(|risk| risk_mark(k, risk, "tool-risk")),
+                )
+                .children(cant_tell.then(|| cant_summarize(k)))
                 .children(counts)
                 .children(warn),
         )
@@ -906,6 +1004,70 @@ pub fn tool_dash(size: f32, agent: AgentLook) -> Div {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    struct Rows(f32, ToolMark);
+
+    impl gpui::Render for Rows {
+        fn render(&mut self, _: &mut Window, _: &mut gpui::Context<Self>) -> impl IntoElement {
+            let Self(size, mark) = *self;
+            let text = ToolText {
+                lead: "$",
+                rest: "ls",
+                note: "0.1s",
+                ..Default::default()
+            };
+            let row = tool_row_warned((size, AgentLook::Claude), None, text, None, mark, None);
+            let glyph = status_glyph(size, size / TOOL_ROW_TYPE, mark);
+            div()
+                .flex()
+                .flex_col()
+                .items_start()
+                .child(row.debug_selector(|| "row".into()))
+                .child(glyph.debug_selector(|| "mark".into()))
+        }
+    }
+
+    #[gpui::test]
+    fn a_tool_row_is_as_large_with_every_mark(cx: &mut gpui::TestAppContext) {
+        cx.use_text_system(gpui_platform::headless().text_system());
+        cx.update(crate::fonts::register);
+        let (rows, cx) = cx.add_window_view(|_, _| Rows(TOOL_ROW_TYPE, ToolMark::Waiting));
+        let mut sizes = |size: f32, mark| {
+            rows.update(cx, |rows, cx| {
+                *rows = Rows(size, mark);
+                cx.notify();
+            });
+            cx.run_until_parked();
+            let row = cx.debug_bounds("row").unwrap().size;
+            (row, cx.debug_bounds("mark").unwrap().size.width)
+        };
+        for size in [TOOL_ROW_TYPE * 0.2, TOOL_ROW_TYPE, TOOL_ROW_TYPE * 2.] {
+            let written = sizes(size, ToolMark::Waiting);
+            for mark in [ToolMark::Done, ToolMark::Failed, ToolMark::Stopped] {
+                assert_eq!(sizes(size, mark), written, "{mark:?} at {size}");
+            }
+        }
+    }
+
+    #[test]
+    fn a_text_that_ends_in_a_count_of_lines_has_the_mark_of_a_terminal() {
+        let of_a_terminal = [
+            "cargo test \u{b7} 200 lines, 143 left out",
+            "ls \u{b7} 1 line",
+        ];
+        for name in of_a_terminal {
+            assert_eq!(text_glyph(name), Icon::ShellPrompt, "{name}");
+        }
+        for name in [
+            "a.rs",
+            "",
+            "a \u{b7} b.txt",
+            "200 lines",
+            "a \u{b7} 3 files",
+        ] {
+            assert_eq!(text_glyph(name), Icon::File, "{name}");
+        }
+    }
 
     fn run(len: usize) -> TextRun {
         TextRun {

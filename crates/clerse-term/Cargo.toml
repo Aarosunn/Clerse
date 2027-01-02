@@ -1,0 +1,15 @@
+[package]
+name = "clerse-term"
+version.workspace = true
+edition.workspace = true
+license.workspace = true
+
+[build-dependencies]
+sha2 = "0.11"
+
+[dev-dependencies]
+clerse-shells = { path = "../clerse-shells" }
+proptest = { version = "=1.12.0", default-features = false, features = ["std"] }
+
+[lints]
+workspace = true

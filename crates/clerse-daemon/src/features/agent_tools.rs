@@ -2,13 +2,14 @@
 
 use crate::App;
 use crate::communication::agent_socket::{KEY_ENV, Key, RELAY_ARG, SOCKET_ENV, Server};
+use crate::drivers::event::Ask;
 use crate::drivers::{self, Purpose, Setup};
 use crate::execution::start::{AGENT_MODE, agent_limits};
 use crate::features::accounts;
 use crate::features::actions::Action;
 use crate::features::spawned::{self, Calls};
-use crate::features::{new_chats, send_message};
-use clerse_protocol::{Account, AccountId, Driver, Model, RpcError, ToolKind};
+use crate::features::{new_chats, read_chats, send_message};
+use clerse_protocol::{Account, AccountId, Driver, Model, RpcError, SPAWN_ROW, ToolKind};
 use serde_json::{Value, json};
 use std::sync::Arc;
 
@@ -18,11 +19,17 @@ pub(crate) const RESULT: &str = "agent_result";
 pub(crate) const SEND: &str = "send_message";
 pub(crate) const OPEN: &str = "open_chat";
 pub(crate) const BRANCH: &str = "branch_chat";
-pub(crate) const SPAWN_ROW: &str = "Start an agent";
+pub(crate) const LIST: &str = "list_chats";
+pub(crate) const READ: &str = "read_chat";
+pub(crate) const CHANGE_SOMETHING: [&str; 4] = [SPAWN, SEND, OPEN, BRANCH];
 pub(crate) const RESULT_ROW: &str = "Wait for agents";
 pub(crate) const SEND_ROW: &str = "Write to a chat";
 pub(crate) const OPEN_ROW: &str = "Open a chat";
 pub(crate) const BRANCH_ROW: &str = "Branch this chat";
+pub(crate) const LIST_ROW: &str = "List the chats";
+pub(crate) const READ_ROW: &str = "Read a chat";
+const NOT_BY_A_SUBAGENT: &str = "nothing will be opened, sent or started: only the chat itself can do \
+                                 that, not an agent it started";
 
 pub(crate) fn ours(name: &str) -> Option<&str> {
     name.strip_prefix("mcp__")?
@@ -50,8 +57,14 @@ pub(crate) fn row(tool: &str, input: &Value) -> Option<(&'static str, ToolKind, 
         SEND => Some((SEND_ROW, ToolKind::Other, input)),
         OPEN => Some((OPEN_ROW, ToolKind::Other, input)),
         BRANCH => Some((BRANCH_ROW, ToolKind::Other, input)),
+        LIST => Some((LIST_ROW, ToolKind::Other, input)),
+        READ => Some((READ_ROW, ToolKind::Other, input)),
         _ => None,
     }
+}
+
+pub(crate) fn opens_a_chat(tool: &str) -> bool {
+    matches!(tool, OPEN | BRANCH)
 }
 
 pub(crate) fn acting(full_name: &str) -> Option<&'static str> {
@@ -64,8 +77,18 @@ pub(crate) fn acting_tool_of(row: &str) -> Option<&'static str> {
         SEND_ROW => Some(SEND),
         OPEN_ROW => Some(OPEN),
         BRANCH_ROW => Some(BRANCH),
+        LIST_ROW => Some(LIST),
+        READ_ROW => Some(READ),
         _ => None,
     }
+}
+
+pub(crate) fn says_nothing_is_done(ask: &mut Ask, tool: Option<&str>) -> bool {
+    let warns = ask.agent.is_some() && tool.is_some_and(|tool| CHANGE_SOMETHING.contains(&tool));
+    if warns {
+        ask.details.push(NOT_BY_A_SUBAGENT.into());
+    }
+    warns
 }
 
 /// Claude moves a call that takes over 2 minutes to the background (docs/spec/DRIVERS.md).
@@ -132,7 +155,7 @@ async fn call(params: &Value, tools: &impl Tools) -> Result<Value, (i64, String)
 }
 
 pub(crate) enum Caller {
-    Chat(Arc<Calls>),
+    Chat(Driver, Arc<Calls>),
     /// It has the tools only so that its CLI sees the same list as its chat's (another list loses
     /// the prompt cache, ADR 0007). Whatever it calls is refused; the words say who it is.
     Refused(&'static str),
@@ -162,8 +185,8 @@ pub(crate) fn give(app: &App, setup: &Setup) -> Option<Given> {
         .filter(|_| setup.agent_tools.is_some())?;
     let (caller, calls) = match setup.purpose {
         Purpose::Chat { .. } => {
-            let calls = Arc::<Calls>::default();
-            (Caller::Chat(calls.clone()), Some(calls))
+            let calls = Arc::new(Calls::of(setup.cli.driver));
+            (Caller::Chat(setup.cli.driver, calls.clone()), Some(calls))
         }
         Purpose::Aside | Purpose::Describe | Purpose::Question => {
             (Caller::Refused("a side question"), None)
@@ -182,6 +205,10 @@ impl Given {
             "args": [RELAY_ARG],
             "env": { SOCKET_ENV: self.server.socket, KEY_ENV: self.key.secret() },
         })
+    }
+
+    pub(crate) fn secret(&self) -> &str {
+        self.key.secret()
     }
 }
 
@@ -212,8 +239,14 @@ impl Tools for Offer {
             Action::Write => send_message::tool(),
             Action::Open => new_chats::open_tool(),
             Action::Branch => new_chats::branch_tool(),
+            Action::List => read_chats::list_tool(),
+            Action::Read => read_chats::read_tool(),
         });
-        described.chain([result_tool()]).collect()
+        let all = described.chain([result_tool()]);
+        match *self.caller {
+            Caller::Chat(Driver::Antigravity, _) => all.map(always_loaded).collect(),
+            Caller::Chat(..) | Caller::Refused(_) => all.collect(),
+        }
     }
 
     async fn call(&self, tool: &str, input: &Value) -> Result<Value, String> {
@@ -222,7 +255,7 @@ impl Tools for Offer {
                 let what = Action::of(tool).unwrap_or(Action::Start).words();
                 return Err(format!("{who} cannot {what}"));
             }
-            Caller::Chat(calls) => calls,
+            Caller::Chat(_, calls) => calls,
         };
         if tool == RESULT {
             return spawned::wait(&self.app, calls, input).await;
@@ -235,19 +268,26 @@ impl Tools for Offer {
             Action::Write => send_message::send(&self.app, &made),
             Action::Open => new_chats::open(&self.app, &made),
             Action::Branch => new_chats::branch(&self.app, &made),
+            Action::List => read_chats::list(&self.app, &made),
+            Action::Read => read_chats::read(&self.app, &made),
         }
     }
+}
+
+fn always_loaded(mut tool: Value) -> Value {
+    tool["_meta"] = json!({ "antigravity/alwaysLoad": true });
+    tool
 }
 
 fn spawn_tool(accounts: &[Account]) -> Value {
     let spawn = format!(
         "Starts an agent: a second chat that does one task in this folder and gives one answer. \
-         Returns at once; collect the answer with {RESULT}. The user limits how many run at once, \
-         in one chat and in all chats; a start past a limit is refused, and the refusal names \
-         the limit. All of them end when your turn ends, so collect what you need before that. An \
-         agent knows nothing of this conversation: the task must say all it needs. It cannot ask \
-         you anything and cannot start agents. It can run on another account or model than you; it \
-         then uses that account's quota.\n\nAccounts:\n{}",
+         Returns at once. The agent goes on after your turn ends: collect its answer with \
+         {RESULT}, now or in a later turn. If it ends and you have not collected its answer, \
+         Clerse tells you once your turn is over. The user limits how many run at once, in one \
+         chat and in all chats; a start past a limit is refused, and the refusal names the limit. \
+         An agent knows nothing of this conversation: the task must say all it needs. It cannot ask you anything and cannot start agents. It can run on another \
+         account or model than you; it then uses that account's quota.\n\nAccounts:\n{}",
         accounts
             .iter()
             .filter(|a| can_run_agents(a))
@@ -293,9 +333,9 @@ fn spawn_tool(accounts: &[Account]) -> Value {
 
 fn result_tool() -> Value {
     let result = format!(
-        "Waits until one of the agents you started with {SPAWN} has ended, or until wait_secs are \
-         over, and says how each stands: its answer if it is done, what it does if it still runs. \
-         Call it again for those that still run."
+        "Waits until one of the agents you started with {SPAWN}, in this turn or an earlier one, \
+         has ended, or until wait_secs are over, and says how each stands: its answer if it is \
+         done, what it does if it still runs. Call it again for those that still run."
     );
     json!({
         "name": RESULT,
@@ -305,8 +345,8 @@ fn result_tool() -> Value {
             "properties": {
                 "agents": {
                     "type": "array", "items": {"type": "integer"},
-                    "description": format!("The numbers {SPAWN} gave. Left out: all whose \
-                                            answer you do not have yet."),
+                    "description": format!("The numbers {SPAWN} gave. Left out: all that \
+                                            run or whose answer you do not have yet."),
                 },
                 "wait_secs": {
                     "type": "integer", "minimum": 0, "maximum": MAX_WAIT_SECS,

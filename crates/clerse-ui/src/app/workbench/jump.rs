@@ -79,6 +79,7 @@ impl Workbench {
             l.model.select(Some(win as clerse_protocol::NodeId));
             l.dirty = true;
         }
+        self.view_goes_to(win);
         self.flash_window(FlashAt::Window(win), WINDOW_FLASH_MS, cx);
         cx.notify();
     }
@@ -113,9 +114,13 @@ impl Workbench {
             l.dirty = true;
             return true;
         }
+        self.go_to_card(v, cx);
+        true
+    }
+
+    pub(crate) fn go_to_card(&mut self, v: ViewId, cx: &mut Context<Self>) {
         let at = FlashAt::Window(crate::viewer::view_win(v));
         self.flash_with(at, FLASH_MS, true, cx);
-        true
     }
 
     fn pan_to_window(&mut self, win: WinId, cx: &mut Context<Self>) {
@@ -127,7 +132,7 @@ impl Workbench {
         };
         let zoom = self.target_camera().zoom;
         let middle = |at: f32, len: f32, c: f32, room: f32| c + room / 2. - (at + len / 2.) * zoom;
-        let (r, c) = (w.rect, c);
+        let r = self.at_rest(w.section, w.rect);
         let pan = (middle(r.x, r.w, c.x, c.w), middle(r.y, r.h, c.y, c.h));
         self.glide_camera(pan, zoom, cx);
     }

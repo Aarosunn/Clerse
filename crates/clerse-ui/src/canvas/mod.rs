@@ -1,6 +1,7 @@
 pub mod camera;
 pub mod carry;
 pub mod carrying;
+pub mod changes;
 pub mod drag;
 pub mod expand;
 pub mod fit;
@@ -14,6 +15,7 @@ pub mod resize;
 pub mod room;
 pub mod scene;
 pub mod section;
+pub(crate) mod see_all;
 pub mod select;
 pub mod split_tree;
 pub mod views_window;

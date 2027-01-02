@@ -12,6 +12,9 @@ use clerse_protocol::{
 };
 use std::collections::{HashMap, HashSet};
 
+mod reads;
+use reads::{is_whole_file, last_read_in};
+
 const MAX_TITLE: usize = 200;
 
 fn check_node(app: &App, project: ProjectId, id: NodeId) -> Result<(), RpcError> {
@@ -212,7 +215,7 @@ pub(crate) fn update(
         .ok_or_else(|| not_found(format!("no view {id}")))?;
     let is_stale = match seen.get(&id) {
         Some(read) => *read != times,
-        None => v.item.kind == ViewKind::Figure && !as_it_was_made,
+        None => matches!(v.item.kind, ViewKind::Figure | ViewKind::Progress) && !as_it_was_made,
     };
     if item_changed && is_stale {
         return Err(RpcError::new(
@@ -301,35 +304,26 @@ pub(crate) fn restore(app: &App, id: ViewId, seen: &mut Seen) -> Result<View, Rp
 }
 
 pub(crate) fn announce_calls(app: &App, project_id: ProjectId, nodes: &HashSet<NodeId>) {
-    let views = match app.store.list_views(project_id) {
-        Ok(views) => views,
-        Err(e) => return could_not_read(project_id, &e),
-    };
-    let shows_one = |v: &View| {
-        let shown_at = match v.item.kind {
-            ViewKind::Progress => v.item.node_id.or(v.node_id),
-            _ => v.item.node_id.filter(|_| v.item.tool_use_id.is_some()),
-        };
-        shown_at.is_some_and(|n| nodes.contains(&n))
-    };
-    let told = views.iter().filter(|v| shows_one(v)).map(|v| v.id);
-    announce(app, project_id, told);
-}
-
-pub(crate) fn announce_plan(app: &App, project_id: ProjectId, node: NodeId) {
-    match app.store.views_with_the_plan_of(project_id, node) {
-        Ok(views) => announce(app, project_id, views),
+    match app.store.cards_showing(nodes) {
+        Ok(cards) => announce(app, cards),
         Err(e) => could_not_read(project_id, &e),
     }
 }
 
-fn announce(app: &App, project_id: ProjectId, views: impl IntoIterator<Item = ViewId>) {
+pub(crate) fn announce_plan(app: &App, project_id: ProjectId, node: NodeId) {
+    match app.store.views_with_the_plan_of(project_id, node) {
+        Ok(views) => announce(app, views),
+        Err(e) => could_not_read(project_id, &e),
+    }
+}
+
+pub(crate) fn announce(app: &App, views: impl IntoIterator<Item = ViewId>) {
     for id in views {
         let _order = app.view_changes();
         match app.store.get_view(id) {
-            Ok(Some(view)) => app.emit(project_id, Event::ViewUpdated { view }),
+            Ok(Some(view)) => app.emit(view.project_id, Event::ViewUpdated { view }),
             Ok(None) => {}
-            Err(e) => could_not_read(project_id, &e),
+            Err(e) => eprintln!("clerse-daemon: could not read View {id}: {e}"),
         }
     }
 }
@@ -371,6 +365,10 @@ pub(crate) fn linked_context(
         }
         for view in left_out.remove(&s.id).unwrap_or_default() {
             sent.entry(view).or_insert(None);
+        }
+        let read_here = |v: &&View| v.item.kind == ViewKind::File && v.item.node_id == Some(s.id);
+        for v in views.iter().filter(read_here) {
+            sent.entry(v.id).or_insert(None);
         }
         if s.role != Role::User || !answered(i) {
             continue;
@@ -468,13 +466,34 @@ fn name_of(v: &View) -> String {
     }
 }
 
+fn has_text_of_its_own(t: &ViewItem) -> bool {
+    match t.kind {
+        ViewKind::Figure => true,
+        ViewKind::File => t.text.is_some(),
+        _ => false,
+    }
+}
+
 fn is_as_written(app: &App, v: &View, chain: &[Step]) -> Result<bool, RpcError> {
     let made_at = (v.item.node_id).filter(|n| chain.iter().any(|step| step.id == *n));
-    let Some(made_at) = made_at.filter(|_| v.item.kind == ViewKind::Figure) else {
+    let Some(made_at) = made_at.filter(|_| has_text_of_its_own(&v.item)) else {
         return Ok(false);
     };
-    let reply = app.store.get_node(made_at).map_err(internal)?;
-    Ok(reply.is_some_and(|r| v.item.is_as_written(&r.content)))
+    let Some(reply) = app.store.get_node(made_at).map_err(internal)? else {
+        return Ok(false);
+    };
+    if v.item.kind == ViewKind::Figure {
+        return Ok(v.item.is_as_written(&reply.content));
+    }
+    let (Some(text), Some(read)) = (&v.item.text, last_read_in(&reply.content, &v.item)) else {
+        return Ok(false);
+    };
+    let whole = match read.has_more {
+        true => app.store.output(made_at, &read.id).map_err(internal)?,
+        false => None,
+    };
+    let read = whole.map(|w| w.text).or_else(|| read.result.clone());
+    Ok(read.is_some_and(|read| is_whole_file(&read, text)))
 }
 
 fn render(
@@ -485,7 +504,7 @@ fn render(
 ) -> Result<Option<AttachmentInput>, RpcError> {
     let t = &v.item;
     let in_chain = |n: NodeId| chain.iter().any(|c| c.id == n);
-    if t.kind != ViewKind::Figure && t.node_id.is_some_and(in_chain) {
+    if !has_text_of_its_own(t) && t.node_id.is_some_and(in_chain) {
         return Ok(None);
     }
     if t.kind == ViewKind::Progress

@@ -2,7 +2,10 @@ use crate::control::paths;
 use crate::control::permissions::{Asks, PermUpdate};
 use crate::data::store::DbResult;
 use crate::drivers::event::{DriverEvent, End, TurnEnd, Woke};
-use crate::drivers::{self, AnySession, GoesOn, Gone, NotOpen, Origin, Prompt, Setup, Stop};
+use crate::drivers::remote::Remote;
+use crate::drivers::{
+    self, AnySession, GoesOn, Gone, NotOpen, Origin, Prompt, PromptText, Setup, Stop,
+};
 use crate::execution::held::SILENT_FOR;
 use crate::execution::history::{Retry, Told};
 use crate::execution::pool::{self, Live, Parked};
@@ -13,13 +16,14 @@ use crate::features::folder;
 use crate::features::plan::PlanNote;
 use crate::features::shells::Running;
 use crate::features::spawned::{Calls, Spawned};
-use crate::features::{changed, chat, reports, session_name, views};
+use crate::features::{changed, chat, copies, remote, reports, same_folder, session_name, views};
 use crate::{App, TurnSlot};
 use clerse_protocol::{
     AgentStatus, AttachmentId, AttachmentKind, EndReason, Event, LeftOutView, Node, NodeId,
-    NodeStatus, PermissionMode, ProjectId, SessionNote, ViewId,
+    NodeStatus, PermissionMode, ProjectId, RemoteControl, SessionNote, ViewId,
 };
-use std::collections::HashMap;
+use std::collections::{BTreeSet, HashMap};
+use std::path::{Path, PathBuf};
 use std::sync::Arc;
 use tokio::sync::Notify;
 use tokio::time::Instant;
@@ -62,7 +66,7 @@ pub(crate) fn add_own_turn(app: &App, node: NodeId, cost: Option<f64>) {
 
 pub(in crate::execution) struct Reuse {
     pub(in crate::execution) tip: NodeId,
-    pub(in crate::execution) stopped: Option<String>,
+    pub(in crate::execution) stopped: Option<PromptText>,
 }
 
 pub(in crate::execution) struct Turn {
@@ -91,6 +95,7 @@ pub(in crate::execution) struct Turn {
     pub(in crate::execution) spawned: Option<Spawned>,
     pub(in crate::execution) changes: Option<changed::Watch>,
     pub(in crate::execution) found: Option<changed::Found>,
+    pub(in crate::execution) worked_in: BTreeSet<PathBuf>,
 }
 
 enum Then {
@@ -154,14 +159,24 @@ impl Turn {
 
     async fn tell_changes(mut self) {
         let (app, node, found) = (self.app.clone(), self.node.id, self.found.take());
+        let (by, folder) = (self.chats_reply(), self.setup.cwd().to_path_buf());
+        let (project, worked_in) = (self.project_id, std::mem::take(&mut self.worked_in));
         drop(self);
-        changed::tell(&app, node, found).await;
+        let unnamed = changed::tell(&app, node, found).await;
+        if let Some(files) = unnamed.filter(|files| !files.shared) {
+            let paths = files.paths.iter().map(Path::new);
+            same_folder::edited(&app, by, &folder, paths);
+        }
+        copies::after_reply(&app, project, &folder, worked_in).await;
     }
 
     async fn run_turn(&mut self, origin: Origin, mut prompt: Prompt) {
         let waits = self.spawned.as_ref().is_some_and(Spawned::asks_folder);
         if waits && !self.folder_answered().await {
             return;
+        }
+        if let Some(agent) = &mut self.spawned {
+            agent.begins(&self.app, self.node.id);
         }
         let reuse = self.reuse.take();
         let idle = match reuse.as_ref().map(|r| r.tip) {
@@ -191,7 +206,7 @@ impl Turn {
                 });
             }
         }
-        self.changes = changed::Watch::begin(&self.app, self.setup.cwd());
+        self.changes = changed::Watch::begin(&self.app, &self.setup.folders);
         self.run_once(idle, &origin, &prompt).await;
         if self.resume_miss
             && let Some(retry) = self.retry.take()
@@ -269,7 +284,7 @@ impl Turn {
 
     pub(in crate::execution) async fn go_on(mut self, live: Live) {
         let session = self.take_over(live);
-        self.changes = changed::Watch::begin(&self.app, self.setup.cwd());
+        self.changes = changed::Watch::begin(&self.app, &self.setup.folders);
         self.attend(session, "is the CLI's own").await;
         self.tell_changes().await;
     }
@@ -285,6 +300,9 @@ impl Turn {
         let mut goes_on = None;
         if let Some(mut live) = idle {
             let sent = live.session.send(prompt, &self.setup).is_ok();
+            if let Some(Woke::Phone(message)) = live.woken.take() {
+                self.quote_phone(&message);
+            }
             let mut session = self.take_over(live);
             if sent {
                 goes_on = Some(session);
@@ -390,6 +408,16 @@ impl Turn {
         if let Some(calls) = &self.calls {
             calls.begin(self.node.id, &self.setup);
         }
+        if self.spawned.is_none() {
+            let remote = session.remote().cloned();
+            let attended = remote::Attended {
+                reply: self.node.id,
+                project_id: self.project_id,
+                purpose: self.setup.purpose.clone(),
+                remote: remote.unwrap_or_else(|| Remote::without_process(RemoteControl::Off)),
+            };
+            remote::attends(&self.app, attended);
+        }
         eprintln!(
             "clerse-daemon: turn for node {} {how} (pid {:?})",
             self.node.id,
@@ -427,7 +455,7 @@ impl Turn {
                     break Left::Stopped;
                 }
                 decided = self.asks.decided() => {
-                    heard = Instant::now();
+                    heard = self.gave_a_sign();
                     if let Some(u) = decided.update {
                         self.apply_permission(u);
                     }
@@ -451,8 +479,8 @@ impl Turn {
                     break if failed { Left::Spent } else { Left::Free };
                 }
                 said = session.next() => {
-                    heard = Instant::now();
-                    let wakes = matches!(said, Ok(DriverEvent::Woken(_)));
+                    heard = self.gave_a_sign();
+                    let wakes = said.as_ref().is_ok_and(DriverEvent::is_report);
                     self.running.report_due(wakes || session.report_due());
                     let stopping = stop_by.is_some();
                     let mut ev = match said {
@@ -540,7 +568,8 @@ impl Turn {
             let old_files = (session.files_since())
                 .is_some_and(|at| folder::answered_since(&self.app, &self.setup.folders, at));
             let id = self.park(session, woken);
-            if !still_current_epoch || failed || old_files {
+            let old_mode = remote::keeps_an_old_mode(&self.app, self.node.id);
+            if !still_current_epoch || failed || old_files || old_mode {
                 self.app.live.expire(id);
             }
             self.end_if_put_away();
@@ -566,6 +595,13 @@ impl Turn {
             }
         }
         self.settling = None;
+    }
+
+    fn gave_a_sign(&self) -> Instant {
+        if let Some(agent) = &self.spawned {
+            agent.gave_a_sign();
+        }
+        Instant::now()
     }
 
     fn end_if_put_away(&self) {
@@ -598,6 +634,11 @@ impl Turn {
         !agents && self.slot.is_some() && self.app.cancel_turn_of(self.node.id)
     }
 
+    fn chats_reply(&self) -> NodeId {
+        let helpers = self.spawned.as_ref().map(Spawned::started_by);
+        helpers.unwrap_or(self.node.id)
+    }
+
     fn window_head(&self) -> Option<NodeId> {
         let known = self.slot.as_ref().and_then(TurnSlot::window);
         known.or_else(|| self.app.store.window_head(self.node.id).ok().flatten())
@@ -609,6 +650,7 @@ impl Turn {
                 Ok(DriverEvent::YesNotSaid { ask, told_no, why }) => {
                     self.yes_not_said(ask, told_no, &why);
                 }
+                Ok(DriverEvent::PhoneAnswered(ask)) => self.phone_answered(ask),
                 Ok(DriverEvent::TurnEnd(end)) if end.unsent => self.not_heard(),
                 Ok(_) => {}
                 Err(gone) => return gone,

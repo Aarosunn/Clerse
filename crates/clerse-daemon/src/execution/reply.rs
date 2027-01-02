@@ -232,6 +232,17 @@ pub(crate) fn start_tool(
     );
 }
 
+pub(crate) fn tool_again(app: &App, node: &mut Node, tool: &ToolStart) -> bool {
+    let Some(row) = node.content.tools.iter_mut().find(|t| t.id == tool.id) else {
+        return false;
+    };
+    (row.name, row.kind) = (tool.name.clone(), tool.kind);
+    row.input.clone_from(&tool.input);
+    save(app, node);
+    tell(app, node, Event::NodeUpdated { node: node.clone() });
+    true
+}
+
 fn keep_whole(app: &App, node: NodeId, call: &str, whole: &ToolOutput) -> bool {
     let kept = app.store.keep_output(node, call, whole);
     if let Err(e) = &kept {
@@ -297,8 +308,15 @@ pub(crate) fn answer_tool(app: &App, node: &mut Node, u: &PermUpdate) -> bool {
     let found = set_answer(node, u);
     if found {
         save(app, node);
+        if is_question(node, &u.tool_use_id) {
+            tell(app, node, Event::NodeUpdated { node: node.clone() });
+        }
     }
     found
+}
+
+fn is_question(node: &Node, tool_id: &str) -> bool {
+    (node.content.tools.iter()).any(|t| t.id == tool_id && t.kind == ToolKind::Question)
 }
 
 fn set_answer(node: &mut Node, u: &PermUpdate) -> bool {

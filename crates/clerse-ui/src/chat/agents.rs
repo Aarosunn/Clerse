@@ -1,6 +1,11 @@
 use std::collections::{BTreeSet, HashMap};
 
+use crate::hub::model::Helpers;
 use clerse_protocol::{Agent, AgentId, AgentStatus, Call, NodeId, ProjectId};
+
+pub(crate) fn is_helper(a: &Agent) -> bool {
+    a.account_id.is_some()
+}
 
 fn progress(a: &Agent) -> (bool, u32) {
     (a.status != AgentStatus::Running, a.tool_call_count)
@@ -53,27 +58,40 @@ impl Book {
         self.asked.clear();
     }
 
+    pub fn ask_again(&mut self, root: NodeId) {
+        self.asked.remove(&root);
+    }
+
     pub fn clear(&mut self) {
         *self = Self::default();
     }
 
     pub fn replace(&mut self, root: NodeId, list: Vec<Agent>) {
         self.asked.insert(root);
-        let chat = self.chats.entry(root).or_default();
-        let mut known: HashMap<AgentId, Agent> = std::mem::take(chat)
-            .into_iter()
-            .map(|a| (a.id, a))
-            .collect();
-        *chat = (list.into_iter())
+        let mut was = self.chats.remove(&root).unwrap_or_default();
+        for other in self.chats.values_mut() {
+            was.extend(other.extract_if(.., |a| list.iter().any(|n| n.id == a.id)));
+        }
+        let mut known: HashMap<AgentId, Agent> = was.into_iter().map(|a| (a.id, a)).collect();
+        let mut chat: Vec<Agent> = (list.into_iter())
             .map(|a| match known.remove(&a.id) {
-                Some(k) if progress(&k) > progress(&a) => k,
+                Some(k) if progress(&k) > progress(&a) => Agent {
+                    chat_id: a.chat_id,
+                    ..k
+                },
                 _ => a,
             })
             .collect();
         chat.sort_by_key(|a| a.started_at);
+        self.chats.insert(root, chat);
     }
 
     pub fn update(&mut self, agent: Agent) {
+        for (&root, list) in &mut self.chats {
+            if root != agent.chat_id {
+                list.retain(|a| a.id != agent.id);
+            }
+        }
         let chat = self.chats.entry(agent.chat_id).or_default();
         match chat.iter_mut().find(|a| a.id == agent.id) {
             Some(a) => *a = agent,
@@ -82,6 +100,18 @@ impl Book {
                 chat.sort_by_key(|a| a.started_at);
             }
         }
+    }
+
+    pub fn helpers(&self) -> Helpers {
+        let mut n = Helpers::default();
+        for a in self
+            .all()
+            .filter(|a| is_helper(a) && a.status == AgentStatus::Running)
+        {
+            n.work += 1;
+            n.silent += usize::from(a.quiet_since.is_some());
+        }
+        n
     }
 
     pub fn any_running(&self) -> bool {
@@ -120,6 +150,7 @@ pub(crate) mod tests {
             answer: None,
             started_at,
             ended_at: None,
+            quiet_since: None,
         }
     }
 
@@ -188,6 +219,26 @@ pub(crate) mod tests {
         on.tool_call_count = 3;
         b.replace(1, vec![ended, on]);
         assert_eq!(seen(&b)[1], (ib, 3, true));
+    }
+
+    #[test]
+    fn an_agent_of_a_branch_that_was_cut_loose_is_one_agent() {
+        let of = |chat_id, status| Agent {
+            chat_id,
+            ..agent("a", status, 20)
+        };
+        let (runs, done) = (AgentStatus::Running, AgentStatus::Done);
+        let mut listed = Book::default();
+        listed.replace(1, vec![of(1, runs)]);
+        listed.replace(3, vec![of(3, done)]);
+        let mut told = Book::default();
+        told.replace(1, vec![of(1, runs)]);
+        told.update(of(3, done));
+        for b in [listed, told] {
+            assert_eq!(b.all().count(), 1);
+            assert_eq!(b.of(3)[0].status, done);
+            assert!(!b.any_running(), "the clock stops");
+        }
     }
 
     #[test]

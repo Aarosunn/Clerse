@@ -11,11 +11,13 @@ use crate::features::agent_tools;
 use crate::features::folder::{self, Folder};
 use crate::features::projects::NoFolder;
 use crate::features::spawned::Calls;
+use crate::features::transcripts;
 use clerse_protocol::{
     AttachmentInput, Capabilities, Driver, EndReason, NodeId, PermissionMode, RulesGo, UsageWindow,
 };
 use event::{AskId, BackgroundLine, ContextNow, DriverEvent};
 use process::Life;
+use remote::Remote;
 use std::collections::BTreeSet;
 use std::convert::Infallible;
 use std::path::Path;
@@ -31,6 +33,7 @@ pub(crate) mod event;
 mod harm;
 mod json;
 pub(crate) mod process;
+pub(crate) mod remote;
 mod rpc;
 #[cfg(test)]
 pub(crate) mod script;
@@ -120,6 +123,9 @@ pub(crate) trait Session {
         None
     }
     fn agent_calls(&self) -> Option<&Arc<Calls>> {
+        None
+    }
+    fn remote(&self) -> Option<&Remote> {
         None
     }
 }
@@ -322,8 +328,49 @@ impl Origin {
     }
 }
 
+/// Claude reads the file of each `@path` in the last text block and asks nobody (DRIVERS.md 4.5).
+#[derive(Debug, Clone, PartialEq)]
+pub(crate) struct PromptText {
+    foreign: String,
+    users_or_clerses: Option<String>,
+}
+
+impl PromptText {
+    pub(crate) fn own(text: impl Into<String>) -> Self {
+        PromptText {
+            foreign: String::new(),
+            users_or_clerses: Some(text.into()),
+        }
+    }
+
+    pub(crate) fn foreign(text: impl Into<String>) -> Self {
+        PromptText {
+            foreign: text.into(),
+            users_or_clerses: None,
+        }
+    }
+
+    pub(crate) fn behind(self, foreign: String, clerses_line: &str) -> Self {
+        match self.users_or_clerses {
+            Some(own) if self.foreign.is_empty() => PromptText {
+                foreign,
+                users_or_clerses: Some(format!("{clerses_line}{own}")),
+            },
+            own => PromptText {
+                foreign: format!("{foreign}{clerses_line}{}", self.foreign),
+                users_or_clerses: own,
+            },
+        }
+    }
+
+    pub(crate) fn whole(&self) -> String {
+        let own = self.users_or_clerses.as_deref().unwrap_or("");
+        format!("{}{own}", self.foreign)
+    }
+}
+
 pub(crate) struct Prompt {
-    pub text: String,
+    pub text: PromptText,
     pub attachments: Vec<AttachmentInput>,
 }
 
@@ -392,7 +439,7 @@ pub(crate) enum AnySession {
     Codex(Box<codex::CodexSession>),
     Acp(Box<acp::AcpSession>),
     #[cfg(test)]
-    Script(script::ScriptSession),
+    Script(Box<script::ScriptSession>),
 }
 
 pub(crate) async fn ask_once<T>(
@@ -499,7 +546,9 @@ impl AnySession {
                 }
                 let held = held.filter(|_| now.own_settings);
                 let held = held.map(|held| Box::new(held) as claude::Held);
-                claude::ClaudeSession::open(&now, origin, name, tools, held)
+                let login = now.cli.config_dir.as_deref();
+                let projects = transcripts::projects_dir(&app.transcripts_dir, login);
+                claude::ClaudeSession::open(&now, origin, name, tools, held, projects)
                     .map(|s| AnySession::Claude(Box::new(s)))
                     .map_err(NotOpen::Failed)
             }
@@ -628,6 +677,10 @@ impl AnySession {
 
     pub(crate) fn agent_calls(&self) -> Option<&Arc<Calls>> {
         each!(self, s => s.agent_calls())
+    }
+
+    pub(crate) fn remote(&self) -> Option<&Remote> {
+        each!(self, s => s.remote())
     }
 }
 

@@ -42,6 +42,8 @@ pub(crate) enum LockOrder {
     Turns,
     Asides,
     Links,
+    Quiet,
+    Remotes,
     Store,
 }
 

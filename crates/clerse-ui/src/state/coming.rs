@@ -51,6 +51,10 @@ impl AllComing {
         Some(self.waits.remove(i))
     }
 
+    pub(super) fn waits_for(&self, call: &Call) -> bool {
+        self.waits.iter().any(|c| c.call == *call)
+    }
+
     pub(super) fn note_is_there(&mut self, call: &Call, view: ViewId) {
         let mut waits = self.waits.iter_mut();
         if let Some(c) = waits.find(|c| c.note.is_none() && c.call == *call) {
@@ -157,7 +161,7 @@ impl Model {
         }
     }
 
-    fn stayed(&self, from: Option<NodeId>) -> bool {
+    pub(super) fn stayed(&self, from: Option<NodeId>) -> bool {
         match (self.selected, from) {
             (Some(now), Some(from)) => now == from || self.same_window(now, from),
             (now, from) => now == from,

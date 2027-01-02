@@ -10,7 +10,9 @@ fn branch_5(docked: bool) -> clerse_protocol::Node {
     n
 }
 
-fn open_versions(cx: &mut TestAppContext) -> (Entity<Workbench>, &mut VisualTestContext) {
+pub(super) fn open_versions(
+    cx: &mut TestAppContext,
+) -> (Entity<Workbench>, &mut VisualTestContext) {
     cx.update(crate::app::bind_keys);
     let mut m = live_model();
     let nodes = vec![
@@ -76,7 +78,7 @@ fn item_of(wb: &Entity<Workbench>, cx: &mut VisualTestContext, n: NodeId) -> usi
     })
 }
 
-fn docked(wb: &Entity<Workbench>, cx: &mut VisualTestContext, on: bool) {
+pub(super) fn docked(wb: &Entity<Workbench>, cx: &mut VisualTestContext, on: bool) {
     wb.update_in(cx, |t, w, cx| {
         t.with_live(w, cx, |l| {
             l.model.on_response(
@@ -538,7 +540,7 @@ fn minimise_is_refused_while_it_answers_and_without_its_message(cx: &mut TestApp
     );
 }
 
-fn docked_in_place(wb: &Entity<Workbench>, cx: &mut VisualTestContext) -> usize {
+pub(super) fn docked_in_place(wb: &Entity<Workbench>, cx: &mut VisualTestContext) -> usize {
     docked(wb, cx, true);
     let ask = item_of(wb, cx, 3);
     click_on(cx, sel(format!("att-1-{ask}-next")));
@@ -1099,4 +1101,62 @@ fn a_jump_to_another_workspace_shows_the_docked_branch_it_is_for(cx: &mut TestAp
         assert_eq!(l.docks.len(), 1);
         assert!(!l.hidden.contains(&26), "its version shows");
     });
+}
+
+#[gpui::test]
+fn a_docked_branch_has_a_view_of_its_own(cx: &mut TestAppContext) {
+    clerse_theme::motion::force_on();
+    let (wb, cx) = open_versions(cx);
+    let talk = |cx: &mut VisualTestContext, id: NodeId, parent: NodeId| {
+        let by = super::inbox::by_chat(Some(940));
+        let asked = super::inbox::sent_message(id, parent, Some(by));
+        super::inbox::tell(&wb, cx, Event::NodeCreated { node: asked });
+        let node = said(id + 1, Some(id), Role::Assistant, "Yes.");
+        super::inbox::tell(&wb, cx, Event::NodeCreated { node });
+    };
+    talk(cx, 20, 4);
+    talk(cx, 30, 6);
+    super::agent_talk::talk_is(&wb, cx, "views");
+    let ask = docked_in_place(&wb, cx);
+    let shows = |cx: &mut VisualTestContext, view: &str| {
+        advance_chats(cx, 1.);
+        let name = format!("talk-shows-{view}-1");
+        assert!(super::inbox::is_there(cx, &name), "{name}");
+    };
+    shows(cx, "Yours");
+    super::agent_talk::press(cx, "talk-view-everything-1");
+    shows(cx, "Everything");
+    click_on(cx, sel(format!("att-1-{ask}-prev")));
+    shows(cx, "Yours");
+}
+
+#[gpui::test]
+fn a_docked_branch_tried_again_keeps_its_view(cx: &mut TestAppContext) {
+    clerse_theme::motion::force_on();
+    let (wb, cx) = open_versions(cx);
+    let by = super::inbox::by_chat(Some(940));
+    let node = super::inbox::sent_message(30, 6, Some(by));
+    super::inbox::tell(&wb, cx, Event::NodeCreated { node });
+    let node = said(31, Some(30), Role::Assistant, "Yes.");
+    super::inbox::tell(&wb, cx, Event::NodeCreated { node });
+    super::agent_talk::talk_is(&wb, cx, "views");
+    docked_in_place(&wb, cx);
+    super::agent_talk::press(cx, "talk-view-agents-1");
+    assert!(super::inbox::is_there(cx, "talk-shows-Agents-1"));
+    let mut user = super::inbox::sent_message(32, 6, Some(by));
+    user.content.resend_of = Some(30);
+    let call = Call::TurnResend {
+        node_id: 30,
+        prompt: None,
+        options: Default::default(),
+    };
+    let reply = said(33, Some(32), Role::Assistant, "Yes.");
+    wb.update(cx, |t, _| {
+        let l = t.live_mut().unwrap();
+        let started = json!({"user_node": user, "assistant_node": reply});
+        l.model.on_response(&call, Ok(started));
+        l.dirty = true;
+    });
+    advance_chats(cx, 2.);
+    assert!(super::inbox::is_there(cx, "talk-shows-Agents-1"));
 }

@@ -1,16 +1,19 @@
 use super::super::{
-    AccountRow, Along, FirstRepos, NewMessage, Starts, attempts, clear, nodes, path, views,
+    AccountRow, Along, FirstRepos, NewMessage, NewSchedule, Starts, attempts, clear, nodes, path,
+    views,
 };
 use super::*;
 use clerse_protocol::{
-    Agent, CanvasChat, Driver, ItemState, Node, PermissionMode, PlanTask, ProjectId, Shell,
-    ToolCall, TurnOptions, View, ViewKind, ViewPlace, ViewState, Writer, WrittenBy,
+    Agent, CanvasChat, CanvasLayout, Driver, ItemState, Node, PermissionMode, PlanTask, ProjectId,
+    Shell, ToolCall, TurnOptions, View, ViewKind, ViewPlace, ViewState, When, Writer, WrittenBy,
 };
 use proptest::prelude::*;
 use rusqlite::types::Value as Sql;
 use serde_json::{Value, json};
 use std::collections::{BTreeMap, BTreeSet};
 use std::path::PathBuf;
+
+mod due;
 
 const AT: i64 = 1_000;
 
@@ -282,6 +285,17 @@ impl World {
     }
 }
 
+fn schedule(s: &Store, head: NodeId) {
+    let new = NewSchedule {
+        head,
+        text: "later",
+        when: &When::Once { at: AT },
+        zone: None,
+        next_at: AT,
+    };
+    s.add_schedule(&new).unwrap();
+}
+
 fn world() -> World {
     let dir = tempfile::tempdir().unwrap();
     let db = dir.path().join("canvas.db");
@@ -382,12 +396,15 @@ fn world() -> World {
             chat,
             reply,
         },
+        about: None,
         text: "waits",
         goes_along: false,
         options: &options,
         attach: &[],
+        schedule: None,
     };
     let waiting = s.add_message(&message(chat, owner, None, None)).unwrap();
+    schedule(&s, chat);
     let from_chat = message(second, Writer::Chat, Some(chat), Some(last_reply));
     s.add_message(&from_chat).unwrap();
     s.set_inbox_receives(chat, false).unwrap();
@@ -474,6 +491,7 @@ fn the_heir_has_the_whole_window() {
         id: wipe.id,
         chat: w.chat,
         heir,
+        leaves: Leaves::Heir,
         wiped_at: AT,
     };
     assert_eq!(w.cards(&wipe), cards);
@@ -966,7 +984,7 @@ fn a_clear_binds_no_card_of_a_branch_that_was_not_wiped() {
 #[test]
 fn a_used_heir_refuses_and_changes_nothing() {
     type Use = fn(&World, NodeId);
-    let uses: [(Used, &str, Use); 13] = [
+    let uses: [(Used, &str, Use); 14] = [
         (Used::WipedAgain, "wiped again", |w, heir| {
             w.wipe(heir);
         }),
@@ -985,12 +1003,17 @@ fn a_used_heir_refuses_and_changes_nothing() {
             let new = NewMessage {
                 head: heir,
                 by,
+                about: None,
                 text: "waits",
                 goes_along: true,
                 options: &options,
                 attach: &[],
+                schedule: None,
             };
             w.s.add_message(&new).unwrap();
+        }),
+        (Used::Schedule, "a message with a time", |w, heir| {
+            schedule(&w.s, heir);
         }),
         (Used::Cleared, "cleared", |w, heir| {
             w.s.clear_window(heir, 2, &[], &[], AT).unwrap();
@@ -1156,6 +1179,57 @@ fn a_layout_that_does_not_read_is_left_as_it_is() {
     assert_eq!(w.stored_layout(), unread);
     assert_eq!(w.undo(&wipe), Ok(w.chat));
     assert_same(&w.rows(), &before, "an unread layout");
+}
+
+#[test]
+fn a_branch_without_a_window_is_cut_loose_only_while_it_waits() {
+    for is_erased in [false, true] {
+        let w = world();
+        let branch = json!({"text": "alone", "branch_head": true});
+        let branch = add(&w.s, w.p, Some(w.first_reply), Role::User, branch);
+        mark(&w.s, branch, "auto");
+        let wiped = w.s.wipe_with_window(branch, AT).unwrap().unwrap().wipe;
+        assert_eq!(wiped.leaves, Leaves::Nothing);
+        if is_erased {
+            erase(&w, branch);
+        }
+        let heir = w.wipe(w.chat).heir;
+        let now = node(&w.s, branch);
+        let (above, cut_from) = match is_erased {
+            true => (Some(w.first_reply), None),
+            false => (None, Some(heir)),
+        };
+        assert_eq!(
+            (now.parent_id, now.content.detached_from),
+            (above, cut_from)
+        );
+        assert!(w.s.is_hidden(branch).unwrap());
+    }
+}
+
+#[test]
+fn the_section_of_a_chat_that_waits_takes_no_room_from_a_full_layout() {
+    let w = world();
+    let chat = add(&w.s, w.p, None, Role::User, json!({"text": "alone"}));
+    let section =
+        |root| json!({"root": root, "x": 1.0, "y": 2.0, "w": 3.0, "h": 4.0, "chat_w": 5.0});
+    let sections = |roots: std::ops::Range<NodeId>| -> CanvasLayout {
+        let sections: Vec<Value> = roots.map(section).collect();
+        from_json(json!({ "sections": sections }))
+    };
+    w.s.set_canvas_layout(w.p, sections(chat..chat + 1))
+        .unwrap();
+    let wipe = w.s.wipe_with_window(chat, AT).unwrap().unwrap().wipe;
+    assert_eq!(wipe.leaves, Leaves::Nothing);
+    let full = sections(10_000..10_000 + NodeId::try_from(MAX_SECTIONS).unwrap());
+    let one_less = sections(10_001..10_000 + NodeId::try_from(MAX_SECTIONS).unwrap());
+    for (sent, comes_back) in [(one_less, true), (full, false)] {
+        w.s.set_canvas_layout(w.p, sent.clone()).unwrap();
+        assert_eq!(w.s.canvas_layout(w.p).unwrap(), Some(sent));
+        let stored: CanvasLayout = from_json(w.stored_layout());
+        assert_eq!(stored.sections.len(), MAX_SECTIONS);
+        assert_eq!(stored.sections.iter().any(|s| s.root == chat), comes_back);
+    }
 }
 
 #[test]
@@ -1357,6 +1431,10 @@ fn a_refused_undo_says_why_in_one_sentence() {
             Used::WaitingMessage,
             "a message waits in the new chat in its window",
         ),
+        (
+            Used::Schedule,
+            "the new chat in its window has a message with a time",
+        ),
         (Used::Cleared, "the new chat in its window was cleared"),
         (Used::Title, "the new chat in its window has a title"),
         (
@@ -1410,7 +1488,7 @@ enum AtAWipe {
 
 use AtAWipe::*;
 
-const COLUMNS: [(&str, AtAWipe); 34] = [
+const COLUMNS: [(&str, AtAWipe); 35] = [
     ("agents.chat_id", IsCutLoose),
     ("agents.child_node_id", StaysWithTheOldChat),
     ("agents.parent_node_id", StaysWithTheOldChat),
@@ -1427,6 +1505,7 @@ const COLUMNS: [(&str, AtAWipe); 34] = [
     ("nodes.resend_of", StaysWithTheOldChat),
     ("plans.node_id", StaysWithTheOldChat),
     ("saved_prompts.window_head", StaysWithTheOldChat),
+    ("schedules.window_head", StaysWithTheOldChat),
     ("shells.chat_id", IsCutLoose),
     ("shells.parent_node_id", StaysWithTheOldChat),
     ("tool_outputs.node_id", StaysWithTheOldChat),
@@ -1447,7 +1526,7 @@ const COLUMNS: [(&str, AtAWipe); 34] = [
     ("messages.from_reply", StaysWithTheOldChat),
 ];
 
-const REFERENCES: usize = 30;
+const REFERENCES: usize = 31;
 
 const OTHER_PLACES: [(&str, AtAWipe, &str); 10] = [
     (
@@ -1602,7 +1681,7 @@ fn the_walks_of_a_wipe_use_an_index() {
         clear::WINDOW_UP.to_owned(),
         clear::WINDOW_DOWN.to_owned(),
     ];
-    let consts = [KEEP_BRANCH, HANG_UNDER, REJOIN];
+    let consts = [KEEP_BRANCH, HANG_UNDER, REJOIN, KEEP_CARDS];
     let uses = USES.map(|(_, sql)| sql);
     let consts = (consts.iter().chain(&TAKE_WINDOW).chain(&COPY_SETTINGS))
         .chain(&TAKE_CARDS)
@@ -1783,7 +1862,7 @@ proptest! {
     #[test]
     fn wipe_reopen_undo_is_the_same(
         how in proptest::collection::vec(grows(), 4..24),
-        wiped in proptest::collection::vec(0..64_usize, 1..5),
+        wiped in proptest::collection::vec((0..64_usize, any::<bool>()), 1..5),
         order in Just([0, 1, 2, 3]).prop_shuffle(),
     ) {
         let dir = tempfile::tempdir().unwrap();
@@ -1796,15 +1875,24 @@ proptest! {
         }
         let before = all_tables(&s, Times::Exact);
         let mut waits: Vec<Wipe> = vec![];
-        for at in wiped {
+        for (at, keep_window) in wiped {
             let there = s.list_visible_nodes(p).unwrap();
             let mut cards = s.list_views(p).unwrap();
             cards.retain(|card| !s.is_hidden(card.node_id.unwrap()).unwrap());
             cards.retain(|card| card.item.kind == ViewKind::Progress);
             cards.retain(|card| !steps(&s, card.id).is_empty());
-            let wipe = s.wipe(there[at % there.len()].id, AT).unwrap();
-            let wipe = wipe.expect("a visible message has a window").wipe;
-            let still_in = s.agents_chat(wipe.heir).unwrap();
+            let Some(node) = there.get(at % there.len().max(1)) else {
+                break;
+            };
+            let wipe = match keep_window {
+                true => s.wipe(node.id, AT),
+                false => s.wipe_with_window(node.id, AT),
+            };
+            let wipe = wipe.unwrap().expect("a visible message has a window").wipe;
+            let is_there = !s.is_hidden(wipe.heir).unwrap();
+            prop_assert_eq!(is_there, wipe.leaves == Leaves::Heir);
+            prop_assert!(is_there || !keep_window);
+            let still_in = s.agents_chat(wipe.in_the_window()).unwrap();
             for card in cards {
                 let owner = view(&s, card.id).node_id.unwrap();
                 let lives_on = owner != wipe.heir && s.agents_chat(owner).unwrap() == still_in;
@@ -1824,11 +1912,11 @@ proptest! {
                     false
                 }
                 Err(used) => {
-                    assert_eq!(used, Used::WipedAgain);
+                    assert!(matches!(used, Used::WipedAgain | Used::InADeletedChat));
                     true
                 }
             });
-            prop_assert!(waits.len() < waited, "one of them is not wiped again");
+            prop_assert!(waits.len() < waited, "one of them can come back");
         }
         assert_same(&all_tables(&s, Times::Exact), &before, "after the last undo");
     }

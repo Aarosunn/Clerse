@@ -1,5 +1,8 @@
+use super::messages::add_message_on;
+use super::settings::set_setting_on;
 use super::{
-    DbResult, NODE_SELECT, Store, chat_of, enum_str, insert_node_on, node_from_row, repos, to_json,
+    DbResult, NODE_SELECT, NewMessage, Store, chat_of, enum_str, insert_node_on, node_from_row,
+    repos, to_json,
 };
 use clerse_protocol::{
     AccountId, Agent, AgentId, AgentStatus, FolderAsked, Node, NodeContent, NodeId, NodeStatus,
@@ -59,6 +62,7 @@ fn from_row(r: &Row) -> DbResult<Agent> {
         answer: info.answer,
         started_at: r.get(8)?,
         ended_at: r.get(9)?,
+        quiet_since: None,
     })
 }
 
@@ -137,6 +141,16 @@ fn save_agent_on(db: &Connection, a: &Agent, native_id: Option<&str>) -> DbResul
     )
 }
 
+fn end_helper_on(db: &mut Connection, helper: &Agent, note: &NewMessage) -> DbResult<Agent> {
+    let tx = db.transaction()?;
+    let saved = save_agent_on(&tx, helper, None)?;
+    add_message_on(&tx, note)?;
+    tx.commit()?;
+    Ok(saved)
+}
+
+const GIVEN_TO: &str = "given_to";
+
 const IN_ITS_CLI: &str = "json_extract(info_json, '$.account_id') IS NULL";
 
 impl Store {
@@ -173,6 +187,13 @@ impl Store {
 
     pub(crate) fn save_agent(&self, a: &Agent, native_id: Option<&str>) -> DbResult<Agent> {
         let db = self.db();
+        let stored = || {
+            let row = format!("SELECT {COLUMNS} FROM agents WHERE id = ?1");
+            db.query_row(&row, [a.id], from_row)
+        };
+        if self.is_erased_node(a.parent_node_id) {
+            return stored();
+        }
         let saved = save_agent_on(&db, a, native_id);
         match saved {
             Ok(saved) => {
@@ -183,12 +204,30 @@ impl Store {
             Err(e) if a.id != 0 => {
                 eprintln!("clerse-daemon: could not save agent {}: {e}", a.id);
                 self.late().agents.insert(a.id, a.clone());
-                let row = format!("SELECT {COLUMNS} FROM agents WHERE id = ?1");
-                let row = db.query_row(&row, [a.id], from_row);
-                Ok(row.map_or_else(|_| a.clone(), |row| filed(a, &row)))
+                Ok(stored().map_or_else(|_| a.clone(), |row| filed(a, &row)))
             }
             Err(e) => Err(e),
         }
+    }
+
+    pub(crate) fn end_helper(&self, helper: &Agent, note: &NewMessage) -> DbResult<Agent> {
+        let mut db = self.db();
+        if !self.is_erased_node(helper.parent_node_id) {
+            match end_helper_on(&mut db, helper, note) {
+                Ok(saved) => {
+                    self.late().agents.remove(&saved.id);
+                    self.save_late(&db);
+                    self.to_disk.notify_one();
+                    return Ok(saved);
+                }
+                Err(e) => eprintln!(
+                    "clerse-daemon: chat {} is not told that agent {} ended: {e}",
+                    note.head, helper.id
+                ),
+            }
+        }
+        drop(db);
+        self.save_agent(helper, None)
     }
 
     pub(crate) fn insert_agent(
@@ -213,6 +252,8 @@ impl Store {
         let reply = node(Some(task.id), Role::Assistant, NodeStatus::Streaming, reply)?;
         agent.child_node_id = Some(task.id);
         let agent = save_agent_on(&tx, &agent, None)?;
+        let no_one = Value::Array(vec![]);
+        set_setting_on(&tx, &format!("node:{}", reply.id), GIVEN_TO, &no_one)?;
         tx.commit()?;
         self.to_disk.notify_one();
         Ok((agent, task, reply))
@@ -227,6 +268,28 @@ impl Store {
             Some(now) => filed(now, &a),
             None => a,
         }))
+    }
+
+    pub(crate) fn given_to(&self, helper: &Agent) -> DbResult<Option<Vec<NodeId>>> {
+        let Some(reply) = helper.reply_node_id else {
+            return Ok(None);
+        };
+        let given = self.get_setting(&format!("node:{reply}"), GIVEN_TO)?;
+        Ok(given.and_then(|v| serde_json::from_value(v).ok()))
+    }
+
+    pub(crate) fn give(&self, helpers: &[&Agent], to: NodeId) -> DbResult<()> {
+        let mut db = self.db();
+        let tx = db.transaction()?;
+        for reply in helpers.iter().filter_map(|a| a.reply_node_id) {
+            tx.execute(
+                "UPDATE settings SET value_json = json_insert(value_json, '$[#]', ?3)
+                 WHERE scope = 'node:' || ?1 AND key = ?2
+                   AND ?3 NOT IN (SELECT value FROM json_each(value_json))",
+                params![reply, GIVEN_TO, to],
+            )?;
+        }
+        tx.commit()
     }
 
     pub(crate) fn refile_agent(&self, id: AgentId, parent: NodeId) -> DbResult<()> {
@@ -327,8 +390,11 @@ impl Store {
 
 #[cfg(test)]
 mod tests {
+    use super::super::About;
     use super::*;
-    use clerse_protocol::{NodeContent, NodeStatus, ProjectId, Role};
+    use clerse_protocol::{
+        NodeContent, NodeStatus, ProjectId, Role, TurnOptions, Writer, WrittenBy,
+    };
 
     fn reply(s: &Store, p: ProjectId, parent: Option<NodeId>, content: NodeContent) -> NodeId {
         let ask = NodeContent {
@@ -376,6 +442,69 @@ mod tests {
         };
         s.save_agent(&answered, None).unwrap();
         assert!(s.agents_that_wait().unwrap().is_empty());
+    }
+
+    fn note<'a>(head: NodeId, helper: AgentId, options: &'a TurnOptions) -> NewMessage<'a> {
+        NewMessage {
+            head,
+            by: WrittenBy {
+                writer: Writer::Clerse,
+                chat: None,
+                reply: None,
+            },
+            about: Some(About::HelperDone(helper)),
+            text: "it is done",
+            goes_along: false,
+            options,
+            attach: &[],
+            schedule: None,
+        }
+    }
+
+    #[test]
+    fn an_end_is_stored_with_its_note_and_told_once() {
+        let dir = tempfile::tempdir().unwrap();
+        let s = Store::open(&dir.path().join("clerse.db")).unwrap();
+        let p = s.add_project("/tmp/ends", "demo").unwrap().id;
+        let parent = reply(&s, p, None, NodeContent::default());
+        let (chat, options) = (root(&s, parent), TurnOptions::default());
+        let a = s.save_agent(&agent(chat, parent, "t1"), None).unwrap();
+        s.hide_table("agents", true);
+        s.save_agent(&a, None).unwrap();
+        s.hide_table("agents", false);
+        let done = Agent {
+            status: AgentStatus::Done,
+            ..a
+        };
+        s.end_helper(&done, &note(chat, a.id, &options)).unwrap();
+        assert_eq!(s.agent(a.id).unwrap().unwrap().status, AgentStatus::Done);
+        let first = s.waiting_notes(chat).unwrap();
+        assert!(matches!(first[..], [(_, About::HelperDone(id))] if id == a.id));
+
+        s.end_helper(&done, &note(chat, a.id, &options)).unwrap();
+        assert_eq!(s.waiting_notes(chat).unwrap(), first);
+        s.remove_message(first[0].0).unwrap();
+        s.end_helper(&done, &note(chat, a.id, &options)).unwrap();
+        assert_eq!(s.waiting_notes(chat).unwrap(), []);
+    }
+
+    #[test]
+    fn an_end_is_kept_when_its_note_cannot_be() {
+        let dir = tempfile::tempdir().unwrap();
+        let s = Store::open(&dir.path().join("clerse.db")).unwrap();
+        let p = s.add_project("/tmp/ends", "demo").unwrap().id;
+        let parent = reply(&s, p, None, NodeContent::default());
+        let (chat, options) = (root(&s, parent), TurnOptions::default());
+        let a = s.save_agent(&agent(chat, parent, "t1"), None).unwrap();
+        s.hide_table("messages", true);
+        let done = Agent {
+            status: AgentStatus::Done,
+            ..a
+        };
+        s.end_helper(&done, &note(chat, a.id, &options)).unwrap();
+        s.hide_table("messages", false);
+        assert_eq!(s.agent(a.id).unwrap().unwrap().status, AgentStatus::Done);
+        assert_eq!(s.waiting_notes(chat).unwrap(), []);
     }
 
     #[test]
@@ -518,6 +647,34 @@ mod tests {
         assert_eq!(end(Some(parent)), [theirs.id]);
         assert_eq!(end(Some(run.id)), [inner.id]);
         assert_eq!(end(None), [ours.id]);
+    }
+
+    #[test]
+    fn a_helper_keeps_every_reply_that_has_its_result_once() {
+        let dir = tempfile::tempdir().unwrap();
+        let s = Store::open(&dir.path().join("clerse.db")).unwrap();
+        let p = s.add_project("/tmp/given", "demo").unwrap().id;
+        let parent = reply(&s, p, None, NodeContent::default());
+        let start = |call| {
+            let helper = Agent {
+                project_id: p,
+                account_id: Some(1),
+                ..agent(0, parent, call)
+            };
+            let empty = NodeContent::default;
+            s.insert_agent(&helper, empty(), empty()).unwrap().0
+        };
+        let [a, b, older] = ["a", "b", "older"].map(start);
+        let scope = format!("node:{}", older.reply_node_id.unwrap());
+        let noted = "DELETE FROM settings WHERE scope = ?1 AND key = 'given_to'";
+        assert_eq!(s.db().execute(noted, [scope]).unwrap(), 1);
+        let given = |helper| s.given_to(helper).unwrap();
+        assert_eq!((given(&a), given(&older)), (Some(vec![]), None));
+        s.give(&[&a, &older], 7).unwrap();
+        s.give(&[&a, &b], 8).unwrap();
+        s.give(&[&a], 7).unwrap();
+        assert_eq!(given(&a), Some(vec![7, 8]));
+        assert_eq!((given(&b), given(&older)), (Some(vec![8]), None));
     }
 
     #[test]

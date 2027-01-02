@@ -2,6 +2,16 @@ use super::*;
 
 const QUEUE_SLIDE_FROM: f32 = 44.;
 
+fn slide_up(el: AnyElement, key: gpui::ElementId) -> AnyElement {
+    use clerse_theme::motion;
+    motion::play(
+        div().relative().child(el),
+        key,
+        motion::QUEUE_SLIDE,
+        move |d, e| d.top(u(QUEUE_SLIDE_FROM * (1. - e))),
+    )
+}
+
 impl ThreadWindow {
     pub(super) fn arriving(&self, i: usize, it: &Item, big: bool, el: AnyElement) -> AnyElement {
         use clerse_theme::motion;
@@ -18,18 +28,17 @@ impl ThreadWindow {
         if matches!(it, Item::Repos { .. }) {
             return motion::play(div().child(el), key, motion::LINE_IN, gpui::Styled::opacity);
         }
+        if matches!(it, Item::Note(_) | Item::Silent { .. }) {
+            return motion::play(div().child(el), key, motion::WORD_IN, gpui::Styled::opacity);
+        }
         let rises = matches!(it, Item::User { .. });
-        let handoff =
-            rises && self.queue_slide > 0 && i + 1 >= self.rows.ids().len().saturating_sub(1);
-        if handoff {
-            return motion::play(
-                div().relative().child(el),
-                gpui::ElementId::Name(
-                    format!("qslide-{}-{}-{}", self.win.id, self.queue_slide, k.node).into(),
-                ),
-                motion::QUEUE_SLIDE,
-                move |d, e| d.top(u(QUEUE_SLIDE_FROM * (1. - e))),
-            );
+        if matches!(it, Item::User { from: Some(_), .. }) {
+            return slide_up(el, key);
+        }
+        if rises && self.queue_slide > 0 && i + 1 >= self.rows.ids().len().saturating_sub(1) {
+            let (win, slide) = (self.win.id, self.queue_slide);
+            let key = format!("qslide-{win}-{slide}-{}", k.node);
+            return slide_up(el, gpui::ElementId::Name(key.into()));
         }
         if !rises {
             let em = if big { TYPE_BODY } else { TYPE_SMALL_WINDOW };
@@ -70,6 +79,41 @@ impl ThreadWindow {
         }
     }
 
+    fn under_its_name(
+        &self,
+        i: usize,
+        said: gpui::Div,
+        by: crate::canvas::scene::ByChat,
+        room: Option<f32>,
+    ) -> AnyElement {
+        let (chat, on) = (
+            self.win.id as clerse_protocol::NodeId,
+            self.on_event.clone(),
+        );
+        let node = self.nodes.get(i).copied().flatten().unwrap_or(chat);
+        let sender = self.sender_of(by.chat);
+        let who = ui::from_chat(
+            node as u64,
+            sender.drawn(),
+            by.in_auto,
+            self.shown_agent(),
+            said,
+        );
+        let who = match room {
+            Some(w) => who.max_w(w),
+            None => who,
+        };
+        who.on(Rc::new(move |hit, w, cx| {
+            on(WinEvent::Waits(chat, hit), w, cx);
+        }))
+        .draw()
+    }
+
+    fn on_tool(&self, row: RowId) -> ToolHandler {
+        let (id, on) = (self.win.id, self.on_event.clone());
+        Rc::new(move |click, w, cx| on(WinEvent::Row(id, row, RowHit::Tool(click)), w, cx))
+    }
+
     fn reply_after(
         &self,
         md: ui::Markdown,
@@ -83,9 +127,7 @@ impl ThreadWindow {
         let k = size / TOOL_ROW_TYPE;
         let key = format!("{id}-{i}");
         let (row, agent) = (self.row(i), self.shown_agent());
-        let on = self.on_event.clone();
-        let handler: ToolHandler =
-            Rc::new(move |c, w, cx| on(WinEvent::Row(id, row, RowHit::Tool(c)), w, cx));
+        let handler = self.on_tool(row);
         let mut parts: Vec<AnyElement> = vec![];
         let mut w = 0.;
         if let Some((done, total)) = after.plan {
@@ -127,8 +169,17 @@ impl ThreadWindow {
             parts.push(wrenches);
             w += ww;
         }
-        let trail = (!parts.is_empty())
-            .then(|| ui::Trail::new(div().flex().items_center().children(parts), w));
+        if let Some((icon, icon_w)) =
+            self.trailing_icon(i, if big { TYPE_BODY } else { TYPE_SMALL_WINDOW })
+        {
+            parts.push(icon);
+            w += icon_w;
+        }
+        let only_icon = parts.len() == 1 && self.icon_after_words(i);
+        let trail = (!parts.is_empty()).then(|| {
+            let parts = div().flex().items_center().children(parts);
+            ui::Trail::new(parts, w).in_lists(only_icon)
+        });
         let md = md.trail(trail);
         if after.tools.is_empty() {
             return md.into_any_element();
@@ -142,11 +193,38 @@ impl ThreadWindow {
             .into_any_element()
     }
 
+    fn on_sent_text(&self, row: RowId) -> crate::chat::pictures::OnSentText {
+        let me = self.me.clone();
+        Rc::new(move |id, _, cx| {
+            if let Some(me) = me.as_ref().and_then(gpui::WeakEntity::upgrade) {
+                me.update(cx, |t, cx| t.click_sent_text(row, id, cx));
+            }
+        })
+    }
+
+    fn click_sent_text(
+        &mut self,
+        row: RowId,
+        id: clerse_protocol::AttachmentId,
+        cx: &mut Context<Self>,
+    ) {
+        let Some(pictures) = self.pictures.clone() else {
+            return;
+        };
+        self.sent_texts
+            .entry(row)
+            .or_default()
+            .click(id, &pictures, cx);
+        self.keep_place();
+        cx.notify();
+    }
+
     fn formula_buttons(
         &self,
         row: RowId,
         fixes: Option<&ui::FormulaFixes>,
     ) -> Option<ui::FormulaButtons> {
+        let fixes = fixes?.clone();
         let mut clicks = self.formula_clicks.borrow_mut();
         let on_click = clicks.entry(row).or_insert_with(|| {
             let (id, on) = (self.win.id, self.on_event.clone());
@@ -155,9 +233,15 @@ impl ThreadWindow {
             })
         });
         Some(ui::FormulaButtons {
-            fixes: fixes?.clone(),
+            fixes,
             on_click: on_click.clone(),
         })
+    }
+
+    pub(super) fn draws_blocks(&self, i: usize) -> bool {
+        let hidden = self.reply_meta.get(i).is_some_and(|m| m.hidden);
+        let editing = self.msg_edit.as_ref().is_some_and(|(at, _, _)| *at == i);
+        !hidden && !editing
     }
 
     pub(super) fn item(
@@ -173,19 +257,24 @@ impl ThreadWindow {
         let after_reply = i > 0 && matches!(items[i - 1], Item::Assistant { .. });
         let (id, row_key, agent) = (self.win.id, self.row(i), self.shown_agent());
         let size = if big { TYPE_BODY } else { TYPE_SMALL_WINDOW };
+        let meta = self.reply_meta.get(i).copied().unwrap_or_default();
         let content: AnyElement = match it {
             Item::User {
                 blocks,
                 files,
                 attempts,
                 unsent,
+                from,
             } => {
                 let bsize = size * TYPE_BUBBLE / TYPE_BODY;
                 let pill = self.attempts_beside(i, attempts);
                 let bubble = self.msg_editor(i, size).unwrap_or_else(|| {
                     let ink = if *unsent { UNSENT_TEXT } else { TEXT };
-                    let formulas =
-                        ui::words_with_formulas(("formulas", i), blocks, bsize, ink, agent);
+                    let formulas = (from.is_none())
+                        .then(|| {
+                            ui::words_with_formulas(("formulas", i), blocks, bsize, ink, agent)
+                        })
+                        .flatten();
                     let md = formulas.map_or_else(
                         || {
                             (ui::markdown_shared(blocks.clone(), bsize).color(ink))
@@ -200,55 +289,58 @@ impl ThreadWindow {
                         true => md,
                         false => {
                             let pictures = self.pictures.as_ref();
-                            let files =
-                                crate::chat::pictures::sent_files(files, pictures, agent, drawn);
-                            div().child(files).child(md).into_any_element()
+                            let words = (!blocks.is_empty()).then_some(md);
+                            let texts = (self.sent_texts.get(&row_key), self.on_sent_text(row_key));
+                            crate::chat::pictures::sent_files(
+                                files, pictures, texts, agent, drawn, words,
+                            )
+                            .into_any_element()
                         }
                     };
-                    let fit = match (&pill, column) {
-                        (Some(_), Some(c)) => ui::bubble_capped(
-                            said,
-                            bsize,
-                            self.mark(i),
-                            agent,
-                            (c - ATTEMPTS_ROOM).max(40.),
-                        ),
-                        _ => ui::bubble_fit(said, bsize, self.mark(i), agent),
-                    }
-                    .child(self.drawn_probe(i));
-                    let bubble = match unsent {
-                        true => ui::bubble_unsent(fit, agent).into_any_element(),
-                        false => fit.into_any_element(),
+                    let beside = column.filter(|_| pill.is_some());
+                    let room = beside.map(|c| (c - ATTEMPTS_ROOM).max(40.));
+                    let fit = |said| {
+                        let mark = self.mark(i);
+                        match room {
+                            Some(w) => ui::bubble_capped(said, bsize, mark, agent, w),
+                            None => ui::bubble_fit(said, bsize, mark, agent),
+                        }
+                        .child(self.drawn_probe(i))
+                    };
+                    let bubble = match (unsent, from) {
+                        (true, _) => ui::bubble_unsent(fit(said), agent).into_any_element(),
+                        (false, None) => fit(said).into_any_element(),
+                        (false, Some(by)) if self.in_a_talk(i) => {
+                            self.said_by_an_agent(i, *by, said, bsize, room)
+                        }
+                        (false, Some(by)) => self.under_its_name(i, fit(said), *by, room),
                     };
                     match (&pill, column) {
                         (Some(_), Some(_)) => bubble,
-                        _ => (div().w_full().flex().justify_end())
-                            .child(bubble)
-                            .into_any_element(),
+                        _ => {
+                            self.over_its_time(i, div().w_full().flex().justify_end().child(bubble))
+                        }
                     }
                 });
                 if let Some(pill) = pill {
-                    div()
+                    let row = div()
                         .w_full()
                         .flex()
                         .justify_end()
                         .gap(u(ATTEMPTS_BESIDE_GAP))
                         .child(pill)
-                        .child(bubble)
-                        .into_any_element()
+                        .child(bubble);
+                    match column {
+                        Some(_) => self.over_its_time(i, row),
+                        None => row.into_any_element(),
+                    }
                 } else {
                     bubble
                 }
             }
-            Item::Assistant {
-                blocks,
-                after,
-                streaming,
-                fixes,
-                ..
-            } => {
-                let meta = self.reply_meta.get(i).copied().unwrap_or_default();
-                if meta.hidden {
+            Item::Assistant { .. } if !self.draws_blocks(i) => match self.msg_editor(i, size) {
+                Some(editor) if !meta.hidden => editor,
+                _ => {
                     let on = self.on_event.clone();
                     let after_bubble = i > 0 && matches!(items[i - 1], Item::User { .. });
                     return ui::hidden_reply_line(i, after_bubble, agent, move |w, cx| {
@@ -261,29 +353,34 @@ impl ThreadWindow {
                     })
                     .into_any_element();
                 }
-                if let Some(ed) = self.msg_editor(i, size) {
-                    ed
-                } else {
-                    let mut md_el =
-                        ui::markdown_shared(blocks.clone(), size)
-                            .agent(agent)
-                            .fade(self.fade_of(i))
-                            .kept(column.unwrap_or(self.body_width()))
-                            .growing(*streaming)
-                            .figures((self.draws_figures).then(|| {
-                                crate::figures::of_row(&self.figures, row_key, *streaming)
-                            }))
-                            .formulas(self.formula_buttons(row_key, fixes.as_ref()))
-                            .id(("md", i));
-                    if let Some(m) = md {
-                        md_el = md_el.span(m.span).on_block_height(m.seen);
-                    }
-                    self.reply_after(md_el, after, meta, i, big)
+            },
+            Item::Assistant {
+                blocks,
+                after,
+                streaming,
+                fixes,
+                ..
+            } => {
+                let mut md_el = ui::markdown_shared(blocks.clone(), size)
+                    .agent(agent)
+                    .fade(self.fade_of(i))
+                    .kept(column.unwrap_or(self.body_width()))
+                    .growing(*streaming)
+                    .figures(
+                        (self.draws_figures)
+                            .then(|| crate::figures::of_row(&self.figures, row_key, *streaming)),
+                    )
+                    .formulas(self.formula_buttons(row_key, fixes.as_ref()))
+                    .id(("md", i));
+                if let Some(m) = md {
+                    md_el = md_el.span(m.span).on_block_height(m.seen);
                 }
+                self.reply_after(md_el, after, meta, i, big)
             }
             Item::Tool(_)
             | Item::ToolGroup(_)
             | Item::Changed(_)
+            | Item::SameFile(_)
             | Item::ToolsFolded(_)
             | Item::Plan(_)
             | Item::PlanNote { .. }
@@ -291,15 +388,15 @@ impl ThreadWindow {
             | Item::Quiet(_)
             | Item::Failed { .. }
             | Item::Woken(_)
+            | Item::Note(_)
+            | Item::Silent { .. }
             | Item::NowOn(_)
             | Item::Repos { .. }
             | Item::Compacted(_)
             | Item::ShellEnded { .. }
             | Item::ShellRights { .. }
             | Item::AgentRights { .. } => {
-                let on = self.on_event.clone();
-                let handler: ToolHandler =
-                    Rc::new(move |c, w, cx| on(WinEvent::Row(id, row_key, RowHit::Tool(c)), w, cx));
+                let handler = self.on_tool(row_key);
                 let retries =
                     (self.look()).is_none_or(|l| l.message_actions.contains(&ui::MsgAction::Retry));
                 let handler = (retries || !matches!(it, Item::Failed { .. })).then_some(handler);
@@ -368,13 +465,13 @@ impl ThreadWindow {
                         .on_click(self.emit_click(WinEvent::Folder(id, about.clone(), choice)))
                         .into_any_element()
                 });
-                let title = crate::derive::folder_title(card.driver);
                 let parts = card
                     .parts
                     .iter()
                     .map(|p| (p.label.clone(), p.texts.clone()));
                 ui::folder_card(
-                    title,
+                    card.title.clone(),
+                    card.shown_path.clone(),
                     parts,
                     card.question.clone(),
                     buttons,
@@ -482,12 +579,17 @@ impl ThreadWindow {
                 let ask = ui::PermAsk {
                     title: &p.title,
                     command: &p.command,
-                    whole: p.whole,
+                    asked: p.asked.as_ref().map(|asked| &asked.shown),
+                    on_part: p.asked.as_ref().map(|asked| ui::PartPress {
+                        id: format!("perm-part-{id}-{i}"),
+                        on_press: press_part(asked.command.clone(), self.on_tool(row_key)),
+                    }),
+                    place: p.place,
                     time_left: &time_left,
                     soon: ui::perm_timeout_soon(p.seconds_left),
                     preview: facts,
                     agent,
-                    room: Some(self.perm_room(p, big)),
+                    room: Some(self.perm_room(i, p, big)),
                 };
                 if let Some(input) = &self.perm_reply
                     && p.active

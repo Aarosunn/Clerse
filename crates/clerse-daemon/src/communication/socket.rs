@@ -1,16 +1,18 @@
 use super::door;
 use crate::control::permissions;
+use crate::data::store::{CANVAS_LAYOUT, MAX_SECTIONS, now_ms};
 use crate::errors::{bad_request, internal, not_found};
 use crate::execution::pool::Pool;
 use crate::execution::start;
 use crate::execution::start::{MAX_AGENTS_IN_ALL, MAX_AGENTS_IN_CHAT, MAX_TURNS};
+use crate::features::canvas::Middle;
 use crate::features::chat::BranchAt;
 use crate::features::folder::{self, Folder};
 use crate::features::repos::Look;
 use crate::features::{
-    accounts, actions, agents, canvas_chats, chat, clear, collections, commands, context, describe,
-    files, inbox, links, mode, projects, repos, saved_prompts, session_files, session_line, shells,
-    usage, wipe,
+    accounts, actions, agents, canvas_chats, chat, clear, collections, commands, context, copies,
+    describe, files, inbox, links, mode, projects, remote, reports, repos, saved_prompts,
+    schedules, session_files, session_line, session_open, shells, usage, wipe,
 };
 use crate::in_time::in_place;
 use crate::{App, EVENTS_KEPT, NO_PROJECT, execution, lock};
@@ -315,6 +317,7 @@ fn changes_no_answer(call: &Call) -> bool {
         | Call::MessageInbox { .. }
         | Call::MessageWaiting {}
         | Call::MessageSent { .. }
+        | Call::ScheduleList {}
         | Call::AllowRuleList {}
         | Call::FolderGet { .. }
         | Call::FolderList {}
@@ -331,7 +334,10 @@ fn changes_no_answer(call: &Call) -> bool {
         | Call::ShellOutput { .. }
         | Call::ToolOutput { .. }
         | Call::ChatGetMode { .. }
+        | Call::ChatGetRemoteControl { .. }
         | Call::ProjectFiles { .. }
+        | Call::CopyList { .. }
+        | Call::CopyDiff { .. }
         | Call::SessionList { .. }
         | Call::SessionLine { .. }
         | Call::SessionElsewhere { .. }
@@ -371,6 +377,10 @@ fn changes_no_answer(call: &Call) -> bool {
         | Call::MessageDelete { .. }
         | Call::MessageGoOn { .. }
         | Call::MessageReceive { .. }
+        | Call::ScheduleAdd { .. }
+        | Call::ScheduleChange { .. }
+        | Call::ScheduleDelete { .. }
+        | Call::ScheduleSend { .. }
         | Call::TurnResend { .. }
         | Call::TurnRestore { .. }
         | Call::TurnCancel { .. }
@@ -392,9 +402,12 @@ fn changes_no_answer(call: &Call) -> bool {
         | Call::ChatCommands { .. }
         | Call::ChatDescribe { .. }
         | Call::ChatSetMode { .. }
+        | Call::ChatRemoteControl { .. }
         | Call::ChatClear { .. }
         | Call::ChatWipe { .. }
         | Call::ChatUnwipe { .. }
+        | Call::CopyMerge { .. }
+        | Call::SessionOpen { .. }
         | Call::ShellStop { .. }
         | Call::ShellTell { .. }
         | Call::DaemonStop { .. } => false,
@@ -497,7 +510,7 @@ impl Calls {
             return;
         };
         let (app, late) = (self.app.clone(), self.late.clone());
-        self.doing_ahead = Some(begin(&self.app, move || match next {
+        self.doing_ahead = Some(begin(&self.app, async {}, move || match next {
             Ahead::Call(request) => answer(&app, *request, &mut Sub::default(), &late),
             Ahead::Stop(node_id, stopped) => {
                 let _ = stopped.set(stop(&app, node_id));
@@ -520,7 +533,20 @@ impl Calls {
             sub.started.clear();
         }
         let (app, late) = (self.app.clone(), self.late.clone());
-        self.doing = Some(begin(&self.app, move || {
+        let clears = match &job {
+            Job::Call(request) => match request.call {
+                Call::ChatClear { node_id } => Some(node_id),
+                _ => None,
+            },
+            _ => None,
+        };
+        let app_c = self.app.clone();
+        let before = async move {
+            if let Some(node_id) = clears {
+                clear::switch_remote_off(&app_c, node_id).await;
+            }
+        };
+        self.doing = Some(begin(&self.app, before, move || {
             let out = match job {
                 Job::Call(request) => answer(&app, *request, &mut sub, &late),
                 Job::StopStarted {
@@ -566,10 +592,12 @@ impl Calls {
 
 fn begin<T: Send + 'static>(
     app: &App,
+    before: impl Future<Output = ()> + Send + 'static,
     work: impl FnOnce() -> T + Send + 'static,
 ) -> oneshot::Receiver<T> {
     let (done, result) = oneshot::channel();
     app.spawn(async move {
+        before.await;
         let _ = done.send(in_place(work));
     });
     result
@@ -761,13 +789,36 @@ fn answer(
         }
         Call::ProjectFiles {
             project_id,
+            node_id,
             query,
             limit,
         } => {
             spawn_async_response(app, id, late, async move {
-                files::list(&app_c, project_id, query, limit)
+                files::list(&app_c, project_id, node_id, query, limit)
                     .await
                     .and_then(to_value)
+            });
+            None
+        }
+        Call::CopyList { project_id } => {
+            spawn_async_response(app, id, late, async move {
+                copies::list(&app_c, project_id).await.and_then(to_value)
+            });
+            None
+        }
+        Call::CopyDiff { project_id, path } => {
+            spawn_async_response(app, id, late, async move {
+                (copies::diff(&app_c, project_id, &path).await).and_then(to_value)
+            });
+            None
+        }
+        Call::CopyMerge {
+            project_id,
+            path,
+            head,
+        } => {
+            spawn_async_response(app, id, late, async move {
+                (copies::merge(&app_c, project_id, &path, &head).await).and_then(to_value)
             });
             None
         }
@@ -778,19 +829,58 @@ fn answer(
             });
             None
         }
+        Call::SessionOpen {
+            project_id,
+            account_id,
+            session_id,
+        } => {
+            let to_store = app.clone();
+            let find = async move {
+                session_open::find(&app_c, project_id, account_id, &session_id).await
+            };
+            spawn_late(app, id, late, find, move |_, found| {
+                to_value(session_open::open(&to_store, found)?)
+            });
+            None
+        }
         Call::SessionElsewhere { node_id } => {
             spawn_async_response(app, id, late, async move {
                 (session_line::elsewhere(&app_c, node_id).await).and_then(to_value)
             });
             None
         }
-        Call::ChatWipe { node_id } => {
+        Call::ChatWipe {
+            node_id,
+            keep_window,
+            now: true,
+        } => {
+            wipe_now(app, Answer::to(id, late), node_id, keep_window);
+            None
+        }
+        Call::ChatWipe {
+            node_id,
+            keep_window,
+            now: false,
+        } => {
             let look = wipe::look(app.clone(), node_id);
             spawn_late(app, id, late, look, move |app, ()| {
-                to_value(wipe::wipe(app, node_id)?)
+                to_value(wipe::wipe(app, node_id, keep_window)?)
             });
             None
         }
+        Call::ChatRemoteControl {
+            node_id,
+            enabled: false,
+        } => match remote::switch_off(app, node_id) {
+            Ok(off) => {
+                spawn_late(app, id, late, off, |_, chat| to_value(chat));
+                None
+            }
+            Err(e) => Some(Response {
+                id,
+                outcome: Outcome::Error(e),
+            }),
+        },
         Call::RepoList { project_id } => {
             let look = Look::new(repos::Of::Project(project_id));
             say_repos(app, Answer::to(id, late), look, to_value);
@@ -855,6 +945,27 @@ fn repos_changed(
     }
 }
 
+fn wipe_now(app: &Arc<App>, mut answer: Answer, node: NodeId, keep_window: bool) {
+    let app_c = app.clone();
+    app.spawn(async move {
+        let quiet = wipe::quiet(app_c.clone(), node).await;
+        answer.send_or_go_on(move |answer| {
+            match quiet.and_then(|quiet| wipe::wipe_now(&app_c, node, keep_window, quiet)) {
+                Ok(rest) => {
+                    let mut answer = answer();
+                    let finished = wipe::finish_now(app_c.clone(), rest);
+                    app_c.spawn(async move {
+                        let wiped = finished.await;
+                        answer.send(move || to_value(wiped));
+                    });
+                }
+                Err(e) => return Some(Err(e)),
+            }
+            None
+        });
+    });
+}
+
 fn say_repos(
     app: &Arc<App>,
     mut answer: Answer,
@@ -877,8 +988,8 @@ fn say_repos(
 
 fn check_layout(l: &CanvasLayout) -> Result<(), RpcError> {
     let bad = |m: &str| Err(bad_request(m));
-    if l.sections.len() > 4096 {
-        return bad("at most 4096 sections");
+    if l.sections.len() > MAX_SECTIONS {
+        return bad(&format!("at most {MAX_SECTIONS} sections"));
     }
     if let Some(c) = l.camera
         && !(c.x.is_finite() && c.y.is_finite() && c.zoom.is_finite() && c.zoom > 0.0)
@@ -1049,22 +1160,15 @@ fn canvas_set(
         Some(_) => {}
         None => drop(read_layout(app, project)?),
     }
-    let layout = to_value(layout)?;
-    (app.store
-        .set_setting(&format!("project:{project}"), CANVAS, &layout))
-    .map_err(internal)?;
+    (app.store.set_canvas_layout(project, layout)).map_err(internal)?;
     *times += 1;
     sub.canvases_seen.insert(project, *times);
     Ok(())
 }
 
-const CANVAS: &str = "canvas_layout";
-
 fn read_layout(app: &App, project: ProjectId) -> Result<CanvasLayout, RpcError> {
-    let scope = format!("project:{project}");
-    let v = app.store.get_setting(&scope, CANVAS).map_err(internal)?;
-    let layout = v
-        .and_then(|v| serde_json::from_value::<CanvasLayout>(v).ok())
+    let stored = app.store.canvas_layout(project).map_err(internal)?;
+    let layout = stored
         .map(|mut l| {
             l.one_place(&[]);
             l
@@ -1075,7 +1179,7 @@ fn read_layout(app: &App, project: ProjectId) -> Result<CanvasLayout, RpcError> 
     }
     if (app
         .store
-        .set_setting_aside(&scope, CANVAS, crate::data::store::now_ms()))
+        .set_setting_aside(&format!("project:{project}"), CANVAS_LAYOUT, now_ms()))
     .map_err(internal)?
     {
         eprintln!("clerse-daemon: the canvas of workspace {project} does not read: kept beside");
@@ -1097,21 +1201,24 @@ fn stop(app: &Arc<App>, node_id: Option<NodeId>) -> Result<(), RpcError> {
 
 fn stop_running(app: &Arc<App>, node_id: Option<NodeId>) -> Result<(), RpcError> {
     let stopped = node_id.is_some_and(|id| app.cancel_turn_of(id));
-    shells::untell(app, node_id, None)?;
+    let untold = shells::untell(app, node_id, None);
     let Some(id) = node_id else {
         let replies = app.replies();
         app.cancel_turns(None);
         let agents = replies.iter().map(|&reply| Pool::stop_agents(app, reply));
-        return agents.fold(Ok(()), Result::and);
+        return agents.fold(untold, Result::and);
     };
     if stopped {
-        return Pool::stop_agents(app, id);
+        let agents = Pool::stop_agents(app, id).and(app.stop_helpers_in_window_of(id));
+        return untold.and(agents);
     }
     let _order = app.clear_changes();
     let head = mode::window_head(&app.store, id)?;
     let found = app.find_windows();
     let stopped = app.cancel_turns(Some(head));
-    Pool::stop_agents(app, id).and(if stopped { Ok(()) } else { found })
+    let agents = Pool::stop_agents(app, id).and(app.stop_helpers_in_window_of(id));
+    let found = if stopped { Ok(()) } else { found };
+    untold.and(agents).and(found)
 }
 
 fn stop_started(app: &App, node_id: Option<NodeId>, started: &[Started]) -> Result<(), RpcError> {
@@ -1145,6 +1252,8 @@ fn stop_started(app: &App, node_id: Option<NodeId>, started: &[Started]) -> Resu
                 true => Pool::stop_agents(app, reply),
                 false => Pool::stop_what_follows(app, reply),
             });
+            let follows = |by| reports::lead_from(&app.store, reply, by);
+            agents = agents.and(app.stop_helpers(follows));
         }
     }
     drop(order);
@@ -1205,10 +1314,8 @@ fn dispatch(app: &Arc<App>, id: u64, call: Call, sub: &mut Sub) -> Result<Value,
                 off_canvas: None,
             };
             to_value(match state {
-                Some(clerse_protocol::ItemState::Active) => {
-                    canvas_chats::restore(app, node_id, patch)?
-                }
-                _ => chat::update_chat(app, node_id, patch)?,
+                Some(_) => canvas_chats::set_state(app, node_id, patch)?,
+                None => chat::update_chat(app, node_id, patch)?,
             })
         }
         Call::ChatCanvas {
@@ -1274,7 +1381,8 @@ fn dispatch(app: &Arc<App>, id: u64, call: Call, sub: &mut Sub) -> Result<Value,
                 (None, None) => {
                     let first = repos::first(app, project_id, repos)?;
                     let make = || chat::create_chat(app, project_id, options, first);
-                    return to_value(canvas_chats::with_room(app, project_id, make)?);
+                    let middle = |new: &Node| Middle::Takes(new.id);
+                    return to_value(canvas_chats::with_room(app, project_id, middle, make)?);
                 }
             };
             if repos.is_some() {
@@ -1462,6 +1570,26 @@ fn dispatch(app: &Arc<App>, id: u64, call: Call, sub: &mut Sub) -> Result<Value,
             to_value(open)
         }
         Call::MessageReceive { node_id, on } => to_value(inbox::receive(app, node_id, on)?),
+        Call::ScheduleList {} => to_value(schedules::list(app)?),
+        Call::ScheduleAdd {
+            node_id,
+            text,
+            when,
+        } => to_value(schedules::add(app, node_id, &text, when)?),
+        Call::ScheduleChange {
+            schedule_id,
+            text,
+            when,
+        } => to_value(schedules::change(app, schedule_id, &text, when)?),
+        Call::ScheduleDelete { schedule_id } => {
+            schedules::delete(app, schedule_id)?;
+            Ok(Value::Null)
+        }
+        Call::ScheduleSend { schedule_id } => {
+            let sent = schedules::send(app, schedule_id)?;
+            sub.started.push(Started::Inbox(sent.node_id));
+            to_value(sent)
+        }
         Call::PermissionRespond {
             request_id,
             decision,
@@ -1666,6 +1794,11 @@ fn dispatch(app: &Arc<App>, id: u64, call: Call, sub: &mut Sub) -> Result<Value,
             account_id,
         } => to_value(mode::set_mode(app, node_id, mode, account_id)?),
         Call::ChatGetMode { node_id } => to_value(mode::get_mode(app, node_id)?),
+        Call::ChatRemoteControl {
+            node_id,
+            enabled: true,
+        } => to_value(remote::switch_on(app, node_id)?),
+        Call::ChatGetRemoteControl { node_id } => to_value(remote::get(app, node_id)?),
         Call::SessionLine { node_id } => to_value(session_line::line(app, node_id)?),
         Call::ChatClear { node_id } => to_value(clear::clear_window(app, node_id)?),
         Call::ChatUnwipe { wipe_id } => to_value(wipe::unwipe(app, wipe_id)?),
@@ -1694,7 +1827,7 @@ fn dispatch(app: &Arc<App>, id: u64, call: Call, sub: &mut Sub) -> Result<Value,
         }
         Call::AgentWaiting {} => to_value(app.store.agents_that_wait().map_err(internal)?),
         Call::ShellList { node_id } => to_value(shells::list(app, node_id)?),
-        Call::ShellRunning {} => to_value(app.store.running_shells().map_err(internal)?),
+        Call::ShellRunning {} => to_value(shells::running(app)?),
         Call::ShellOutput { shell_id, from } => to_value(shells::output(app, shell_id, from)?),
         Call::ToolOutput {
             node_id,
@@ -1712,12 +1845,17 @@ fn dispatch(app: &Arc<App>, id: u64, call: Call, sub: &mut Sub) -> Result<Value,
         Call::NodeList { .. }
         | Call::ChatDescribe { .. }
         | Call::ProjectFiles { .. }
+        | Call::CopyList { .. }
+        | Call::CopyDiff { .. }
+        | Call::CopyMerge { .. }
         | Call::RepoList { .. }
         | Call::RepoAdd { .. }
         | Call::RepoRemove { .. }
         | Call::SessionList { .. }
+        | Call::SessionOpen { .. }
         | Call::SessionElsewhere { .. }
         | Call::ChatWipe { .. }
+        | Call::ChatRemoteControl { enabled: false, .. }
         | Call::ShellStop { .. }
         | Call::NodeDelete { .. }
         | Call::NodeRestore { .. }

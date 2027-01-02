@@ -40,6 +40,10 @@ impl Book {
         self.output.values_mut().for_each(|o| o.asked = None);
     }
 
+    pub fn ask_again(&mut self, root: NodeId) {
+        self.asked.remove(&root);
+    }
+
     pub fn clear(&mut self) {
         self.chats.clear();
         self.asked.clear();
@@ -250,6 +254,7 @@ pub(crate) mod tests {
             ended_at: (status != ShellStatus::Running).then_some(6_000),
             waited: false,
             told: false,
+            quiet_since: None,
         }
     }
 

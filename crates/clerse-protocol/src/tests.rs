@@ -174,6 +174,7 @@ fn control_request_event_is_flat() {
         description: None,
         decision_reason: None,
         ask_rule: None,
+        opens: None,
         files: vec![],
         details: vec![],
         requested_at: None,
@@ -205,6 +206,7 @@ fn a_permission_request_carries_when_it_was_asked() {
         description: None,
         decision_reason: None,
         ask_rule: None,
+        opens: None,
         files: vec![],
         details: vec![],
         requested_at: Some(1_000),
@@ -269,6 +271,58 @@ fn a_permission_request_carries_when_it_was_asked() {
             .get("requested_at")
             .is_none()
     );
+}
+
+#[test]
+fn a_request_says_which_chat_it_opens_and_an_unknown_opening_is_none() {
+    let read = |opens: Value| -> PermissionRequest {
+        serde_json::from_value(json!({
+            "request_id": "4:1", "project_id": 1, "node_id": 4, "tool_name": "t",
+            "input": {}, "opens": opens
+        }))
+        .unwrap()
+    };
+    let account = String::from("Claude");
+    let starts = |folder, repos| OpeningOutcome::Starts {
+        folder,
+        repos,
+        account: account.clone(),
+    };
+    let why = String::from("w");
+    for (kind, outcome, sent) in [
+        (
+            OpeningKind::New,
+            starts(Some("/a".into()), vec!["/b".into()]),
+            json!({"kind": "new", "text": "t", "outcome":
+                {"starts": {"folder": "/a", "repos": ["/b"], "account": "Claude"}}}),
+        ),
+        (
+            OpeningKind::Branch,
+            starts(None, vec![]),
+            json!({"kind": "branch", "text": "t", "outcome": {"starts": {"account": "Claude"}}}),
+        ),
+        (
+            OpeningKind::New,
+            OpeningOutcome::Nothing { why },
+            json!({"kind": "new", "text": "t", "outcome": {"nothing": {"why": "w"}}}),
+        ),
+    ] {
+        let text = "t".into();
+        let opens = ChatOpening {
+            kind,
+            text,
+            outcome,
+        };
+        let req = read(sent.clone());
+        assert_eq!(req.opens, Some(opens));
+        assert_eq!(serde_json::to_value(&req).unwrap()["opens"], sent);
+    }
+    for unknown in [Value::Null, json!({"kind": "later"}), json!(1)] {
+        let req = read(unknown);
+        assert_eq!(req.opens, None);
+        let sent = serde_json::to_value(&req).unwrap();
+        assert!(sent.get("opens").is_none(), "{sent}");
+    }
 }
 
 #[test]
@@ -1213,6 +1267,7 @@ fn inbox_list_and_its_result_round_trip() {
         description: None,
         decision_reason: None,
         ask_rule: None,
+        opens: None,
         files: vec![],
         details: vec![],
         requested_at: None,
@@ -1996,6 +2051,7 @@ fn shell_calls_event_and_record_round_trip() {
         ended_at: None,
         waited: false,
         told: false,
+        quiet_since: None,
     };
     let v = serde_json::to_value(&running).unwrap();
     assert_eq!(
@@ -2193,7 +2249,7 @@ fn which_chats_stand_on_a_canvas_round_trips() {
         assert_eq!(serde_json::to_value(&req).unwrap(), wire);
     }
     let wire = json!({"event": "canvas_chats_updated", "canvas": {"project_id": 2, "chats": [
-        {"chat_id": 7, "folder_id": 3, "pinned": true, "used_at": 9},
+        {"chat_id": 7, "folder_id": 3, "pinned": true, "used_at": 9, "number": 5, "place": 0},
         {"chat_id": 8, "folder_id": 2, "used_at": 5}]}});
     let event: Event = serde_json::from_value(wire.clone()).unwrap();
     let Event::CanvasChatsUpdated { canvas } = &event else {
@@ -2203,6 +2259,8 @@ fn which_chats_stand_on_a_canvas_round_trips() {
         (canvas.chats[0].folder_id, canvas.chats[1].pinned),
         (3, false)
     );
+    let spots = canvas.chats.iter().map(|c| (c.number, c.place));
+    assert!(spots.eq([(Some(5), Some(0)), (None, None)]));
     assert_eq!(serde_json::to_value(&event).unwrap(), wire);
     let full = CanvasFull {
         looked_at: 1,
@@ -2378,7 +2436,29 @@ fn the_calls_of_a_wipe_and_their_records_round_trip() {
         (
             "chat.wipe",
             json!({"node_id": 7}),
-            Call::ChatWipe { node_id: 7 },
+            Call::ChatWipe {
+                node_id: 7,
+                keep_window: true,
+                now: false,
+            },
+        ),
+        (
+            "chat.wipe",
+            json!({"node_id": 7, "now": true}),
+            Call::ChatWipe {
+                node_id: 7,
+                keep_window: true,
+                now: true,
+            },
+        ),
+        (
+            "chat.wipe",
+            json!({"node_id": 7, "keep_window": false}),
+            Call::ChatWipe {
+                node_id: 7,
+                keep_window: false,
+                now: false,
+            },
         ),
         (
             "chat.unwipe",
@@ -2396,10 +2476,54 @@ fn the_calls_of_a_wipe_and_their_records_round_trip() {
     let wiped = Wiped {
         wipe_id: 3,
         heir_id: 9,
+        erased: None,
     };
-    let wire = json!({"wipe_id": 3, "heir_id": 9});
-    assert_eq!(serde_json::to_value(wiped).unwrap(), wire);
-    assert_eq!(serde_json::from_value::<Wiped>(wire).unwrap(), wiped);
+    let erased = ErasedNow {
+        log_emptied: true,
+        old_words_gone: false,
+        sessions_trashed: 2,
+        sessions_left: 0,
+        stays: vec![],
+    };
+    let and_stays = ErasedNow {
+        sessions_left: 5,
+        stays: [
+            (WhyStays::Needed, false),
+            (WhyStays::TrashOnOtherDisk, false),
+            (WhyStays::InUse, true),
+            (WhyStays::OtherCli, false),
+            (WhyStays::Other, true),
+        ]
+        .map(|(why, tried_again)| SessionStays { why, tried_again })
+        .into(),
+        ..erased
+    };
+    let [erased, and_stays] = [erased, and_stays].map(|erased| Wiped {
+        erased: Some(erased),
+        ..wiped.clone()
+    });
+    let its_wire = json!({"wipe_id": 3, "heir_id": 9, "erased": {"log_emptied": true,
+        "old_words_gone": false, "sessions_trashed": 2, "sessions_left": 0}});
+    let mut wire_of_stays = its_wire.clone();
+    wire_of_stays["erased"]["sessions_left"] = json!(5);
+    wire_of_stays["erased"]["stays"] = json!([
+        {"why": "needed", "tried_again": false},
+        {"why": "trash_on_other_disk", "tried_again": false},
+        {"why": "in_use", "tried_again": true},
+        {"why": "other_cli", "tried_again": false},
+        {"why": "other", "tried_again": true}]);
+    let mut of_a_newer_daemon = wire_of_stays.clone();
+    of_a_newer_daemon["erased"]["stays"][4]["why"] = json!("a new reason");
+    let read = serde_json::from_value::<Wiped>(of_a_newer_daemon).unwrap();
+    assert_eq!(read, and_stays);
+    for (wiped, wire) in [
+        (wiped, json!({"wipe_id": 3, "heir_id": 9})),
+        (erased, its_wire),
+        (and_stays, wire_of_stays),
+    ] {
+        assert_eq!(serde_json::to_value(&wiped).unwrap(), wire);
+        assert_eq!(serde_json::from_value::<Wiped>(wire).unwrap(), wiped);
+    }
 
     let mut waits = WaitingWipe {
         wipe_id: 3,
@@ -2468,6 +2592,25 @@ fn session_list_and_its_record_round_trip() {
 }
 
 #[test]
+fn a_session_is_opened_by_its_id_and_its_replies_say_where_they_are_from() {
+    let request = json!({"id": 5, "method": "session.open", "params": {"project_id": 7,
+        "account_id": 2, "session_id": "11111111-1111-4111-8111-111111111111"}});
+    let read: Request = serde_json::from_value(request.clone()).unwrap();
+    assert_eq!(serde_json::to_value(&read).unwrap(), request);
+
+    let (opened, sent) = (SessionOpened { chat_id: 9 }, json!({"chat_id": 9}));
+    assert_eq!(serde_json::to_value(opened).unwrap(), sent);
+    let read: SessionOpened = serde_json::from_value(sent).unwrap();
+    assert_eq!(read, opened);
+
+    let from_file = json!({"text": "", "from_session_file": true});
+    let read: NodeContent = serde_json::from_value(from_file.clone()).unwrap();
+    assert_eq!(serde_json::to_value(&read).unwrap(), from_file);
+    let ours = serde_json::to_value(NodeContent::default()).unwrap();
+    assert_eq!(ours, json!({"text": ""}));
+}
+
+#[test]
 fn the_calls_for_the_session_of_a_window_round_trip() {
     for method in ["session.line", "session.elsewhere"] {
         let request = json!({"id": 5, "method": method, "params": {"node_id": 7}});
@@ -2508,6 +2651,45 @@ fn the_attachment_limits_are_the_ones_protocol_md_names() {
     assert_eq!(
         IMAGE_TYPES.map(|t| t.trim_start_matches("image/")),
         ["png", "jpeg", "gif", "webp"]
+    );
+}
+
+#[test]
+fn what_protocol_md_calls_unbuilt_does_not_exist() {
+    let doc = include_str!("../../../docs/spec/PROTOCOL.md");
+    let (_, rest) = doc
+        .split_once("\n## Designed, not built\n")
+        .expect("PROTOCOL.md keeps its section \"Designed, not built\", also when it is empty");
+    let section = rest.split("\n## ").next().unwrap();
+    let names = |cell: &'static str| cell.split('`').skip(1).step_by(2);
+    let methods = section
+        .lines()
+        .filter_map(|line| line.strip_prefix('|')?.split('|').next())
+        .flat_map(names)
+        .map(|name| {
+            let call = json!({"id": 1, "method": name, "params": {}});
+            (name, serde_json::from_value::<Request>(call).err())
+        });
+    let events = section
+        .lines()
+        .filter_map(|line| line.strip_prefix("Events:"))
+        .flat_map(names)
+        .map(|name| {
+            let event = json!({ "event": name });
+            (name, serde_json::from_value::<Event>(event).err())
+        });
+    let built: Vec<_> = methods
+        .chain(events)
+        .filter(|(_, error)| {
+            !error
+                .as_ref()
+                .is_some_and(|e| e.to_string().starts_with("unknown variant"))
+        })
+        .map(|(name, _)| name)
+        .collect();
+    assert!(
+        built.is_empty(),
+        "PROTOCOL.md calls these \"Designed, not built\", but they exist; move each into the tables below: {built:?}"
     );
 }
 
@@ -2582,4 +2764,185 @@ fn why_a_repo_is_not_linked_goes_over_the_wire() {
         {"path": "/a", "there": true, "not_linked": "it has one"}, {"path": "/b", "there": true}]});
     let chat: ChatRepos = serde_json::from_value(wire.clone()).unwrap();
     assert_eq!(serde_json::to_value(&chat).unwrap(), wire);
+}
+
+#[test]
+fn a_record_says_since_when_it_is_quiet_and_an_older_one_is_read_without_that() {
+    let agent = json!({"id": 3, "project_id": 1, "chat_id": 10, "parent_node_id": 11,
+        "tool_call_id": "toolu_1", "description": "", "status": "running", "tool_call_count": 0,
+        "started_at": 1000});
+    let shell = json!({"id": 5, "project_id": 1, "chat_id": 10, "parent_node_id": 11,
+        "tool_call_id": "toolu_1", "command": "npm run dev", "status": "running",
+        "started_at": 1000});
+    let old: Agent = serde_json::from_value(agent.clone()).unwrap();
+    assert_eq!(old.quiet_since, None);
+    let old: Shell = serde_json::from_value(shell.clone()).unwrap();
+    assert_eq!(old.quiet_since, None);
+    let quiet = |mut record: Value| {
+        record["quiet_since"] = json!(2000);
+        record
+    };
+    let now: Agent = serde_json::from_value(quiet(agent.clone())).unwrap();
+    assert_eq!(now.quiet_since, Some(2000));
+    assert_eq!(serde_json::to_value(&now).unwrap(), quiet(agent));
+    let now: Shell = serde_json::from_value(quiet(shell.clone())).unwrap();
+    assert_eq!(now.quiet_since, Some(2000));
+    assert_eq!(serde_json::to_value(&now).unwrap(), quiet(shell));
+}
+
+#[test]
+fn the_copies_of_a_folder_go_over_the_wire_and_what_is_not_known_is_left_out() {
+    let wire = json!({"id": 1, "method": "copy.list", "params": {"project_id": 2}});
+    let req = parse(wire.clone());
+    assert_eq!(req.call, Call::CopyList { project_id: 2 });
+    assert_eq!(serde_json::to_value(&req).unwrap(), wire);
+
+    let whole = json!({
+        "path": "/copy", "branch": "fix", "head": "c0ffee",
+        "chats": [{"node_id": 7, "project_id": 2, "works_now": true}, {"node_id": 9, "project_id": 3}],
+        "ahead": 0, "uncommitted": false,
+        "files": {"count": 2, "listed": [{"path": "a.rs", "also_in": ["/p"]}, {"path": "b.rs"}]},
+        "locked": true, "doing": "rebase",
+    });
+    let unknown = json!({"path": "/gone", "chats": [], "gone": true});
+    let wire = json!({"event": "copies_updated", "project_id": 2, "read_at": 5,
+        "copies": [whole, unknown]});
+    let event: Event = serde_json::from_value(wire.clone()).unwrap();
+    assert_eq!(serde_json::to_value(&event).unwrap(), wire);
+    let Event::CopiesUpdated(ProjectCopies { copies, .. }) = event else {
+        panic!("{event:?}");
+    };
+    assert_eq!(copies[0].doing, Some(CopyDoing::Rebase));
+    let nothing_known = FolderCopy {
+        path: "/gone".into(),
+        branch: None,
+        head: None,
+        chats: vec![],
+        ahead: None,
+        uncommitted: None,
+        files: None,
+        gone: true,
+        locked: false,
+        doing: None,
+    };
+    assert_eq!(copies[1], nothing_known);
+    let newer: CopyDoing = serde_json::from_value(json!("bisect")).unwrap();
+    assert_eq!(newer, CopyDoing::Unknown);
+}
+
+#[test]
+fn the_diff_of_a_copy_and_its_merge_go_over_the_wire() {
+    let (project_id, path) = (2, "/copy".to_owned());
+    let of = json!({"project_id": 2, "path": "/copy"});
+    let seen = json!({"project_id": 2, "path": "/copy", "head": "c0ffee"});
+    let calls = [
+        (
+            json!({"id": 1, "method": "copy.diff", "params": of}),
+            Call::CopyDiff {
+                project_id,
+                path: path.clone(),
+            },
+        ),
+        (
+            json!({"id": 1, "method": "copy.merge", "params": seen}),
+            Call::CopyMerge {
+                project_id,
+                path,
+                head: "c0ffee".into(),
+            },
+        ),
+    ];
+    for (wire, call) in calls {
+        let req = parse(wire.clone());
+        assert_eq!(req.call, call);
+        assert_eq!(serde_json::to_value(&req).unwrap(), wire);
+    }
+    let files = json!([{"path": "a.rs", "change": "added"}]);
+    let not_known = json!({"head": "c0ffee", "files": files, "count": 1, "ignored": [".env"]});
+    let mut known = not_known.clone();
+    known["uncommitted"] = json!(false);
+    for (wire, uncommitted) in [(not_known, None), (known, Some(false))] {
+        let diff: CopyDiff = serde_json::from_value(wire.clone()).unwrap();
+        assert_eq!(diff.uncommitted, uncommitted);
+        assert_eq!(serde_json::to_value(&diff).unwrap(), wire);
+    }
+    let gone = json!({"commit": "c0ffee"});
+    let stays = json!({"commit": "c0ffee", "kept": "it is locked"});
+    for (wire, kept) in [(gone, None), (stays, Some("it is locked".to_owned()))] {
+        let merged: CopyMerged = serde_json::from_value(wire.clone()).unwrap();
+        assert_eq!(merged.kept, kept);
+        assert_eq!(serde_json::to_value(&merged).unwrap(), wire);
+    }
+}
+
+#[test]
+fn remote_control_goes_over_the_wire_and_a_newer_state_is_read_as_unknown() {
+    let on = json!({"id": 1, "method": "chat.remote_control",
+        "params": {"node_id": 7, "enabled": true}});
+    let call = Call::ChatRemoteControl {
+        node_id: 7,
+        enabled: true,
+    };
+    assert_eq!(parse(on.clone()).call, call);
+    assert_eq!(serde_json::to_value(parse(on.clone())).unwrap(), on);
+    let get = json!({"id": 2, "method": "chat.get_remote_control", "params": {"node_id": 7}});
+    assert_eq!(
+        parse(get.clone()).call,
+        Call::ChatGetRemoteControl { node_id: 7 }
+    );
+    assert_eq!(serde_json::to_value(parse(get.clone())).unwrap(), get);
+
+    let connected = RemoteControl::Connected {
+        url: "https://claude.ai/code/x".into(),
+    };
+    let lost = |for_good| RemoteControl::Lost {
+        reason: "no network".into(),
+        for_good,
+    };
+    let failed = RemoteControl::Failed {
+        reason: "no answer".into(),
+    };
+    for (state, is_on, wire) in [
+        (RemoteControl::Off, false, json!({"state": "off"})),
+        (
+            RemoteControl::Connecting,
+            true,
+            json!({"state": "connecting"}),
+        ),
+        (
+            connected,
+            true,
+            json!({"state": "connected", "url": "https://claude.ai/code/x"}),
+        ),
+        (
+            lost(false),
+            true,
+            json!({"state": "lost", "reason": "no network", "for_good": false}),
+        ),
+        (
+            lost(true),
+            false,
+            json!({"state": "lost", "reason": "no network", "for_good": true}),
+        ),
+        (
+            failed,
+            false,
+            json!({"state": "failed", "reason": "no answer"}),
+        ),
+    ] {
+        assert_eq!(state.is_on(), is_on, "{wire}");
+        let chat = json!({"node_id": 7, "remote_control": wire});
+        let event = Event::ChatRemoteControlUpdated {
+            chat: ChatRemoteControl {
+                node_id: 7,
+                remote_control: state,
+            },
+        };
+        let wire = json!({"event": "chat_remote_control_updated", "chat": chat});
+        assert_eq!(serde_json::to_value(&event).unwrap(), wire);
+        assert_eq!(serde_json::from_value::<Event>(wire).unwrap(), event);
+    }
+    let newer: RemoteControl =
+        serde_json::from_value(json!({"state": "paused", "since": 5})).unwrap();
+    assert_eq!((newer.is_on(), newer), (false, RemoteControl::Unknown));
 }

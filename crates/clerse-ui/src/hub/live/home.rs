@@ -37,6 +37,7 @@ pub(super) fn pill(busy: Busy, now_ms: i64) -> (Dot, String) {
                 format!("waiting {} s", parts::secs_until(at, now_ms))
             }),
         ),
+        Busy::Helpers(helpers) => (Dot::Running, crate::chat::side::works(helpers.work)),
         Busy::Running { since_ms } => (
             Dot::Running,
             format!(
@@ -69,6 +70,12 @@ fn first_agent(live: &Live) -> Driver {
         .map_or(Driver::Claude, |a| a.driver)
 }
 
+fn next_of(live: &Live, project: ProjectId) -> Option<String> {
+    let of = live.schedules.iter().filter(|s| s.project_id == project);
+    let next = of.filter_map(|s| s.next_at).min()?;
+    Some(live.moment.day_and_clock(next))
+}
+
 pub(super) fn ws_row(cx: &Ctx, w: &Ws, cursor: bool, marked: bool, cut: bool) -> WsRow {
     let agents = cx.live.agents.get(&w.p.id).map_or(&[][..], Vec::as_slice);
     WsRow {
@@ -88,6 +95,7 @@ pub(super) fn ws_row(cx: &Ctx, w: &Ws, cursor: bool, marked: bool, cut: bool) ->
         marked,
         cut,
         cursor,
+        later: next_of(cx.live, w.p.id),
     }
 }
 

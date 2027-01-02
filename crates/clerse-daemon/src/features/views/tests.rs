@@ -17,7 +17,7 @@ fn steps(chain: &[Node]) -> Vec<Step> {
 use super::*;
 use crate::data::store::Store;
 use crate::features::attachments::new_attachment;
-use clerse_protocol::{NodeContent, PlanTask, TaskStatus, ToolCall};
+use clerse_protocol::{NodeContent, PlanTask, TaskStatus, ToolCall, ToolKind};
 use serde_json::json;
 
 struct Fixture {
@@ -1470,6 +1470,109 @@ fn a_figure_of_the_session_goes_along_once_its_text_was_changed() {
     );
 }
 
+struct ReadFile {
+    f: Fixture,
+    chain: Vec<Node>,
+    card: ViewId,
+}
+
+fn read(id: &str, result: &str) -> ToolCall {
+    ToolCall {
+        id: id.into(),
+        name: "Read".into(),
+        kind: ToolKind::Read,
+        input: json!({"file_path": "/w/a.md"}),
+        result: Some(result.into()),
+        ..Default::default()
+    }
+}
+
+impl ReadFile {
+    fn new(reads: Vec<ToolCall>) -> Self {
+        let f = Fixture::new();
+        let head = f.node(None, Role::User, NodeContent::default());
+        let content = NodeContent {
+            tools: reads,
+            ..Default::default()
+        };
+        let reply = f.node(Some(head.id), Role::Assistant, content);
+        let (link, open) = (Some(head.id), ViewState::Open);
+        let item = file_shown(&reply, None);
+        let card = create(&f.app, f.pid, None, link, open, item).unwrap().id;
+        let chain = vec![head, reply];
+        Self { f, chain, card }
+    }
+
+    fn sent_with(&mut self, reply: usize, text: &str) -> Vec<String> {
+        let item = file_shown(&self.chain[reply], Some(text));
+        update(&self.f.app, self.card, set_item(item), &mut Seen::new()).unwrap();
+        let (linked, user, reply) = self.f.send_turn(&self.chain, &self.chain);
+        self.chain.extend([user, reply]);
+        linked.into_iter().map(|(_, a)| a.data).collect()
+    }
+}
+
+fn file_shown(reply: &Node, text: Option<&str>) -> ViewItem {
+    let last = reply.content.tools.last().unwrap();
+    ViewItem {
+        kind: ViewKind::File,
+        node_id: Some(reply.id),
+        tool_use_id: text.is_none().then(|| last.id.clone()),
+        path: Some("/w/a.md".into()),
+        ..note_item("a.md", text)
+    }
+}
+
+#[test]
+fn a_file_the_session_read_goes_along_once_its_text_was_changed() {
+    let reads = vec![read("r1", "1\tfirst\n2\t"), read("r2", "1\told\n2\t")];
+    let mut c = ReadFile::new(reads);
+    let (untouched, ..) = c.f.send_turn(&c.chain, &c.chain);
+    assert_eq!(untouched, [], "it shows the call itself");
+    assert_eq!(c.sent_with(1, "old\n"), [""; 0], "the reply read it");
+    assert_eq!(c.sent_with(1, "first\n"), ["first\n"], "read before that");
+    assert_eq!(c.sent_with(1, "first\n"), [""; 0], "it was sent");
+    assert_eq!(c.sent_with(1, "old\n"), ["old\n"], "changed back");
+    assert_eq!(c.sent_with(1, "old\n"), [""; 0], "it was sent");
+    let (after_wipe, ..) = c.f.send_turn(&c.chain, &[]);
+    let after_wipe: Vec<_> = after_wipe.iter().map(|(_, a)| &*a.data).collect();
+    assert_eq!(after_wipe, ["old\n"], "the new session has none");
+}
+
+#[test]
+fn a_long_file_is_compared_with_all_that_the_session_read_of_it() {
+    let start = format!("1\told\n{}", clerse_protocol::CUT_MARK);
+    let long = ToolCall {
+        has_more: true,
+        ..read("r1", &start)
+    };
+    let mut c = ReadFile::new(vec![long]);
+    let whole = clerse_protocol::ToolOutput {
+        text: "1\told\n2\tend".into(),
+        files: vec![],
+    };
+    let store = &c.f.app.store;
+    store.keep_output(c.chain[1].id, "r1", &whole).unwrap();
+    assert_eq!(c.sent_with(1, "old\nend"), [""; 0]);
+    assert_eq!(c.sent_with(1, "old\nmy end"), ["old\nmy end"]);
+}
+
+#[test]
+fn a_file_read_again_after_it_was_sent_is_compared_with_the_newer_read() {
+    let mut c = ReadFile::new(vec![read("r1", "1\told")]);
+    assert_eq!(c.sent_with(1, "mine"), ["mine"]);
+    let content = NodeContent {
+        tools: vec![read("r2", "1\ttheirs")],
+        ..Default::default()
+    };
+    let asked =
+        c.f.node(Some(c.chain[3].id), Role::User, NodeContent::default());
+    let again = c.f.node(Some(asked.id), Role::Assistant, content);
+    c.chain.extend([asked, again]);
+    assert_eq!(c.sent_with(5, "theirs"), [""; 0], "the newer reply read it");
+    assert_eq!(c.sent_with(5, "mine"), ["mine"], "changed since that read");
+}
+
 #[test]
 fn a_window_that_never_read_a_figure_cannot_write_over_it() {
     let f = Fixture::new();
@@ -1493,6 +1596,21 @@ fn a_window_that_never_read_a_figure_cannot_write_over_it() {
         assert_eq!(gone.code, ErrorCode::NotFound);
     }
     write(made(note("a")).id, note("b")).unwrap();
+}
+
+#[test]
+fn a_window_that_never_read_a_progress_card_writes_only_over_what_it_was_made_with() {
+    let f = Fixture::new();
+    let progress = |text: &str| ViewItem {
+        kind: ViewKind::Progress,
+        ..note_item("progress", Some(text))
+    };
+    let write = |id, text| update(&f.app, id, set_item(progress(text)), &mut Seen::new());
+    let made = create(&f.app, f.pid, None, None, ViewState::Open, progress("a")).unwrap();
+    assert_eq!(write(made.id, "b").unwrap().item, progress("b"));
+    assert_eq!(write(made.id, "c").unwrap_err().code, ErrorCode::Conflict);
+    let stored = f.app.store.get_view(made.id).unwrap().unwrap();
+    assert_eq!(stored.item, progress("b"));
 }
 
 #[test]

@@ -1,18 +1,22 @@
 mod fan;
 mod link;
+mod part_menu;
 pub(crate) mod radial;
+mod remote;
 mod side_list;
 mod slide;
 mod tools_panel;
 mod views_list;
+mod words;
 
-pub(crate) use link::LinkPopup;
+pub(crate) use remote::RemotePopup;
 pub(crate) use side_list::SideList;
 pub(crate) use slide::{Slide, cam_of};
 #[cfg(test)]
 pub(crate) use tools_panel::PanelRow;
 pub(crate) use tools_panel::ToolsPopup;
 pub(crate) use views_list::ViewsPopup;
+pub(crate) use words::{Words, WordsPopup, moved};
 
 use gpui::{Bounds, Context, Div, ParentElement, Point, Styled, div, point, size};
 
@@ -22,14 +26,16 @@ use crate::canvas::scene::{Rect, WinId};
 use clerse_theme::components::{self as ui, Hang, Outside, Reached};
 use clerse_theme::tokens::{LEFT_POPUP_OVERLAP, LEFT_POPUP_W, TAB_SELECTED, TILE_TAB, u};
 
-fn left_popup_placement(r: Rect, inside: bool) -> (Point<f32>, f32, Option<Hang>) {
-    let chat = Bounds::new(point(r.x, r.y), size(r.w, r.h));
-    let (top, max_h) = ui::left_popup_place(chat);
+fn bounds(r: Rect) -> Bounds<f32> {
+    Bounds::new(point(r.x, r.y), size(r.w, r.h))
+}
+
+fn left_popup_placement(r: Rect, top: f32, inside: bool) -> (Point<f32>, Option<Hang>) {
     if inside {
-        (point(r.x + ui::LEFT_POPUP_INSIDE_INSET, top), max_h, None)
+        (point(r.x + ui::LEFT_POPUP_INSIDE_INSET, top), None)
     } else {
-        let origin = ui::left_popup_origin(ui::left_popup_rect(chat, top, 0.));
-        (origin, max_h, Some(Hang::Down(top)))
+        let origin = ui::left_popup_origin(ui::left_popup_rect(bounds(r), top, 0.));
+        (origin, Some(Hang::Down(top)))
     }
 }
 
@@ -52,13 +58,25 @@ impl Workbench {
         body: Div,
         beside: &mut Vec<Beside>,
     ) -> Div {
+        let at = ui::left_popup_place(bounds(self.under_tab(win, r)));
+        self.place_left_popup_at(win, r, at, look, body, beside)
+    }
+
+    fn place_left_popup_at(
+        &self,
+        win: WinId,
+        r: Rect,
+        (top, max_h): (f32, f32),
+        look: ui::LeftPopupLook,
+        body: Div,
+        beside: &mut Vec<Beside>,
+    ) -> Div {
         let r = self.under_tab(win, r);
-        let (origin, max_h, hang) = left_popup_placement(r, self.expanded_win() == Some(win));
+        let (origin, hang) = left_popup_placement(r, top, self.expanded_win() == Some(win));
         let panel = if let Some(hang) = hang {
             let reach = Reached::default();
-            beside.push(popup_beside(win, r, hang, &reach));
-            let chat = Bounds::new(point(r.x, r.y), size(r.w, r.h));
-            let edge_h = ui::left_popup_edge(chat, origin.y + ui::LEFT_POPUP_ROOM.1);
+            beside.push(popup_beside(win, r, hang, &reach, look.closing));
+            let edge_h = ui::left_popup_edge(bounds(r), origin.y + ui::LEFT_POPUP_ROOM.1);
             ui::left_popup(look, max_h, edge_h, &reach, body)
         } else {
             ui::left_popup_inside(look, max_h, body)
@@ -71,7 +89,13 @@ impl Workbench {
     }
 }
 
-pub(crate) fn popup_beside(win: WinId, r: Rect, hang: Hang, reach: &Reached) -> Beside {
+pub(crate) fn popup_beside(
+    win: WinId,
+    r: Rect,
+    hang: Hang,
+    reach: &Reached,
+    closing: bool,
+) -> Beside {
     Beside {
         win,
         opens_to: LEFT_POPUP_W - LEFT_POPUP_OVERLAP,
@@ -80,6 +104,7 @@ pub(crate) fn popup_beside(win: WinId, r: Rect, hang: Hang, reach: &Reached) -> 
             hang,
             reach: reach.clone(),
         },
+        closing,
     }
 }
 
@@ -112,12 +137,12 @@ mod tests {
             h: 600.,
         };
         assert_eq!(
-            left_popup_placement(chat, false),
-            (gpui::point(144., 138.), 480., Some(Hang::Down(160.)))
+            left_popup_placement(chat, 160., false),
+            (gpui::point(144., 138.), Some(Hang::Down(160.)))
         );
         assert_eq!(
-            left_popup_placement(chat, true),
-            (gpui::point(514., 160.), 480., None)
+            left_popup_placement(chat, 160., true),
+            (gpui::point(514., 160.), None)
         );
     }
 }

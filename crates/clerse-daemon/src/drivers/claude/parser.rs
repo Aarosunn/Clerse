@@ -20,6 +20,15 @@ use std::path::PathBuf;
 const UNREADABLE_END: &str =
     "Clerse could not read how Claude ended this reply, so its end may be missing";
 
+#[derive(Debug, Clone, Copy, PartialEq)]
+pub(crate) enum CommandIs {
+    Queued,
+    Started,
+    Completed,
+    Cancelled,
+    Refused,
+}
+
 #[derive(Debug, Clone, PartialEq)]
 pub(crate) enum CliEvent {
     Init {
@@ -29,6 +38,7 @@ pub(crate) enum CliEvent {
         slash_commands: Vec<String>,
         skills: Vec<String>,
         terminal_slash_commands: Vec<String>,
+        version: Option<String>,
     },
     CommandsChanged(Vec<CommandMeta>),
     TextStart,
@@ -61,10 +71,19 @@ pub(crate) enum CliEvent {
         files: Vec<FilePatch>,
     },
     CanUseTool(AskLine),
-    /// `None`: the CLI answered with an error (recorded: `context_usage.json`).
+    /// `Err`: the CLI answered with an error (recorded: `context_usage.json`).
     ControlResponse {
         request_id: String,
-        response: Option<Value>,
+        response: Result<Value, String>,
+    },
+    BridgeState {
+        state: String,
+        detail: Option<String>,
+    },
+    Lifecycle {
+        id: String,
+        now: CommandIs,
+        session: Option<String>,
     },
     OtherControl {
         request_id: String,
@@ -341,6 +360,7 @@ pub(crate) struct SessionRow {
     pub compact_metadata: Value,
     pub message: Value,
     pub attachment: Value,
+    pub origin: Value,
     pub tool_use_result: Value,
 }
 
@@ -540,7 +560,10 @@ fn parse_tree(v: Value) -> Vec<CliEvent> {
             let r = &v["response"];
             vec![CliEvent::ControlResponse {
                 request_id: s(&r["request_id"]).unwrap_or_default(),
-                response: (r["subtype"] == "success").then(|| r["response"].clone()),
+                response: match r["subtype"] == "success" {
+                    true => Ok(r["response"].clone()),
+                    false => Err(s(&r["error"]).unwrap_or_default()),
+                },
             }]
         }
         "rate_limit_event" => {
@@ -551,8 +574,25 @@ fn parse_tree(v: Value) -> Vec<CliEvent> {
                 .collect()
         }
         "result" => vec![result_line(&v)],
+        "command_lifecycle" => lifecycle(&v).into_iter().collect(),
         _ => vec![],
     }
+}
+
+fn lifecycle(v: &Value) -> Option<CliEvent> {
+    let now = match v["state"].as_str()? {
+        "queued" => CommandIs::Queued,
+        "started" if v["wakeup_source"].is_null() => CommandIs::Started,
+        "completed" => CommandIs::Completed,
+        "cancelled" => CommandIs::Cancelled,
+        "discarded" | "refused" => CommandIs::Refused,
+        _ => return None,
+    };
+    Some(CliEvent::Lifecycle {
+        id: id(&v["command_uuid"])?,
+        now,
+        session: id(&v["session_id"]),
+    })
 }
 
 fn s(v: &Value) -> Option<String> {
@@ -661,9 +701,14 @@ fn system_line(v: &Value) -> Vec<CliEvent> {
                     slash_commands: strings("slash_commands"),
                     skills: strings("skills"),
                     terminal_slash_commands: strings("terminal_slash_commands"),
+                    version: s(&v["claude_code_version"]),
                 });
             }
         }
+        "bridge_state" => out.push(CliEvent::BridgeState {
+            state: s(&v["state"]).unwrap_or_default(),
+            detail: s(&v["detail"]),
+        }),
         "commands_changed" => {
             let cmds = parse_commands_changed(&v["commands"]);
             if !cmds.is_empty() {

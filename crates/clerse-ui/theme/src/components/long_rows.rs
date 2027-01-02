@@ -59,11 +59,11 @@ impl RowText<'_> {
         if end <= width {
             return 1;
         }
-        let (mut chars, mut tabs) = (0, 0);
+        let (mut chars, mut from) = (0, 0.);
         let glyphs = text.chars().map(|c| {
-            let at = self.widths.sum(chars, tabs);
+            let at = self.widths.end(from, chars);
             match c {
-                '\t' => tabs += 1,
+                '\t' => (chars, from) = (0, self.widths.stop(at)),
                 _ => chars += 1,
             }
             (c, at)
@@ -74,6 +74,14 @@ impl RowText<'_> {
     pub fn width(&mut self, text: &str, size: f32) -> f32 {
         let ems = (self.widths.of(text)).unwrap_or_else(|| self.shaped(text).1);
         (ems * self.u(size)).ceil()
+    }
+
+    pub(super) fn ems(&self, text: &str) -> f32 {
+        (self.widths.of(text)).unwrap_or_else(|| shape(text, self.window).width / EM)
+    }
+
+    pub(super) fn tab_stop(&self, ems: f32) -> f32 {
+        self.widths.stop(ems)
     }
 
     fn shaped(&mut self, text: &str) -> Rc<(Vec<Placed>, f32)> {
@@ -91,6 +99,7 @@ impl RowText<'_> {
 }
 
 const EM: Pixels = px(16.);
+const STOP_SLACK: f32 = 0.01;
 
 fn shape(text: &str, window: &Window) -> std::sync::Arc<LineLayout> {
     let run = TextRun {
@@ -112,14 +121,19 @@ impl Widths {
         }
     }
 
-    fn sum(self, chars: usize, tabs: usize) -> f32 {
-        chars as f32 * self.char + tabs as f32 * self.tab
+    fn end(self, from: f32, chars: usize) -> f32 {
+        from + chars as f32 * self.char
+    }
+
+    fn stop(self, at: f32) -> f32 {
+        ((at / self.tab + STOP_SLACK).floor() + 1.) * self.tab
     }
 
     fn of(self, text: &str) -> Option<f32> {
         let known = (text.bytes()).all(|b| matches!(b, b'\t' | b' '..=b'~'));
-        let tabs = text.bytes().filter(|b| *b == b'\t').count();
-        known.then(|| self.sum(text.len() - tabs, tabs))
+        let mut cells = text.split('\t').map(str::len);
+        let first = self.end(0., cells.next().unwrap_or(0));
+        known.then(|| cells.fold(first, |at, chars| self.end(self.stop(at), chars)))
     }
 }
 
@@ -270,6 +284,10 @@ impl<S: RowSource> StopRows for RefCell<KeptRows<S>> {
         let kept = self.borrow();
         let row = kept.source.stops()[stop];
         px(kept.columns.last().map_or(0., |drawn| drawn.tops[row]))
+    }
+
+    fn height(&self) -> Pixels {
+        px(self.borrow().columns.last().map_or(0., Column::height))
     }
 }
 

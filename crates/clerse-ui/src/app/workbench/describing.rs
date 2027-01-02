@@ -20,6 +20,16 @@ impl Describing {
         self.in_box.as_ref().map(|b| b.chat)
     }
 
+    pub(crate) fn message_goes_to(&mut self, line: WinId, from: WinId) {
+        for b in self.in_box.iter_mut().filter(|b| b.line_of_message == from) {
+            b.line_of_message = line;
+        }
+    }
+
+    pub(super) fn forget_half_typed(&mut self, of: impl Fn(NodeId) -> bool) {
+        self.half_typed.retain(|chat, _| !of(*chat));
+    }
+
     pub(crate) fn half_typed(&self) -> &HashMap<NodeId, String> {
         &self.half_typed
     }
@@ -41,8 +51,7 @@ impl Workbench {
         let stored = m.description_of(chat).to_owned();
         let shown = m.prompt.take();
         let files = std::mem::take(&mut m.attachments);
-        let text = self.typed(cx);
-        self.end_walk();
+        let text = self.take_message_from_walk(cx);
         let message = Message { text, files };
         let line_of_message = self.composer_win.unwrap_or(EMPTY_WIN);
         if message != Message::default() {
@@ -92,7 +101,7 @@ impl Workbench {
         }
     }
 
-    fn fill_box(&mut self, text: String, cx: &mut Context<Self>) {
+    pub(super) fn fill_box(&mut self, text: String, cx: &mut Context<Self>) {
         self.input.update(cx, |i, cx| {
             i.fill(text);
             cx.notify();

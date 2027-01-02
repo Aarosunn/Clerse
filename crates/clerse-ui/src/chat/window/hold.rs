@@ -28,11 +28,21 @@ fn folded(v: &[Item]) -> bool {
     v.iter().any(|i| !i.minimised().is_empty())
 }
 
+fn leaves(it: &Item, old: &[Item], new: &[Item]) -> bool {
+    match it {
+        Item::Silent { what, .. } => {
+            let stays = |n: &Item| matches!(n, Item::Silent { what: n, .. } if n == what);
+            !new.iter().any(stays)
+        }
+        _ => finished_tool(it) && !folded(old) && folded(new),
+    }
+}
+
 pub(super) fn change(old: &Body, new: &Body) -> Option<Change> {
     let (old, new) = (items_of(old), items_of(new));
     if !old.is_empty() && new.is_empty() {
         Some(Change::Clear)
-    } else if !folded(old) && folded(new) && old.iter().any(finished_tool) {
+    } else if old.iter().any(|it| leaves(it, old, new)) {
         Some(Change::Fold)
     } else {
         None
@@ -55,8 +65,9 @@ pub(super) struct Hold {
     pub change: Change,
     pub pending: Win,
     pub nodes: Vec<Option<clerse_protocol::NodeId>>,
+    pub lasting: Vec<Option<clerse_protocol::NodeId>>,
     pub serial: u64,
-    pub heights: HashMap<RowId, f32>,
+    pub leaving: HashMap<RowId, Option<f32>>,
     pub since: f64,
     pub wait: Duration,
     pub armed: bool,
@@ -86,17 +97,19 @@ impl ThreadWindow {
         {
             self.hold_serial += 1;
             let list = self.list.borrow();
-            let heights = (self.win_items().iter().zip(self.rows.ids()))
-                .filter(|(it, _)| finished_tool(it))
-                .filter_map(|(_, k)| Some((*k, list.heights.px_of(*k)?)))
+            let (was, next) = (self.win_items(), items_of(&new.body));
+            let leaving = (was.iter().zip(self.rows.ids()))
+                .filter(|(it, _)| leaves(it, was, next))
+                .map(|(_, k)| (*k, list.heights.px_of(*k)))
                 .collect();
             drop(list);
             self.hold = Some(Hold {
                 change: c,
                 pending: new.clone(),
                 nodes: self.nodes.clone(),
+                lasting: self.lasting.clone(),
                 serial: self.hold_serial,
-                heights,
+                leaving,
                 since: self.clock(),
                 wait: self.hold_length(c),
                 armed: false,
@@ -118,7 +131,8 @@ impl ThreadWindow {
     }
 
     pub(super) fn swap_win(&mut self, new: &Win) {
-        if (streaming(&new.body) && !streaming(&self.win.body)) || sent(&self.win.body, &new.body) {
+        let begins = streaming(&new.body) && !streaming(&self.win.body);
+        if (begins || sent(&self.win.body, &new.body)) && !self.reads_on(new) {
             self.follow_tail = true;
         }
         let asks = asked(&new.body);
@@ -132,6 +146,7 @@ impl ThreadWindow {
         } else if !asks_first(&self.win) && asks_first(new) {
             self.cleared = Some(self.clock());
         }
+        self.note_new_changes(new);
         self.win = Rc::new(new.clone());
     }
 
@@ -254,9 +269,17 @@ impl ThreadWindow {
         self.hold.as_ref().map_or(&self.nodes, |h| &h.nodes)
     }
 
+    pub(super) fn lasting_nodes(&self) -> &[Option<clerse_protocol::NodeId>] {
+        self.hold.as_ref().map_or(&self.lasting, |h| &h.lasting)
+    }
+
     pub(super) fn held_row(&self, i: usize, it: &Item, big: bool, el: AnyElement) -> AnyElement {
         use gpui::px;
         if let Some(h) = &self.hold {
+            let leaves_at = |i: usize| {
+                let id = self.rows.ids().get(i);
+                id.is_some_and(|id| h.leaving.contains_key(id))
+            };
             let id = |what: &str| {
                 gpui::ElementId::Name(format!("{what}-{}-{}-{i}", self.win.id, h.serial).into())
             };
@@ -271,19 +294,24 @@ impl ThreadWindow {
                     },
                     |d, e| d.top(u(-CLEAR_LIFT * e)).opacity(1. - e),
                 ),
-                Change::Fold if finished_tool(it) => {
-                    let was = self
-                        .rows
-                        .ids()
-                        .get(i)
-                        .and_then(|k| h.heights.get(k))
-                        .copied();
+                Change::Fold if leaves_at(i) => {
+                    let was = (self.rows.ids().get(i)).and_then(|k| *h.leaving.get(k)?);
+                    let gap = item_gap(big);
+                    let (above, _) = room_around(self.win_items(), i, big);
+                    let next = self.win_items().get(i + 1);
+                    let end = match (it, next) {
+                        (Item::Silent { .. }, Some(Item::Silent { .. })) if !leaves_at(i + 1) => {
+                            above
+                        }
+                        (Item::Silent { .. }, _) => -gap,
+                        _ => above,
+                    };
                     motion::play(
                         div().overflow_hidden().child(el),
                         id("fold"),
                         motion::TOOL_FOLD,
                         move |d, e| {
-                            let d = d.opacity(1. - e);
+                            let d = d.opacity(1. - e).mt(u(above + (end - above) * e));
                             match was {
                                 Some(h) => d.max_h(px(h * (1. - e))),
                                 None => d,
@@ -291,9 +319,10 @@ impl ThreadWindow {
                         },
                     )
                 }
-                Change::Fold => el,
+                Change::Fold => self.set_apart(i, big, el),
             };
         }
+        let el = self.set_apart(i, big, el);
         match self.unfolded {
             Some((serial, at))
                 if finished_tool(it)
@@ -322,6 +351,16 @@ impl ThreadWindow {
         }
     }
 
+    fn set_apart(&self, i: usize, big: bool, el: AnyElement) -> AnyElement {
+        match room_around(self.win_items(), i, big) {
+            (0., 0.) => el,
+            (above, below) => {
+                let d = div().flex_none().mt(u(above)).mb(u(below));
+                d.child(el).into_any_element()
+            }
+        }
+    }
+
     pub(super) fn holding(&self) -> bool {
         self.hold.is_some()
             || self.unfolded.is_some_and(|(_, at)| {
@@ -332,6 +371,19 @@ impl ThreadWindow {
     }
 }
 
+fn room_around(items: &[Item], i: usize, big: bool) -> (f32, f32) {
+    let gap = item_gap(big);
+    let before = i.checked_sub(1).map(|i| &items[i]);
+    match (&items[i], before) {
+        (Item::Note(_), _) => (0., NOTE_ROOM - gap),
+        (Item::Silent { .. }, Some(Item::Silent { .. })) => (-gap, 0.),
+        (Item::Silent { .. }, Some(_)) => (SILENT_ROOM - gap, 0.),
+        _ => (0., 0.),
+    }
+}
+
+const NOTE_ROOM: f32 = 10.;
+const SILENT_ROOM: f32 = 16.;
 const CLEAR_LIFT: f32 = 10.;
 const TOOL_LINE_EM: f32 = 2.1;
 
@@ -345,12 +397,14 @@ mod tests {
             index: 0,
             verb: "Read".into(),
             target: "a.rs".into(),
+            file: None,
             stat: None,
             time: None,
             state,
             opens: false,
             also: None,
             background: None,
+            command: None,
         })
     }
 

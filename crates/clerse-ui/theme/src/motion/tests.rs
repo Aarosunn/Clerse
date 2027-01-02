@@ -6,6 +6,7 @@ enum Css {
     Bezier([f64; 4]),
     Linear,
     Cubic,
+    CubicInOut,
     Cosine,
 }
 
@@ -20,6 +21,9 @@ impl Css {
         }
         if s.contains("(1 - k) ** 3") || s.contains("Math.pow(1 - k, 3)") {
             return Css::Cubic;
+        }
+        if s.contains("cubic, in and out") {
+            return Css::CubicInOut;
         }
         if s.contains("glide(") {
             return Css::Cosine;
@@ -45,6 +49,8 @@ impl Css {
         match *self {
             Css::Linear => t,
             Css::Cubic => 1. - (1. - t).powi(3),
+            Css::CubicInOut if t < 0.5 => 4. * t.powi(3),
+            Css::CubicInOut => 1. - 4. * (1. - t).powi(3),
             Css::Cosine => (1. - (std::f64::consts::PI * t).cos()) / 2.,
             Css::Bezier([x1, y1, x2, y2]) => {
                 let point = |s: f64, a: f64, b: f64| {
@@ -76,6 +82,12 @@ fn parts(s: &str) -> Vec<&str> {
     }
     out.push(&s[from..]);
     out
+}
+
+fn told_times(s: &str) -> Vec<u64> {
+    let words: Vec<&str> = s.split([' ', ',']).collect();
+    let told = words.windows(2).filter(|w| w[1] == "ms");
+    told.filter_map(|w| w[0].parse().ok()).collect()
 }
 
 fn css_times(s: &str) -> Vec<u64> {
@@ -119,6 +131,7 @@ fn times(source: &str) -> (u64, u64) {
         };
         v.extend(css.into_iter().filter(|t| *t > 0));
         v.extend(script_times(piece));
+        v.extend(told_times(piece));
     }
     (v[0], v.get(1).copied().unwrap_or(0))
 }
@@ -138,7 +151,9 @@ fn every_motion_is_the_artifacts() {
         "menu.css",
         "menu.js",
         "../v3/index.html",
+        "../v3/term.css",
         "../../preview/previews.html",
+        "../../../spec/CANVAS.md",
     ]
     .map(|f| (f, artifact(f)));
     let has = |file: &str, piece: &str| {
@@ -357,6 +372,16 @@ fn a_removed_rule_fades_first_and_folds_from_its_first_quarter() {
     let (o, h) = rule_out(200.);
     assert!(o == 0. && h > 0. && h < 1., "{o} {h}");
     assert_eq!(rule_out(400.), (0., 0.));
+}
+
+#[test]
+fn a_chat_leaves_the_canvas_before_a_new_one_shows() {
+    let at = |t| (chat_leaves(t), chat_comes(t));
+    assert_eq!(at(0.), (1., 0.));
+    assert_eq!(at(0.3).1, 0.);
+    assert!((at(0.225).0 - 0.5).abs() < 1e-6 && (at(0.65).1 - 0.5).abs() < 1e-6);
+    assert_eq!(at(0.45).0, 0.);
+    assert_eq!(at(1.), (0., 1.));
 }
 
 #[test]

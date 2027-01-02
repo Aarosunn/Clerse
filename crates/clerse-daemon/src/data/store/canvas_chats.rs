@@ -1,3 +1,4 @@
+use super::wipe::WIPED_WITH_WINDOW;
 use super::{DbResult, Store, now_ms};
 use clerse_protocol::{CanvasChat, CanvasChats, NodeId, ProjectId};
 use rusqlite::{Connection, OptionalExtension, params};
@@ -8,8 +9,8 @@ const INSIDE: &str = "
         SELECT id, content_json ->> '$.branch_of' FROM nodes
         WHERE parent_id IS NULL AND coalesce(content_json ->> '$.branch_head', 0)
           AND content_json ->> '$.detached_from' IS NULL),
-    here(id, folder, pinned, shown_at) AS (
-        SELECT n.id, n.project_id, coalesce(c.pinned, 0), coalesce(c.used_at, 0)
+    here(id, folder, pinned, stamp, number, place) AS (
+        SELECT n.id, n.project_id, coalesce(c.pinned, 0), coalesce(c.used_at, 0), c.number, c.place
         FROM nodes n LEFT JOIN canvas_chats c ON c.chat_id = n.id
         WHERE coalesce(c.project_id, n.project_id) = ?1
           AND n.parent_id IS NULL AND n.resend_of IS NULL AND n.agent_id IS NULL
@@ -24,9 +25,10 @@ const INSIDE: &str = "
 
 const LAST_USED_FIRST: &str = ",
     newest(chat, id) AS (SELECT chat, max(id) FROM inside GROUP BY chat)
-    SELECT h.id, h.folder, h.pinned, max(h.shown_at, n.created_at) AS used_at
+    SELECT h.id, h.folder, h.pinned, iif(h.stamp = 0, n.created_at, h.stamp) AS used_at,
+           h.number, h.place
     FROM here h JOIN newest w ON w.chat = h.id JOIN nodes n ON n.id = w.id
-    ORDER BY used_at DESC, h.shown_at DESC, h.id DESC";
+    ORDER BY used_at DESC, h.stamp DESC, h.id DESC";
 
 impl Store {
     pub(crate) fn canvas_chats(&self, project_id: ProjectId) -> DbResult<CanvasChats> {
@@ -39,6 +41,8 @@ impl Store {
                     folder_id: r.get(1)?,
                     pinned: r.get(2)?,
                     used_at: r.get(3)?,
+                    number: r.get(4)?,
+                    place: r.get(5)?,
                 })
             })?
             .collect::<DbResult<_>>()?;
@@ -57,8 +61,43 @@ impl Store {
     pub(crate) fn use_on_canvas(&self, chat: NodeId, project: ProjectId) -> DbResult<()> {
         self.db().execute(
             "INSERT INTO canvas_chats (chat_id, project_id, used_at) VALUES (?1, ?2, ?3)
-             ON CONFLICT (chat_id) DO UPDATE SET project_id = ?2, used_at = max(used_at, ?3)",
+             ON CONFLICT (chat_id) DO UPDATE SET project_id = ?2, used_at = max(used_at, ?3),
+                 number = iif(project_id = ?2, number, NULL),
+                 place = iif(project_id = ?2, place, NULL)",
             params![chat, project, now_ms()],
+        )?;
+        Ok(())
+    }
+
+    pub(crate) fn set_places(&self, project: ProjectId, stand: &[CanvasChat]) -> DbResult<()> {
+        let mut db = self.db();
+        let tx = db.transaction()?;
+        let free = format!(
+            "UPDATE canvas_chats SET number = NULL, place = NULL
+             WHERE project_id = ?1 AND place IS NOT NULL AND chat_id NOT IN ({WIPED_WITH_WINDOW})"
+        );
+        tx.execute(&free, [project])?;
+        for c in stand {
+            tx.execute(
+                "UPDATE canvas_chats SET number = NULL, place = NULL
+                 WHERE project_id = ?1 AND (number = ?2 OR place = ?3)",
+                params![project, c.number, c.place],
+            )?;
+            tx.execute(
+                "INSERT INTO canvas_chats (chat_id, project_id, used_at, number, place)
+                 VALUES (?1, ?2, ?3, ?4, ?5)
+                 ON CONFLICT (chat_id) DO UPDATE SET
+                     used_at = excluded.used_at, number = excluded.number, place = excluded.place",
+                params![c.chat_id, project, c.used_at, c.number, c.place],
+            )?;
+        }
+        tx.commit()
+    }
+
+    pub(crate) fn give_up_place(&self, chat: NodeId) -> DbResult<()> {
+        self.db().execute(
+            "UPDATE canvas_chats SET number = NULL, place = NULL WHERE chat_id = ?1",
+            [chat],
         )?;
         Ok(())
     }

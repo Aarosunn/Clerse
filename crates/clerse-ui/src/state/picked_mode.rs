@@ -3,7 +3,7 @@ use clerse_protocol::{
     TurnOptions,
 };
 
-use super::{Model, daemon::turn_from};
+use super::{Model, canvas::SentBy, daemon::turn_from};
 use crate::chat::window::PillClick;
 
 #[derive(Debug, Clone)]
@@ -22,6 +22,12 @@ pub(super) struct Picked {
     due: std::collections::HashMap<NodeId, Pick>,
     asked: Vec<NodeId>,
     held: Vec<(NodeId, Call)>,
+}
+
+#[derive(Debug, Clone, Copy)]
+pub(crate) struct Wrote {
+    pub node: NodeId,
+    pub own: bool,
 }
 
 impl Model {
@@ -134,10 +140,40 @@ impl Model {
     }
 
     pub(super) fn turn(&mut self, call: Call) -> Vec<Call> {
-        if turn_from(&call).is_some_and(|node| self.lacks_a_repo(Some(node))) {
-            self.on_send_failed(&call);
-            return self.look_for_repos();
+        if let Some(node) = turn_from(&call) {
+            self.canvas_sent_in(node, SentBy::Turn(node));
         }
+        let mut calls = match turn_from(&call) {
+            Some(node) if self.lacks_a_repo(Some(node)) => self.look_for_repos(),
+            _ => vec![],
+        };
+        calls.extend(self.turn_in_its_mode(call));
+        calls
+    }
+
+    pub(super) fn his_turn(&mut self, call: Call) -> Vec<Call> {
+        self.he_writes(&call);
+        self.turn(call)
+    }
+
+    fn he_writes(&mut self, call: &Call) {
+        let Some(node) = turn_from(call).filter(|n| !self.turn_waits(*n)) else {
+            return;
+        };
+        let again = matches!(call, Call::TurnResend { prompt: None, .. });
+        self.goes_out(node, !(again && self.is_of_a_chat(node)));
+    }
+
+    pub(crate) fn goes_out(&mut self, node: NodeId, own: bool) {
+        self.wrote.push(Wrote { node, own });
+    }
+
+    pub(super) fn is_of_a_chat(&self, node: NodeId) -> bool {
+        let by = (self.message(node)).and_then(|n| n.content.written_by.as_ref());
+        by.is_some_and(|by| by.writer == clerse_protocol::Writer::Chat)
+    }
+
+    fn turn_in_its_mode(&mut self, call: Call) -> Vec<Call> {
         let p = &self.picked_mode;
         let Some(node) = turn_from(&call).filter(|_| !p.asked.is_empty() || !p.due.is_empty())
         else {
@@ -158,6 +194,10 @@ impl Model {
         };
         self.picked_mode.held.push((node, call));
         self.send_mode(node, mode, account)
+    }
+
+    pub(super) fn held_for_mode_forgets(&mut self, gone: &super::erase::Parts) {
+        self.picked_mode.held.retain(|(node, _)| !gone.has(*node));
     }
 
     pub(super) fn turns_kept(&self) -> impl Iterator<Item = &Call> {

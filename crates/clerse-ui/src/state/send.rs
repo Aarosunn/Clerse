@@ -126,7 +126,7 @@ impl Model {
                     attachments: std::mem::take(&mut self.attachments),
                     goes_on: true,
                 };
-                self.turn(call)
+                self.his_turn(call)
             }
             None => {
                 let Some(project_id) = self.project else {
@@ -134,7 +134,7 @@ impl Model {
                     self.status = "add a project first: ctrl-n".into();
                     return vec![];
                 };
-                if self.first_message.is_some() {
+                if self.first_message.is_some() || self.sets_time_in_first() {
                     self.prompt.set(&prompt);
                     self.status = "the message before this one is still on its way".into();
                     return vec![];
@@ -174,6 +174,9 @@ impl Model {
     }
 
     pub(crate) fn next_of(&self, held: &Held) -> Next {
+        if self.is_looked_up(held.node) {
+            return Next::Wait;
+        }
         let Some(line) = self.own_line(held.node) else {
             let gone = held.until != Until::ReplyEnds && self.nodes_of == Some(held.project);
             return if gone { Next::GiveBack } else { Next::Wait };
@@ -218,6 +221,12 @@ impl Model {
         n.and_then(|n| n.content.resend_of).unwrap_or(id)
     }
 
+    pub(crate) fn lasting(&self, id: NodeId) -> NodeId {
+        let n = self.index_of(id).map(|i| &self.nodes[i]);
+        let asked = n.filter(|n| n.role != Role::User).and_then(|n| n.parent_id);
+        self.first_attempt(asked.unwrap_or(id))
+    }
+
     pub(super) fn set_standing(&mut self, id: NodeId) {
         let first = self.first_attempt(id);
         for n in &mut self.nodes {
@@ -245,7 +254,7 @@ impl Model {
             let now = self.line_of(node_id).and_then(|l| on(l.tip));
             options.account_id = now.filter(|_| now != on(node_id));
         }
-        self.turn(Call::TurnResend {
+        self.his_turn(Call::TurnResend {
             node_id,
             prompt,
             options,

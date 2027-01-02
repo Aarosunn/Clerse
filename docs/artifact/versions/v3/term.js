@@ -1,4 +1,4 @@
-/* Terminals (v3): a pretend shell and its screen. window.TERM holds every shell; index.html gives a shell its window and may move it anywhere: the same element moves, so nothing restarts.
+/* Terminals (v3): a pretend shell and its screen. window.TERM holds every shell; index.html gives a shell its card and may move that anywhere: the same element moves, so nothing restarts.
    Shells outlive the page like tmux sessions: they are kept in localStorage, and what ran goes on from the clock (a job is { k: the command, t0: when it began, n: lines printed so far }).
    A line is a list of [text, colour]; canned output writes a colour as <g>ok</g>: g green, r red, y amber, b blue, m clay, d dim, w bright. */
 window.TERM = (() => {
@@ -152,13 +152,13 @@ window.TERM = (() => {
       new ResizeObserver(() => this.fit()).observe(this.scr); document.fonts?.ready.then(() => { this.redo = true; this.fit(); });
     }
     focus() { if (this.askEl.hidden) this.box.focus({ preventScroll: true }); }
-    /* its window: the same element moves there, so the text, the scroll place and what runs stay */
+    /* its card (host): that moves as a whole, so the text, the scroll place and what runs stay */
     mount(host, cb) { this.cb = cb; if (this.el.parentNode === host) return; this.leave(); host.append(this.el); this.draw(); }
     leave() { if (document.activeElement === this.box) this.box.blur(); this.asked = null; this.askEl.hidden = true; this.el.remove(); }
     /* a picture of the screen for the miniature you drag */
     still() { const d = document.createElement("div"); d.className = "tty still"; d.innerHTML = '<div class="tty-scr"><div class="tty-pad"></div></div>'; d.querySelector(".tty-pad").append(...(this.vim ? this.vimLines() : [...this.lines.slice(-40), this.liveLine()]).map(l => this.lineEl(l))); requestAnimationFrame(() => { d.firstChild.scrollTop = 1e6; }); return d; }
     /* the size in columns and rows follows the window. Zoom is a transform on the canvas, so it changes neither */
-    fit() { const w = this.scr.clientWidth, h = this.scr.clientHeight; if (!w || !h) return; const cw = this.el.querySelector(".tty-probe").offsetWidth / 200 || 7.8, cols = Math.max(20, Math.floor((w - 28 + .01) / cw)), rows = Math.max(2, Math.floor((h - 20) / ROW));
+    fit() { const w = this.scr.clientWidth, h = this.scr.clientHeight; if (!w || !h) return; const cw = this.el.querySelector(".tty-probe").offsetWidth / 200 || 7.8, cols = Math.max(8, Math.floor((w - 28 + .01) / cw)), rows = Math.max(2, Math.floor((h - 20) / ROW));
       if (cols !== this.cols || rows !== this.rows || cw !== this.cw) { if (cols !== this.cols || cw !== this.cw) this.redo = true; Object.assign(this, { cols, rows, cw }); this.vimFix(); } this.draw(); }
     rowsOf(l) { return Math.max(1, Math.ceil(l.reduce((n, s) => n + s[0].length, 0) / this.cols)); }
     lineEl(l) { const d = document.createElement("div"); let h = "", col = 0; const cut = "</div><div>"; h = "<div>"; for (const [t, c] of l) for (let i = 0; i < t.length;) { if (col === this.cols) { h += cut; col = 0; } const part = t.slice(i, i + this.cols - col), x = esc(part).replace(/[^\x00-\u02ff]/g, u => `<u>${u}</u>`); h += c ? `<i class="t-${c}">${x}</i>` : x; col += part.length; i += part.length; } d.innerHTML = h + "</div>"; return d; }
@@ -205,7 +205,7 @@ window.TERM = (() => {
       L = L.map(l => l.trimEnd()); while (L.length && !L.at(-1)) L.pop(); const n = L.length, left = n > HEAD + TAIL ? n - HEAD - TAIL : 0; if (left) L = [...L.slice(0, HEAD), `\u2026 ${left} lines left out \u2026`, ...L.slice(-TAIL)];
       if (!s && !this.vim) L.unshift("$ " + name); return { name, text: L.join("\n"), n, left };
     }
-    /* a question in the window's own bottom line; yes() when you agree */
+    /* a question in the card's own bottom line; yes() when you agree */
     ask(t, yes) { this.asked = yes; this.askEl.querySelector("i").textContent = t; this.askEl.hidden = false; this.askEl.querySelector(".tty-yes").focus({ preventScroll: true }); }
     answer(ok) { const f = this.asked; this.asked = null; this.askEl.hidden = true; if (ok && f) f(); else this.focus(); }
     sendTo(t) { if (this.sendB.textContent !== t) this.sendB.textContent = this.sendB.title = t; }
@@ -213,7 +213,7 @@ window.TERM = (() => {
     data() { return { id: this.id, ws: this.ws, cwd: this.cwd, name: this.name, hist: this.hist.slice(-50), lines: this.lines.slice(-KEEP), base: this.next - Math.min(KEEP, this.lines.length), cmds: this.cmds, job: this.job, code: this.code, from: this.from }; }
   }
 
-  /* ---- kept over a reload: the shells, and per canvas the windows that float (free: { ws: [{ at, tabs, cur }] }). Where the others stand is saved with their chat's section ---- */
+  /* ---- kept over a reload: the shells, and per canvas what floats, windows with their cards and single cards (free: { ws: [...] }, written by TW in index.html). Where the others stand is saved with their chat's section ---- */
   let free = {}; try { const k = JSON.parse(localStorage.getItem(KEY)); if (k) { (k.shells || []).forEach(o => new Shell(o)); free = k.free || {}; } } catch (e) {}
   const save = () => { if (!dirty.on) return; dirty.on = false; try { localStorage.setItem(KEY, JSON.stringify({ shells: all.map(s => s.data()), free })); } catch (e) {} };
   setInterval(save, 1500); addEventListener("pagehide", save); setInterval(() => all.forEach(s => s.tick()), 100);

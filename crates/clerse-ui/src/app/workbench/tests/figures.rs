@@ -637,19 +637,34 @@ fn equal_blocks_in_a_list_and_a_quote_are_told_apart(cx: &mut TestAppContext) {
     }
 }
 
-#[gpui::test]
-fn copying_a_reply_gives_all_its_text_while_a_figure_is_out(cx: &mut TestAppContext) {
-    let (wb, cx) = open_with(TREE, false, cx);
-    let calls = pull_out(&wb, cx);
-    made(&wb, cx, &calls[0]);
+fn copied(wb: &Entity<Workbench>, cx: &mut VisualTestContext) -> Option<String> {
     let reply = wb.read_with(cx, |t, _| {
         let l = t.live_ref().unwrap();
         let of = l.node_of_item.iter().find(|(_, n)| **n == 4).unwrap();
         of.0.1
     });
     wb.update(cx, |t, cx| t.copy_message(1, reply, cx));
-    let copied = cx.read_from_clipboard().and_then(|c| c.text());
-    assert_eq!(copied.as_deref(), Some(TREE));
+    cx.read_from_clipboard().and_then(|c| c.text())
+}
+
+#[gpui::test]
+fn copying_a_reply_gives_all_its_text_while_a_figure_is_out(cx: &mut TestAppContext) {
+    let (wb, cx) = open_with(TREE, false, cx);
+    let calls = pull_out(&wb, cx);
+    made(&wb, cx, &calls[0]);
+    assert_eq!(copied(&wb, cx).as_deref(), Some(TREE));
+}
+
+#[gpui::test]
+fn copying_an_edited_reply_gives_the_text_on_screen(cx: &mut TestAppContext) {
+    let (wb, cx) = open_with("as it was", false, cx);
+    let reply = said(4, Some(3), Role::Assistant, "as it was");
+    now_says(&wb, &reply, Some("as edited"), cx);
+    assert_eq!(copied(&wb, cx).as_deref(), Some("as edited"));
+    show_original(&wb, true, cx);
+    assert_eq!(copied(&wb, cx).as_deref(), Some("as it was"));
+    show_original(&wb, false, cx);
+    assert_eq!(copied(&wb, cx).as_deref(), Some("as edited"));
 }
 
 #[gpui::test]

@@ -10,6 +10,7 @@ use futures::channel::mpsc::Receiver;
 use super::*;
 use crate::chat::attach::NotAttached;
 use crate::chat::queue::Message;
+use crate::chat::slash::sessions::wipe_query;
 use crate::state::MODAL_GRACE_MS;
 use crate::state::coming::Coming;
 
@@ -73,8 +74,7 @@ impl Workbench {
             return self.drafts.entry(win).or_default().push_front(message);
         }
         let Message { text, files } = message;
-        let typed = self.typed(cx);
-        self.end_walk();
+        let typed = self.take_message_from_walk(cx);
         self.input.update(cx, |i, cx| {
             let all = Message::in_front(&text, &typed);
             let after = i.text().len() - i.caret();
@@ -127,6 +127,16 @@ impl Workbench {
         self.files_in_reading.retain(|r| !Rc::ptr_eq(r, reading));
     }
 
+    pub(crate) fn still_reads(&self, reading: &Rc<Reading>) -> bool {
+        (self.files_in_reading.iter()).any(|r| Rc::ptr_eq(r, reading))
+    }
+
+    pub(super) fn stop_reading_for(&mut self, line: impl Fn(WinId) -> bool) {
+        (self.files_in_reading).retain(|r| !r.to().line.is_some_and(&line));
+        self.refused_drop
+            .take_if(|r| r.at.get().line.is_some_and(&line));
+    }
+
     pub(crate) fn away_from_box(&self, to: BoxAt) -> Option<WinId> {
         to.line.filter(|_| to != self.box_now())
     }
@@ -146,11 +156,14 @@ impl Workbench {
     }
 
     pub(crate) fn box_becomes(
-        &self,
+        &mut self,
         line: WinId,
         project: Option<clerse_protocol::ProjectId>,
         now: BoxAt,
     ) {
+        if self.wipe_picked.remove(&line) {
+            self.wipe_picked.extend(now.line);
+        }
         let line = Some(line);
         let picking = self.open_file_pickers.iter().map(|p| &**p);
         let reading = self.files_in_reading.iter().map(|r| &r.to);
@@ -237,7 +250,11 @@ impl Workbench {
         let caret = typing.then(|| words.text.len() - after);
         let elsewhere = home == EMPTY_WIN && c.project != self.workspace;
         match c.project.filter(|_| elsewhere) {
-            Some(p) => self.left.entry(p).or_default().new_chat.push_front(words),
+            Some(p) => {
+                let left = self.left.entry(p).or_default();
+                left.new_chat.push_front(words);
+                left.wipe_picked |= self.wipe_picked.remove(&home);
+            }
             None => self.give_words(home, words, caret, cx),
         }
         let now = self.now_ms();
@@ -275,7 +292,8 @@ impl Workbench {
         let note = (self.live_ref()).is_some_and(|l| l.model.coming.typing_note());
         let back = self.refused_words_back_at.take();
         let just_back = back.is_some_and(|at| self.now_ms() - at < MODAL_GRACE_MS as f64);
-        if !note && !just_back {
+        let wipes = wipe_query(text).is_some_and(|words| !words.is_empty());
+        if !note && !just_back && !wipes {
             return false;
         }
         let text = if note {

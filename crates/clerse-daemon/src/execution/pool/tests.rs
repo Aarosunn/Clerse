@@ -1,12 +1,14 @@
 use super::*;
 use crate::data::store::Store;
 use crate::drivers::Folders;
-use crate::drivers::event::{Ask, AskId, BackgroundLine, End, TurnEnd};
+use crate::drivers::event::{Ask, AskId, BackgroundLine, End, FromPhone, TurnEnd};
+use crate::drivers::remote::Switches;
 use crate::drivers::script::{self, Script};
 use crate::features::accounts::Cli;
+use crate::features::canvas::Middle;
 use crate::features::canvas_chats;
 use clerse_protocol::{
-    Allow, NodeStatus, PermissionMode, Role, ShellStatus, ToolKind, UsageWindow,
+    Allow, NodeStatus, PermissionMode, PermissionOutcome, Role, ShellStatus, ToolKind, UsageWindow,
 };
 use serde_json::Value;
 
@@ -62,7 +64,7 @@ async fn a_look_later() {
 
 fn live(app: &Arc<App>, session: script::ScriptSession) -> Live {
     Live {
-        session: AnySession::Script(session),
+        session: AnySession::Script(Box::new(session)),
         running: Running::new(app, 1),
         agents: TurnAgents::new(1, 1),
         asks: Asks::new(app),
@@ -433,6 +435,25 @@ async fn deny_and_stop_tells_an_idle_session_no_and_stops_no_turn_of_another() {
 }
 
 #[tokio::test]
+async fn an_agents_ask_after_the_reply_is_answered_on_the_phone() {
+    let (_dir, app) = app(&[]);
+    let (_chat, tip) = chat(&app);
+    let mut script = parked(&app, tip, 1);
+    script.says.send(started("a")).unwrap();
+    let asks = asks_for("a");
+    let DriverEvent::Ask(Ask { id: ask, .. }) = asks else {
+        unreachable!()
+    };
+    script.says.send(asks).unwrap();
+    until(|| !app.perms.pending().is_empty()).await;
+    script.says.send(DriverEvent::PhoneAnswered(ask)).unwrap();
+    until(|| app.perms.pending().is_empty()).await;
+    let outcomes = || permissions::decided_in_log(&app).into_iter().map(|d| d.1);
+    until(|| outcomes().eq([PermissionOutcome::Unknown])).await;
+    assert!(script.stdin.try_recv().is_err(), "nothing is said to it");
+}
+
+#[tokio::test]
 async fn a_process_that_runs_something_is_given_to_its_own_window_only() {
     let (_dir, app) = app(&[]);
     let (chat, tip) = chat(&app);
@@ -722,6 +743,31 @@ async fn a_report_that_is_due_counts_as_work() {
 }
 
 #[tokio::test(start_paused = true)]
+async fn the_inbox_looks_again_when_a_process_with_a_command_owes_its_turn_no_more() {
+    let (_dir, app) = app(&[]);
+    let (session, script) = script::session(1);
+    let owes = session.owes_turn.clone();
+    owes.store(true, Ordering::SeqCst);
+    let whose = Parked {
+        tip: 1,
+        project_id: 1,
+        chat_root: 1,
+        setup: setup(PermissionMode::Auto),
+    };
+    park(&app, whose, live(&app, session));
+    script.says.send(started("a")).unwrap();
+    until(|| app.live.any_busy()).await;
+    assert_eq!(app.live.may_tell_by_themselves(), [1]);
+    let changed = app.inbox_changed.notified();
+    owes.store(false, Ordering::SeqCst);
+    let said = DriverEvent::OwnTurn { cost: None };
+    script.says.send(said).unwrap();
+    changed.await;
+    assert!(app.live.may_tell_by_themselves().is_empty());
+    assert!(app.live.any_busy(), "its command still runs");
+}
+
+#[tokio::test(start_paused = true)]
 async fn the_budget_applies_when_the_last_task_ends() {
     let (_dir, app) = app(&[("live_memory_mb", 0)]);
     let (session, script) = script::session(1);
@@ -859,6 +905,77 @@ async fn a_turn_of_the_clis_own_is_stored_once_that_works_again() {
             assert_eq!(reply.content.text, "it is done");
         }
     }
+}
+
+fn from_phone(text: &str) -> DriverEvent {
+    DriverEvent::Woken(Woke::Phone(FromPhone {
+        ids: vec!["p".into()],
+        session: None,
+        text: Some(text.into()),
+        files: vec![],
+    }))
+}
+
+fn parked_after(app: &Arc<App>, (message, tip): (NodeId, NodeId)) -> Script {
+    let (session, script) = script::session(1);
+    let whose = Parked {
+        tip,
+        project_id: 1,
+        chat_root: message,
+        setup: setup(PermissionMode::Auto),
+    };
+    park(app, whose, live(app, session));
+    script
+}
+
+#[tokio::test(start_paused = true)]
+async fn a_stop_of_the_reply_before_does_not_stop_the_answer_to_the_phone() {
+    let (_dir, app) = app(&[]);
+    let (message, tip) = chat(&app);
+    let mut script = parked_after(&app, (message, tip));
+    let ours = app.claim_turn(Some(message), 1).unwrap();
+    script.says.send(from_phone("Hi")).unwrap();
+    let is_held = |p: &Idle| p.agents.load(Ordering::Relaxed);
+    until(|| app.live.rest().idle.iter().any(is_held)).await;
+    Pool::stop_what_follows(&app, tip).unwrap();
+    let from_the_phone = || {
+        let nodes = app.store.list_visible_nodes(1).unwrap();
+        nodes.into_iter().find(|n| n.content.text == "Hi")
+    };
+    until(|| from_the_phone().is_some()).await;
+    let its = from_the_phone().unwrap();
+    assert_eq!((its.parent_id, its.content.woken), (Some(tip), false));
+    let answer = DriverEvent::Text("still here".into());
+    script.says.send(answer).unwrap();
+    until(|| {
+        let nodes = app.store.list_visible_nodes(1).unwrap();
+        nodes.iter().any(|n| n.content.text == "still here")
+    })
+    .await;
+    assert!(script.stdin.try_recv().is_err(), "it hears no interrupt");
+    drop(ours);
+}
+
+#[tokio::test(start_paused = true)]
+async fn a_message_from_the_phone_to_a_deleted_chat_is_told_without_its_words() {
+    let (_dir, app) = app(&[]);
+    let (message, tip) = chat(&app);
+    let mut script = parked_after(&app, (message, tip));
+    let mut events = app.events.subscribe();
+    app.store.soft_delete_node(message).unwrap();
+    script.says.send(from_phone("secret words")).unwrap();
+    let told = async {
+        loop {
+            if let Event::Error { message, .. } = &events.recv().await.unwrap().1.event {
+                break message.clone();
+            }
+        }
+    };
+    let told = tokio::time::timeout(Duration::from_secs(5), told).await;
+    let told = told.expect("within 5 s");
+    assert_eq!(told, PHONE_IS_LEFT);
+    assert_eq!(script.stdin.recv().await.as_deref(), Some("interrupt"));
+    assert_eq!(app.store.list_visible_nodes(1).unwrap(), []);
 }
 
 #[tokio::test(start_paused = true)]
@@ -1266,14 +1383,15 @@ async fn a_chat_whose_agents_work_or_ask_after_its_reply_stays_on_the_canvas() {
     asking.says.send(asks_for("a")).unwrap();
     until(|| !app.perms.pending().is_empty()).await;
 
-    let full = canvas_chats::with_room(&app, 1, || Ok(())).unwrap_err();
+    let with_room = || canvas_chats::with_room(&app, 1, |()| Middle::Stays, || Ok(()));
+    let full = with_room().unwrap_err();
     assert_eq!(full.full.unwrap().busy, 2);
     let on: Vec<_> = (canvas_chats::list(&app, 1).unwrap().chats.iter())
         .map(|c| c.chat_id)
         .collect();
     assert_eq!(on, [asks, works]);
     drop((script, asking));
-    until(|| canvas_chats::with_room(&app, 1, || Ok(())).is_ok()).await;
+    until(|| with_room().is_ok()).await;
 }
 
 #[test]
@@ -1347,4 +1465,102 @@ async fn a_warning_after_a_reply_names_it_in_the_log() {
     until(|| !app.store.usage_limits().unwrap().is_empty()).await;
     let line = "clerse-daemon: warn: after node 7: Codex warned";
     assert_eq!(crate::log::take_said(), [line]);
+}
+
+fn reached(
+    app: &Arc<App>,
+    tip: NodeId,
+    pid: u32,
+    state: RemoteControl,
+) -> (Script, Remote, Switches) {
+    let (mut session, script) = script::session(pid);
+    let (remote, switches) = Remote::new();
+    remote.set(state);
+    session.remote = Some(remote.clone());
+    let whose = Parked {
+        tip,
+        project_id: 1,
+        chat_root: 1,
+        setup: setup(PermissionMode::Auto),
+    };
+    park(app, whose, live(app, session));
+    (script, remote, switches)
+}
+
+async fn passes(time: Duration) {
+    tokio::task::yield_now().await;
+    tokio::time::advance(time - Duration::from_secs(LOOK_SECS + 1)).await;
+    a_look_later().await;
+}
+
+fn connected() -> RemoteControl {
+    RemoteControl::Connected {
+        url: "https://claude.ai/code/session_6".into(),
+    }
+}
+
+fn lost(for_good: bool) -> RemoteControl {
+    RemoteControl::Lost {
+        reason: "away".into(),
+        for_good,
+    }
+}
+
+#[tokio::test(start_paused = true)]
+async fn remote_control_outlives_the_idle_time_and_gets_a_new_one_once_it_is_off() {
+    let hour = Duration::from_secs(DEFAULT_IDLE_SECS);
+    for on in [RemoteControl::Connecting, connected(), lost(false)] {
+        let (_dir, app) = app(&[]);
+        let (script, remote, _switches) = reached(&app, 1, 10, on);
+        passes(3 * hour).await;
+        assert!(script.open());
+        remote.set(RemoteControl::Off);
+        passes(hour - Duration::from_secs(1)).await;
+        assert!(script.open(), "its hour starts when it is switched off");
+        a_look_later().await;
+        assert!(!script.open());
+    }
+}
+
+#[tokio::test(start_paused = true)]
+async fn a_process_with_remote_control_off_or_lost_for_good_ends_after_the_idle_time() {
+    let failed = RemoteControl::Failed {
+        reason: "no".into(),
+    };
+    for off in [RemoteControl::Off, failed, lost(true)] {
+        let (_dir, app) = app(&[]);
+        let (script, _remote, _switches) = reached(&app, 1, 10, off);
+        passes(Duration::from_secs(DEFAULT_IDLE_SECS + 1)).await;
+        assert!(!script.open());
+    }
+}
+
+#[tokio::test(start_paused = true)]
+async fn remote_control_does_not_end_for_room_and_the_others_still_do() {
+    let (_dir, app, _) = sized(&[], &[(10, 6 * GB), (20, 3 * GB), (30, 3 * GB)]);
+    let (script, remote, _switches) = reached(&app, 1, 10, connected());
+    let older = parked(&app, 2, 20);
+    let newer = parked(&app, 3, 30);
+    a_look_later().await;
+    assert!(script.open() && !older.open() && newer.open());
+    remote.set(RemoteControl::Off);
+    until(|| !newer.open()).await;
+    a_look_later().await;
+    assert!(!script.open());
+}
+
+#[tokio::test]
+async fn another_window_does_not_take_a_process_with_remote_control_on() {
+    let (_dir, app) = app(&[]);
+    let auto = setup(PermissionMode::Auto);
+    let (_script, remote, _switches) = reached(&app, 7, 10, connected());
+    assert!(Pool::take(&app, 7, false, &auto).await.is_none());
+    remote.set(RemoteControl::Off);
+    assert!(Pool::take(&app, 7, false, &auto).await.is_some());
+
+    let (_script, _remote, _switches) = reached(&app, 8, 11, connected());
+    assert!(
+        Pool::take(&app, 8, true, &auto).await.is_some(),
+        "its own does"
+    );
 }

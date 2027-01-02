@@ -212,10 +212,13 @@ fn a_list_that_opens_over_the_line_stops_its_time(cx: &mut TestAppContext) {
     assert_eq!(calm(&wb, cx), NO_FOLDERS);
     wb.update_in(cx, |t, _, cx| {
         let files = vec!["src/a.rs".to_string()];
-        let truncated = false;
         t.slash.blur();
         t.slash.update("@", 1, &[], 1);
-        (t.slash).offer_files("", clerse_protocol::ProjectFiles { files, truncated });
+        let files = clerse_protocol::ProjectFiles {
+            files,
+            ..Default::default()
+        };
+        t.slash.offer_files("", files);
         t.sync(cx);
     });
     assert_eq!(told(&wb, cx), None, "the list is over it");
@@ -361,17 +364,19 @@ pub(super) fn read(cx: &mut VisualTestContext, sel: &'static str) -> Vec<String>
     let system = cx.update(|w, _| w.text_system().clone());
     let names: std::collections::HashMap<_, _> = (' '..='~')
         .chain(['\u{2026}', '\u{fc}'])
+        .map(String::from)
+        .chain(["tt".to_string()])
         .map(|c| {
-            let run = [style.to_run(c.len_utf8())];
-            let line = system.shape_line(c.to_string().into(), px(TYPE_LABEL), &run, None);
+            let run = [style.to_run(c.len())];
+            let line = system.shape_line(c.clone().into(), px(TYPE_LABEL), &run, None);
             (line.runs[0].glyphs[0].id, c)
         })
         .collect();
-    let mut rows: std::collections::BTreeMap<i32, Vec<(f32, char)>> = Default::default();
+    let mut rows: std::collections::BTreeMap<i32, Vec<(f32, &str)>> = Default::default();
     for g in cx.glyphs() {
         if within.contains(&g.at.map(|v| px(v / scale))) {
             let row = rows.entry(g.at.y.round() as i32).or_default();
-            row.push((g.at.x, names[&g.glyph.1]));
+            row.push((g.at.x, &names[&g.glyph.1]));
         }
     }
     (rows.into_values())

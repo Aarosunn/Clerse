@@ -4,6 +4,7 @@ use clerse_protocol::{
 use serde::{Deserialize, Serialize};
 use serde_json::{Map, Value};
 
+use super::erase::Parts;
 use super::own_words::Asked;
 use super::unsent::{Made, Unsent, What};
 use super::{HalfGiven, Model};
@@ -145,6 +146,7 @@ impl Model {
                 project: Some(project),
                 node: Some(node),
                 what,
+                wiped: None,
             }),
             None => (self.returned).push((lost.asked.node_id, lost.words.into())),
         }
@@ -193,6 +195,21 @@ impl Model {
         self.go_on_from(id.clone(), so_far);
         self.lost_answers.insert(id, lost);
         self.settle_lost_answers();
+    }
+
+    pub(super) fn forget_answers(&mut self, gone: &Parts) {
+        let lost = (self.lost_answers.iter()).map(|(id, lost)| (id, lost.asked.node_id));
+        let words = self.lost_reasons.iter().chain(&self.sent_words);
+        let all = lost.chain(words.map(|(id, (node, _))| (id, *node)));
+        let ids: Vec<String> = (all.filter(|(_, node)| gone.has(*node)))
+            .map(|(id, _)| id.clone())
+            .collect();
+        for id in &ids {
+            self.lost_answers.remove(id);
+            self.lost_reasons.remove(id);
+            self.sent_words.remove(id);
+            self.answers_kept.remove(id);
+        }
     }
 
     fn waits(&self, request_id: &str) -> bool {

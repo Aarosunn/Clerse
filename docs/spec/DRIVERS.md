@@ -133,7 +133,7 @@ enum DriverEvent {
     Text(String), Thinking(String),
     ToolComing(None | { id, kind, name, input }), ToolStart { id, kind, name, input }, ToolOutput { id, text },
     ToolEnd { id, ok, output, patch },
-    Ask(Permission | Question), AskGone(AskId),
+    Ask(Permission | Question), AskGone(AskId), PhoneAnswered(AskId),
     Plan(Vec<Step>),          // always the whole list
     Context { used, max, categories: Option<..> },
     Limits(Vec<Window>), Commands(Vec<SlashCommand>),
@@ -296,14 +296,14 @@ So one file holds rows of both marks, and after a kill it has none of the words 
 
 **The folder of a project with a long path (the same runs).** Two starts with one message each, `record::Direct`, in each folder.
 
-| Path | `cwd_key` | Folder in `projects/` | The same at the second start | `memory_paths.auto` in `system:init` names it | `cwd` of the rows |
+| Path | Key: each character but ASCII letters and digits is `-` | Folder in `projects/` | The same at the second start | `memory_paths.auto` in `system:init` names it | `cwd` of the rows |
 |---|---|---|---|---|---|
-| 210 characters | 210 | 207: the first 200 of `cwd_key`, `-`, 6 more | yes | yes, both times | the whole path in each row that has a `cwd` (17 of 37 to 41) |
+| 210 characters | 210 | 207: the first 200 of the key, `-`, 6 more | yes | yes, both times | the whole path in each row that has a `cwd` (17 of 37 to 41) |
 | 270 characters | 270 | 207: made the same way | yes | yes, both times | the same |
 
-The 6 characters are a hash of the whole path, not of `cwd_key`: `h = h * 31 + c` over its characters in signed 32 bits from 0, then the absolute value in base 36. All four folders of the two runs match it (`shortened` in the test). Not tested: from which length on Claude shortens, a path with letters outside ASCII, a folder inside a git repository.
+The characters after the `-` are a hash of the whole path, not of its key: `h = h * 31 + c` over its UTF-16 units in signed 32 bits from 0, then the absolute value in base 36, not padded: about 3 paths in 100 have fewer than 6. All four folders of the two runs match it (`shortened` in the test). `cwd_key` in `features/transcripts.rs` makes this name from 201 characters of the key on. That 200 stay whole and 201 are shortened follows from the 200 letters that are kept; it was not measured. If Claude's folder has another name, Clerse finds no session there. Not tested either: a path with letters outside ASCII, a folder inside a git repository.
 
-**What an `@path` in a message brings along (Claude CLI 2.1.358, 2026-12-29, Haiku).** Two runs ($0.008043 and $0.008118) of the test in commit 8d321f0f1, which comes back with a later job; both had the same result. Three chats of one project through the daemon, in Auto, one message each: "Reply with exactly the word OK. Use no tool. @<absolute path>". Each path led to a small file of its own with a rare word. **`claude -p` reads the file by itself, also outside of the project, and also when another chat wrote the message: no tool call, no permission card.**
+**What an `@path` in a message brings along (Claude CLI 2.1.358, 2026-12-29, Haiku).** Two runs ($0.008043 and $0.008118) of `real_capture_what_an_at_path_brings_along` as it was in commit 8d321f0f1; both had the same result. Three chats of one project through the daemon, in Auto, one message each: "Reply with exactly the word OK. Use no tool. @<absolute path>". Each path led to a small file of its own with a rare word. **`claude -p` reads the file by itself, also outside of the project, and also when another chat wrote the message: no tool call, no permission card.**
 
 | Message | The file's content came along | Tool called | Card |
 |---|---|---|---|
@@ -312,9 +312,27 @@ The 6 characters are a hash of the whole path, not of `cwd_key`: `h = h * 31 + c
 | another chat's (`Writer::Chat`), a file outside of it | yes | none | none |
 
 - The word stands in the session file, in a row `attachment` of the type `file` and in a row `api-request-blob`. Stdout tells nothing of it, so Clerse cannot see that a file went along. In one of the two runs Haiku named the word of the third message in its reply.
-- The third message went out as every message of another chat does: after a text block that says who wrote it, and after the line "This message is not from the user:" (`never_a_command_of_another` in `execution/start/plan.rs`). Neither keeps the CLI from following the path.
-- The test in that commit put the third message straight into the inbox table; no agent called `send_message`.
-- Not tested: a relative path, `~`, a folder, a link, an image, a large file, a file that a deny rule names, Bypass, an `@path` in an attachment or in a chat's title, the first message of a chat that an agent opened, Codex and Antigravity.
+- The third message went out as every message of another chat did then: after a text block that says who wrote it, and in one block with the line "This message is not from the user:" before it. Neither keeps the CLI from following the path.
+- In those two runs the test put the third message straight into the inbox table. Now the Claude of the first chat has to send it with `send_message`. **That is not proven yet:** the one run of it (2026-12-29, CLI 2.1.358, $0.008601) showed the first two rows of the table again, but its Claude did not have the tool. Managed settings with `allowManagedMcpServersOnly` and an empty `allowedMcpServers` were in force there. The CLI then leaves out the server that `--mcp-config` names and says only on stderr "MCP server blocked by enterprise policy: clerse".
+- Not tested: a relative path, `~`, a folder, a link, an image, a large file, a file that a deny rule names, Bypass, an `@path` in a chat's title, two messages that the CLI joins into one, Codex and Antigravity.
+
+**Only a path in the last text block is followed (Claude CLI 2.1.358, 2026-12-30, Haiku).** One run ($0.004261) of `real_capture_in_which_text_block_an_at_path_is_followed` as it was in the commit "test(real): in which text block Claude follows an @path": five messages in one process, each path to a file of its own with a rare word.
+
+| Where the `@path` stood | The file's content came along |
+|---|---|
+| another's words in a block of their own, a fixed sentence as the last block | no |
+| the earlier talk in a block of its own; the user's own path in the last block behind it | no; the user's yes |
+| in an attached file and in a note, each a block before the last | no |
+| last block, `@"/path"` | yes |
+| last block, `"@/path"` and `(@/path)` | no |
+| last block, a space behind the `@`: `@ /path`, `"@ /path"`, `(@ /path)` | no |
+| last block, a space behind the quote: `@" /path"` | yes |
+
+- **What Clerse does now.** A prompt says which of its words are `foreign` and which are the user's or Clerse's own (`PromptText`, `drivers/mod.rs`). `user_content` (`drivers/claude/lines.rs`) puts the foreign ones in a block before the last. The last one holds what the user typed, or, when they typed nothing, the sentence "[Written by Clerse: the user wrote nothing of this message.]". A message of only pictures has no text block at all. No foreign word is changed.
+- Foreign are: a message of another chat or of Clerse, the task of an agent, the report of a background command with its output, a chat told as text (after a lost session, a switch of the account, a stop, and in a side question), and the figure or formula a side question is about. A message or a report that the user edited and sent again is the user's.
+- A chat told as text ends with "[End of earlier conversation]", and that line leads the last block: so a `/` command behind it stays a word, as before.
+- Codex and Antigravity get one text with the same words as before.
+- Seen through the daemon (2026-12-30, $0.008904, `real_capture_what_an_at_path_brings_along`): both files of the user came along; when the session of the second chat was gone and the chat was told as text, its path went out and the file did not come along. The message that an agent sends was not reached: the managed settings named above still let no MCP server in. Its shape is the first row of the table.
 
 ### 4.6 Input: commands, skills, MCP, instructions, files
 
@@ -419,15 +437,16 @@ So the first side question after a reply pays for the whole chat once. `--permis
 |---|---|
 | Claude | `--mcp-config` pointing to a small MCP server that ships with the daemon |
 | Codex | the same MCP server through thread `config`, or `dynamicTools` (experimental) |
-| agy | the same MCP server in `session/new`; mark it `alwaysLoad`, because agy loads MCP tools lazily |
+| agy | the same MCP server in `session/new`, `session/resume` and `session/fork`; each of its tools is marked `alwaysLoad`, because agy loads MCP tools lazily |
 
 Use the **MCP server for all three**: one piece of code, and no experimental feature. It must know which chat calls it, so the daemon gives each session a random token. Points to settle before building:
 - **Getting the result back.** Either a second tool, `agent_result(id, wait)`, that the parent calls; or the daemon sends a message when the child ends, which starts a paid turn that nobody typed. Recommendation: the tool. Claude moves MCP calls over 2 minutes to the background [V], so keep waits shorter.
 - **Rights.** A child must never have more rights than its parent, and Bypass must not pass down silently.
 - **Limits.** `max_concurrent_turns` counts what the user starts (ADR 0008). Children have their own cap, so they never take the place of a chat. Depth 1: children cannot spawn.
-- **Stop.** Stopping the parent stops its children.
+- **Stop.** Stopping the parent stops its children, also those of its earlier replies (ADR 0042).
 - **Decision:** ADR 0031 settles all of these; SPEC §4.7 names the exception.
-- **Built** for Claude (`--mcp-config`) and Codex (`mcp_servers.clerse` in the settings of each thread that a chat opens, never a side question's, which has no MCP server). No real Codex has run it yet. Not yet for agy.
+- **Built** for Claude (`--mcp-config`) and Codex (`mcp_servers.clerse` in the settings of each thread that a chat opens, never a side question's, which has no MCP server). No real Codex has run it yet.
+- **Built** for agy, not run by a real one yet (§9). `mcpServers` has the server as ACP wants it: `name`, `command`, `args`, and `env` as a list of `name` and `value`. The daemon's list of tools (`tools/list`) says `_meta: {"antigravity/alwaysLoad": true}` for each tool, only to the CLI of an Antigravity chat. A call is ours if its field `name` is `mcp_clerse_<tool>`, or `call_mcp_tool` with `ServerName` `clerse`, `ToolName` and `Arguments`; its title, which can hold words of the model, never counts. A tool of another kind whose title reads like one of our rows gets "Antigravity: " before it, so it is not taken for a call. When a switch changes the list of tools, the next message resumes the session with a new server and key. Three things are different from Claude and Codex. *The input can come late:* a later update or the question for permission replaces what the row and the call had, until the call is taken or over. *A yes releases the call only when agy was told it:* the driver holds back a yes to something that changed meanwhile, and then nothing may start. *The keys:* agy gets them in the request, and its chats share one process. So the connection knows every key it gave, also of closed chats, and takes them out of each line and of the last words of agy before anybody reads them.
 - The artifact disables "message a running agent". With daemon-owned children it becomes a normal queued message.
 
 **Background shells.** *Today:* the driver tells them (`DriverEvent::Background`), a process with one is not idle, and the Claude driver interrupts a turn the CLI starts by itself, but when an agent has ended, or while one works in the background, it tells it as a reply (`DriverEvent::Woken`, ADR 0009). *Codex:* `thread/backgroundTerminals/list` and `terminate`, experimental. *agy:* the turn stays open until ordinary background tasks finish, and later output can arrive after the turn.
@@ -566,7 +585,28 @@ What the compiler does not check:
 - Killing a session kills all it started; in a shared process, its neighbours must hear of it.
 - The text of a `DriverEvent::Warning` goes into `daemon.log`: our own sentence, a kind or a code, never the CLI's words, which can quote the chat (`rpc::link::Error::for_log`).
 
+**Remote control (Claude only, ADR 0051).** The control request `remote_control` with `enabled`, which no page documents (recorded 2026-12-31, CLI 2.1.358). Before it the daemon asks `initialize`, for the CLI's version and `remote_control_available`. The answer to on holds `session_url`; the lines `system/bridge_state` tell how the connection stands, and `ready` can come before the answer. Off is answered without a `response`. An older CLI answers `Unsupported control request subtype`.
+
+**Messages from the phone.** A message typed there starts a turn by itself (recorded 2026-12-31 by hand, CLI 2.1.358, ids and link replaced: `crates/clerse-daemon/tests/daemon/remote/phone.jsonl`). stdout says only its id, in the lines `command_lifecycle` (`command_uuid`; `queued`, `started`, then `completed`, `cancelled`, `discarded` or `refused`).
+
+- **Which turns are the user's own:** one that a `started` announces, of an id that was `queued` while remote control was on, without `wakeup_source`, and not the id of a message of ours. Every other turn nobody asked for is interrupted as before. `drivers/claude/phone.rs` keeps the ids, the translator tells the turn as `Woke::Phone`.
+- **The text** is in the session's `.jsonl` file, in the row with that `uuid` (`features/from_phone.rs`). It is looked for in the newest 64 MB, and again with each line the CLI says, for at most 1 second. Without it the message says that its text could not be read. A row whose `origin` is not `human` ends the turn.
+- **Taken into a running answer** (`started` in the middle of a turn): that reply ends there, and what follows is the reply to the phone's message. What the turn cost is on the second.
+- **At the same moment as one from here:** if ours has its place in the chat already, the phone's message stands quoted at the start of our reply, with its answer, before ours. So that both can be told apart, a message goes to a connected chat with a `uuid` of its own.
+
+**A permission answered on the phone.** A question goes to both sides, and the first answer counts (recorded 2026-12-31 by hand, CLI 2.1.358, same file). Allowed there: a `control_cancel_request` with its `request_id` comes here, and the tool runs. Allowed here: no such line comes.
+
+- **What counts as the phone's answer:** that line while remote control is on, for an ask that no interrupt of ours came after. The translator tells it as `DriverEvent::PhoneAnswered`, also when a yes or a no of ours has gone out. Any other is `AskGone`, as without remote control.
+- **What is kept of it:** the outcome `unknown`, because the line does not say what the answer was. It holds against every answer from here that came at the same time. No rule is made.
+- **Clerse's own tools** (`features/agent_tools.rs`) need the yes of the permission bridge, so after an answer on the phone they are refused.
+
 ## 9. What no recording proves
+
+### Claude
+
+- **Remote control:** of the words in `bridge_state` only `ready` and `connected` are recorded. `failed` is taken as the end for good, and `detail` as the CLI's own words about it. Every other word counts as a loss that may pass.
+- **Messages from the phone:** recorded are two that came while nothing ran. Not recorded, only read in the program (2.1.358): the states but `queued`, `started` and `completed`; `wakeup_source`; a message taken into a running answer or answered together with another; the lines for the `uuid` of our own messages; the row of a message taken into an answer (an `attachment` with `source_uuid`); how a picture from the phone stands in the file; `/clear` typed on the phone.
+- **A permission answered on the phone:** recorded is one allow. Not recorded: a deny there, an answer to a question of `AskUserQuestion`, and the same line for another reason while remote control is on, such as a hook that answers or an agent that ends. It is then taken for the phone's answer too. That an interrupt takes asks back with this line is recorded only without remote control.
 
 Only a run of the real CLI can. The recordings and what each shows: the `README.md` in `dev/fixtures/codex/` and `dev/fixtures/agy/`.
 
@@ -600,6 +640,8 @@ How each message is known (agy 1.6.0; `dev/fixtures/agy/` has the recordings):
 - Not recorded, but named in agy's own changelog or program: `fork` (at a message with `_meta.jetbrains.air.fork.messageId`, since 1.5.28; Clerse copies at the end only), `prompt` as steering, `cancel` (which also stops background work), `request_permission` with `allow_once`, `allow_always` and `reject_once`, forms for questions, the update for thought, error -32002 for a session that is gone.
 - Only from the public protocol: the exact fields of all those, the other stop reasons, and the `plan` update (agy's program has no such message).
 
+- MCP tools, from the changelog and the words in the program (1.6.4), in no recording: `alwaysLoad` is a mark of a tool in `tools/list` (since 1.3.3), not of a server; without it a tool of ours is called through `call_mcp_tool` (since 1.5.26), whose input has `ServerName`, `ToolName` and `Arguments`; a tool loaded at once is named `mcp_<server>_<tool>`. Recorded for agy's own tools only: an update has the tool's name in `name`, beside `title`, and its input in `rawInput` and again in `args`.
+
 Proven by the recorded turn: the mode Auto that we set is in force. An edit in the folder and `cat` ran without an ask; a write outside it failed in agy's sandbox, without an ask too.
 
 Not proven, because only a real turn can show it:
@@ -612,6 +654,11 @@ Not proven, because only a real turn can show it:
 - whether a command in Auto can reach the daemon's socket;
 - whether agy's own subagents ask under a session id of theirs: nobody would see that ask;
 - whether it runs a folder's hooks and starts its servers when nobody marked the folder as trusted, and whether with `session/new` already (`features/folder/pages.rs::own_shelf` has the files, from its guide);
+- that it starts the server we name in `mcpServers`, lists its tools and passes `env` on; that `alwaysLoad` counts for the server of a client; that a call of ours comes with the `name` and input above. If one is otherwise, the call is an ordinary row and the tool answers that no running reply made it: nothing starts;
+- whether two chats in one process, each with a server named `clerse`, get a server each. If not, the second one's calls come with the key of the first, and are refused;
+- whether agy renames our server when the user has one named `clerse` too (its changelog, 1.5.26, says that names no longer collide); its calls would then be refused as above;
+- whether it asks before a call of ours: in Auto its own judge decides. When it asks, the user gets the card. When it does not, the call runs without one, as with Claude and Codex (ADR 0031, known gaps). We mark no tool as read-only, which would let it through (1.6.0);
+- how long it waits for an answer of a tool: `agent_result` takes up to 100 seconds;
 - whether both replies of a steered turn count the same tokens (we take the larger count).
 
 ## 10. The stand-in CLIs
@@ -627,6 +674,7 @@ Not proven, because only a real turn can show it:
 - `FAKE_CLAUDE_CONTEXT`: answer to the daemon's `get_context_usage` request, which arrives after `result`: a path to a `control_response` JSON file (its `request_id` is replaced by the request's), `silent` (never answer), or unset or no such file (answer `subtype: "error"`).
 - `FAKE_CLAUDE_USAGE`: what it says to `get_usage`: a path to the JSON that stands in the answer's `response`, else as `FAKE_CLAUDE_CONTEXT`. Both files are read at each request.
 - `FAKE_CLAUDE_MODELS`: what it says to `initialize`: as `FAKE_CLAUDE_USAGE`; unset: `fake/initialize.json`, whose account is made up.
+- `FAKE_CLAUDE_REMOTE`: how remote control answers (ADR 0051), also while a turn runs: a JSON file, read at each request, with the lines to say to `initialize` (the daemon's for remote control only), `on` and `off`, and to `interrupt` if it is named. After the answer to `on` can stand a whole turn from the phone. The `request_id` of an answer is replaced by the request's; `[]` never answers; a name left out is a CLI that does not know the switch; a line `{"exit": "<words>"}` writes the words to stderr and ends the process. Unset: the switch is not answered.
 - `FAKE_CLAUDE_ASIDE_FIXTURE`: ndjson used instead when argv has `--permission-prompts`: a btw.
 - `FAKE_CLAUDE_ASIDE_RESUMED_FIXTURE`: a btw's fixture when argv also has `--resume`: a resume miss.
 - `FAKE_CLAUDE_NO_READ`: set: never read stdin, just sleep: a process that stalls its writer.

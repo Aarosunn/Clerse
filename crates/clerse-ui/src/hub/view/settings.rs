@@ -1,9 +1,12 @@
+mod agents;
 mod cost;
 mod rules;
+mod why;
 
 use super::Tx;
 use super::sh;
 use super::shell::icon_of;
+use crate::chat::window::AgentTalk;
 use crate::derive::agent_look;
 use crate::hub::live::{
     Click, FIGURES, QUESTIONS, SheetAction, SheetUi, slider_value, track_fraction,
@@ -292,6 +295,23 @@ fn replies(draws: bool, tx: &Tx) -> Div {
     column().child(
         card.mt(u(22.))
             .child(row.debug_selector(|| "settings-row-figures".into())),
+    )
+}
+
+fn debug(how: AgentTalk, tx: &Tx) -> Div {
+    let now = AgentTalk::ALL.iter().find(|o| o.0 == how);
+    let choice = AgentTalk::ALL.map(|(of, _, name, _)| (name, of == how, Click::AgentTalk(of)));
+    let row = setting_row(
+        "Talk between agents",
+        now.map_or("", |o| o.3),
+        segments("settings-agent-talk", choice, tx).into_any_element(),
+        false,
+        true,
+    );
+    let card = settings_card().border_color(color(SHEET_CARD_BORDER));
+    column().child(
+        card.mt(u(22.))
+            .child(row.debug_selector(|| "settings-row-agent-talk".into())),
     )
 }
 
@@ -718,7 +738,7 @@ struct AccountFields {
 impl RenderOnce for AccountFields {
     fn render(self, window: &mut gpui::Window, cx: &mut gpui::App) -> impl IntoElement {
         let full_h = 2. * USAGE_ROW_H + 2. + 64.;
-        let ids = [("settings-account-fold", 0), ("settings-account-fade", 0)];
+        let ids = ["settings-account-fold", "settings-account-fade"];
         let (form, page) = (&self.form, &self.tx.page);
         folding(ids, self.open, full_h, window, cx, |height| {
             let shows = format!("{height} {:?} {}", form.refused, form.is_new);
@@ -892,7 +912,7 @@ impl RenderOnce for UsageFold {
 }
 
 fn folding(
-    ids: [(&'static str, u64); 2],
+    [fold, fade]: [impl Into<gpui::ElementId>; 2],
     open: bool,
     full_h: f32,
     window: &mut gpui::Window,
@@ -900,8 +920,8 @@ fn folding(
     card: impl FnOnce(f32) -> Div,
 ) -> AnyElement {
     let to = if open { 1. } else { 0. };
-    let height = motion::glide(ids[0], to, motion::USAGE_FOLD, window, cx);
-    let fade = motion::glide(ids[1], to, motion::USAGE_FADE, window, cx);
+    let height = motion::glide(fold, to, motion::USAGE_FOLD, window, cx);
+    let fade = motion::glide(fade, to, motion::USAGE_FADE, window, cx);
     if height == 0. && fade == 0. {
         return div().into_any_element();
     }
@@ -989,7 +1009,9 @@ fn right(s: &Settings, narrow: bool, tx: &Tx, local: &SheetUi) -> Div {
     let body = match &s.page {
         Page::Daemon(d) => daemon(&d.rows).child(shells(&d.shells, tx)),
         Page::Permissions(p) => permissions(p, tx, local),
+        Page::Agents(p) => agents::agents(p, tx),
         Page::Replies(draws) => replies(*draws, tx),
+        Page::Debug(how) => debug(*how, tx),
         Page::Rules(p) => rules::rules(p, tx),
         Page::Usage(accounts) => usage(accounts, narrow, tx),
         Page::Cost(c) => cost::cost(c, tx, local),

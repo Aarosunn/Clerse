@@ -1,5 +1,6 @@
 use super::event::{AskId, BackgroundLine};
 use super::process::Life;
+use super::remote::Remote;
 use super::{DriverEvent, Gone, NotSent, Prompt, Question, Session, Setup, Stop, Users};
 use crate::control::permissions::Verdict;
 use std::collections::VecDeque;
@@ -20,12 +21,14 @@ pub(crate) struct ScriptSession {
     pub agents_open: bool,
     pub untold: Vec<String>,
     pub report_due: Arc<AtomicBool>,
+    pub owes_turn: Arc<AtomicBool>,
     pub dies: Option<oneshot::Receiver<()>>,
     pub ends_after: Option<oneshot::Receiver<()>>,
     last: VecDeque<DriverEvent>,
     left: (Vec<BackgroundLine>, bool),
     alive: Option<Arc<()>>,
     life: Arc<Life>,
+    pub remote: Option<Remote>,
 }
 
 impl Drop for ScriptSession {
@@ -75,12 +78,14 @@ pub(crate) fn session(pid: u32) -> (ScriptSession, Script) {
         agents_open: false,
         untold: vec![],
         report_due: Default::default(),
+        owes_turn: Default::default(),
         dies: None,
         ends_after: None,
         last: VecDeque::new(),
         left: (Vec::new(), true),
         alive: Some(alive),
         life: Arc::default(),
+        remote: None,
     };
     (session, test)
 }
@@ -118,7 +123,7 @@ impl Session for ScriptSession {
     }
 
     fn send(&mut self, prompt: &Prompt, _setup: &Setup) -> Result<(), NotSent> {
-        self.stdin.send(prompt.text.clone()).map_err(|_| NotSent)
+        self.stdin.send(prompt.text.whole()).map_err(|_| NotSent)
     }
 
     fn answer(&mut self, verdict: Verdict) {
@@ -145,6 +150,10 @@ impl Session for ScriptSession {
 
     fn report_due(&self) -> bool {
         self.report_due.load(Ordering::SeqCst)
+    }
+
+    fn owes_turn(&self) -> bool {
+        self.owes_turn.load(Ordering::SeqCst)
     }
 
     fn untold(&self) -> Vec<String> {
@@ -174,7 +183,7 @@ impl Session for ScriptSession {
     fn kill(&mut self) {
         self.says.close();
         while let Ok(said) = self.says.try_recv() {
-            if matches!(said, DriverEvent::YesNotSaid { .. }) {
+            if said.outlives_the_process() {
                 self.last.push_back(said);
             }
         }
@@ -194,5 +203,9 @@ impl Session for ScriptSession {
 
     fn life(&self) -> Option<&Arc<Life>> {
         Some(&self.life)
+    }
+
+    fn remote(&self) -> Option<&Remote> {
+        self.remote.as_ref()
     }
 }

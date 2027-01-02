@@ -1,12 +1,15 @@
 use super::*;
 use crate::app::ui_state::UiAction;
-use crate::canvas::paint::intersects;
-use crate::canvas::section;
+use crate::btw::AskOn;
+use crate::canvas::fit::{FitZoom, SectionFit};
+use crate::canvas::motion::{Arrival, Places};
+use crate::canvas::{placement, section};
 use crate::chat::pane::WindowKind;
-use crate::chat::window::RowId;
+use crate::chat::window::{AgentTalk, RowId};
 use crate::derive::{Scope, derive_changed};
-use crate::state::IdMap;
 use crate::state::side_windows::SideKind;
+use crate::state::wipe::Renamed;
+use crate::state::{ComesBy, IdMap};
 use clerse_protocol::SectionLayout;
 use clerse_theme::components::Tone;
 
@@ -29,10 +32,10 @@ impl Live {
         }
         let m = &self.model;
         let chat = match (
-            m.side_list(),
+            (m.side_list().map(|key| key.owner)).or_else(|| m.remote_popup()),
             m.left_popup.is_some() || m.mode == Mode::Insert,
         ) {
-            (Some(key), _) => Some(key.owner),
+            (Some(owner), _) => Some(owner),
             (None, true) => (m.selected)
                 .and_then(|n| self.win_of_node.get(&n))
                 .map(|w| *w as NodeId),
@@ -68,7 +71,7 @@ impl Live {
 
     fn place_new_chat(&mut self, new: &section::Drawn, all: &[section::Drawn]) -> Option<Rect> {
         let saved = &self.model.layout.as_ref()?.sections;
-        if saved.iter().any(|s| s.root == new.layout.root) {
+        if new.way.is_some() || saved.iter().any(|s| s.root == new.layout.root) {
             return None;
         }
         let others: Vec<_> = (saved.iter().cloned())
@@ -88,7 +91,19 @@ impl Workbench {
         self.view() == View::Canvas
     }
 
+    pub(super) fn view_is(&mut self, window: &Window) {
+        let (w, h) = size_f(window.viewport_size());
+        let c = chrome::canvas_rect(w, h);
+        if let Source::Live(l) = &mut self.source
+            && std::mem::replace(&mut l.ui.view, (c.w, c.h)) != (c.w, c.h)
+            && l.model.has_places()
+        {
+            l.touch([]);
+        }
+    }
+
     pub(crate) fn refresh(&mut self, cx: &mut Context<Self>) {
+        self.show_what_he_wrote(cx);
         self.message_back_when_described(cx);
         let steps = match &mut self.source {
             Source::Live(l) => std::mem::take(&mut l.model.local_steps),
@@ -104,13 +119,25 @@ impl Workbench {
         self.settle_coming(cx);
         self.place_new_view(cx);
         self.place_arrived();
+        self.read_open_copies(cx);
         self.return_refused_asks(cx);
         self.change_figures();
         self.say_clear_refused(cx);
+        self.say_others_refused(cx);
+        self.unsay_ended(cx);
         self.close_after_clear(cx);
+        self.copy_session_lines(cx);
         self.slash_refresh();
+        if self.live_ref().is_some_and(|l| !l.model.wipe_is_read()) {
+            return;
+        }
+        self.follow_wipes(cx);
         let now_ms = self.now_ms();
-        let in_sight = self.seen_on_canvas().filter(|_| !self.holds_canvas());
+        let in_sight = [self.seen_on_canvas(), self.soon_on_canvas()]
+            .map(|seen| seen.filter(|_| !self.holds_canvas()));
+        let chat_glides_home = std::mem::take(&mut self.chat_glides_home);
+        let resized = |view| self.last_canvas.is_some_and(|c| (c.w, c.h) != view);
+        let resized = self.live_ref().is_some_and(|l| resized(l.ui.view));
         let Source::Live(l) = &mut self.source else {
             return;
         };
@@ -130,7 +157,7 @@ impl Workbench {
         {
             scope = Scope::All;
         }
-        self.from_hub |= l.model.view == View::Menu;
+        self.came_by_click |= l.model.view == View::Menu;
         l.unfold_asked();
         l.hand_over_new_chat_box();
         let t = std::time::Instant::now();
@@ -157,16 +184,48 @@ impl Workbench {
         l.ui.view_owners
             .extend(d.view_owners.iter().map(|(v, o)| (*v, o.clone())));
         if l.model.layout.is_some() || !l.model.nodes.is_empty() {
-            l.ui.retain_nodes(&l.model.nodes);
+            l.ui.retain_nodes(&l.model);
         }
         let selected = (d.scene.windows.iter())
             .find(|w| Some(w.id) == d.scene.selected)
             .and_then(|w| w.section);
         let now = (d.sections.iter()).find(|s| Some(s.id) == selected);
-        let flowed = now
-            .and_then(|s| section::flowed(&l.sections, s))
-            .filter(|(was, _)| in_sight.is_some_and(|seen| intersects(*was, seen)))
-            .map(|(_, down)| down);
+        let seen = |s: &&section::Drawn| {
+            let was = l.sections.iter().find(|w| w.layout.root == s.layout.root);
+            let was = was.map(section::Drawn::frame);
+            let part = |view: &Option<Rect>| {
+                (was.zip(*view)).map_or(0., |(w, v)| placement::seen(w, ((0., 0.), 1.), v))
+            };
+            in_sight.iter().map(part).fold(0., f32::max)
+        };
+        let most = (d.sections.iter().filter(|s| s.way.is_some()))
+            .max_by(|a, b| seen(a).total_cmp(&seen(b)));
+        let stood =
+            |s: &section::Drawn| (l.sections.iter()).any(|w| w.layout.root == s.layout.root);
+        let moved = |s: &section::Drawn| section::moved_by_itself(&l.sections, s);
+        let held = (now.filter(|s| seen(s) > 0.))
+            .or(most.filter(|s| seen(s) > 0.))
+            .filter(|_| self.section_fit.is_none() && !chat_glides_home && now.is_none_or(stood));
+        let along = held.and_then(moved);
+        let unseen = held.is_some_and(|s| self.motion.is_unseen(s.layout.root, now_ms));
+        let places = if resized {
+            Places::Stay
+        } else if chat_glides_home {
+            Places::DraggedBack
+        } else if (d.sections.iter()).any(|s| s.way.is_some() && moved(s).is_some()) {
+            let view_on = held.filter(|_| !unseen);
+            Places::Change {
+                view_on: view_on.map(|s| (s.id, along.unwrap_or_default())),
+            }
+        } else {
+            Places::Stay
+        };
+        if let Some(fit) = &mut self.section_fit
+            && let Some(s) = d.sections.iter().find(|s| s.layout.root == fit.chat)
+            && let Some(by) = moved(s)
+        {
+            fit.frame = fit.frame.moved(by);
+        }
         let mut tile_fit = false;
         if l.canvas_shown
             && let Some(s) = now
@@ -182,11 +241,20 @@ impl Workbench {
                     && !l.closed_chats.contains(&root)
                     && !l.sections.iter().any(|w| w.layout.root == root);
                 let placed = new.then(|| l.place_new_chat(s, &d.sections)).flatten();
-                let f = placed.unwrap_or(f);
-                self.new_chat_at = (new || root == crate::derive::NO_CHAT).then_some(f);
-                self.section_fit = Some((f, true));
-            } else if let Some(f) = section::refitted(&l.sections, s) {
-                self.section_fit = Some((f, false));
+                self.section_fit = Some(SectionFit {
+                    chat: root,
+                    frame: placed.unwrap_or(f),
+                    zoom: match new || root == crate::derive::NO_CHAT {
+                        true => FitZoom::StartsChat,
+                        false => FitZoom::KeepsReadable,
+                    },
+                });
+            } else if let Some(frame) = section::refitted(&l.sections, s) {
+                self.section_fit = Some(SectionFit {
+                    chat: s.layout.root,
+                    frame,
+                    zoom: FitZoom::ShowsAll,
+                });
                 tile_fit = true;
             }
         }
@@ -232,23 +300,34 @@ impl Workbench {
                 l.send_all(calls);
             }
         }
-        l.canvas_shown = l.model.layout.is_some();
+        let shown_before = std::mem::replace(&mut l.canvas_shown, l.model.layout.is_some());
         let tiles_changed = (d.sections.iter()).any(|s| {
             (l.sections.iter())
                 .find(|w| w.layout.root == s.layout.root)
                 .is_some_and(|w| !w.same_tiles(s) || w.views != s.views)
         });
-        let arrival = crate::canvas::motion::Arrival {
+        let arrival = Arrival {
+            before: (shown_before && l.canvas_shown && l.model.has_places()).then_some(&self.scene),
             roots: (d.sections.iter()).map(|s| (s.id, s.layout.root)).collect(),
             stored: l.model.layout.as_ref().map(|c| c.sections.as_slice()),
             tiles_changed,
-            held: self.win_hold.is_some() || l.ui.section_hold.is_some(),
+            places,
+            loose: (d.sections.iter().filter(|s| s.way.is_some()))
+                .flat_map(|s| s.views.iter().map(|v| (*v, s.id)))
+                .collect(),
+            at_once: self.win_hold.is_some()
+                || l.ui.section_hold.is_some()
+                || self.expanded.is_some(),
         };
-        if let Some(down) = flowed {
-            self.motion.go_along(down);
-            l.follow.go_along(down);
+        let at_once = along.filter(|_| places == Places::Stay);
+        if let Some(by) = at_once {
+            self.motion.go_along(by);
         }
-        self.motion.arrived(&d.scene, arrival, now_ms, glide_ms);
+        if let Some(by) = along {
+            l.follow.go_along(by);
+        }
+        let way = (self.motion).arrived(&d.scene, arrival, now_ms, glide_ms);
+        let way = at_once.map_or(way, |by| (way.0 + by.0, way.1 + by.1));
         l.sections = d.sections;
         if let Some(c) = &mut self.carrying {
             c.stale();
@@ -265,6 +344,7 @@ impl Workbench {
         l.node_of_item = d.node_of_item;
         l.win_of_node = d.win_of_node;
         l.request_of_item = d.request_of_item;
+        l.helper_cards = d.helper_cards;
         let drawn = l.request_of_item.values().map(String::as_str).collect();
         if l.model.cards_drawn(&drawn) {
             l.dirty = true;
@@ -274,6 +354,7 @@ impl Workbench {
         l.sync_guard();
         l.title_key = d.title_key;
         l.daemon_window = d.daemon_window;
+        l.section_of_copy_card = d.section_of_copy_card;
         l.docks = d.docks;
         l.counters_of = d.counters_of;
         l.folded = d.folded;
@@ -288,14 +369,23 @@ impl Workbench {
             .filter_map(|w| l.daemon_window.get(&w.id))
             .filter_map(|dw| l.model.mode_request(dw.tip))
             .collect();
+        let heads = (scene.windows.iter())
+            .filter(|w| w.remote.is_some())
+            .filter_map(|w| l.daemon_window.get(&w.id));
+        asks.extend(heads.filter_map(|dw| l.model.remote_request(dw.head)));
         let of_chats = |w: &&Win| w.mode.is_some() && l.daemon_window.contains_key(&w.id);
         for w in scene.windows.iter().filter(of_chats) {
             let win = w.id as NodeId;
             asks.extend(l.model.agents_request(win));
             asks.extend(l.model.shells_request(win));
+            asks.extend(l.model.sent_request(win));
         }
+        let docked = l.docks.iter().map(|d| d.head);
+        asks.extend(docked.filter_map(|head| l.model.sent_request(head)));
         asks.extend(l.model.folder_request(l.now_ms()));
         asks.extend(l.model.canvas_requests());
+        asks.extend(l.model.wipes_request());
+        asks.extend(l.model.senders_request());
         let tabs: Vec<_> = (l.ui.sides.iter())
             .filter(|(k, _)| k.kind == SideKind::Agents)
             .flat_map(|(_, w)| w.tabs.iter().copied())
@@ -329,8 +419,10 @@ impl Workbench {
             l.model.followed = None;
         }
         let named = l.model.named.take();
+        let sent_to_middle = l.model.take_sent_to_middle();
+        let opened_by_user = std::mem::take(&mut l.model.opened_by_user);
         let came = now.map(|(w, _)| w) != was.map(|(w, _)| w)
-            && (named.is_none() || named != now.and_then(|(_, n)| n));
+            && (named.is_none() || named.map(ComesBy::node) != now.and_then(|(_, n)| n));
         self.cursor = d.cursor;
         let clicked = std::mem::take(&mut self.clicked);
         if followed {
@@ -356,13 +448,28 @@ impl Workbench {
         let until = now_ms + clerse_theme::motion::CLEAR_LINE.ms as f64;
         self.cut_lines
             .extend(cut.map(|from| (from as WinId, until)));
+        if matches!(named, Some(ComesBy::Card(_))) && scene.selected != self.scene.selected {
+            self.brought_by_card = scene.selected;
+        }
         self.scene = scene;
-        if let Some(down) = flowed {
-            self.go_along(down);
+        if opened_by_user && let Some(s) = &mut self.see_all {
+            s.chat_opened = true;
+        }
+        if way != (0., 0.) {
+            self.go_along(way);
+        }
+        if let Some(by) = along.filter(|_| unseen) {
+            self.glide_along(by);
+        }
+        if sent_to_middle && along.is_some() {
+            self.store_view_after_send();
         }
         self.follow_tools_group(cx);
-        if tile_fit && let Some((f, keep)) = self.section_fit.take() {
-            self.section_fit = Some((self.box_with_sides(f), keep));
+        if tile_fit && let Some(fit) = self.section_fit.take() {
+            self.section_fit = Some(SectionFit {
+                frame: self.box_with_sides(fit.frame),
+                ..fit
+            });
         }
         if let Some(win) = hidden_sel {
             self.click_window(win, None, cx);
@@ -375,8 +482,93 @@ impl Workbench {
             if followed {
                 self.follow_tail(w, cx);
             } else if !clicked && !came {
-                self.scroll_to(w, i, cx);
+                match named {
+                    Some(ComesBy::Asked(_)) => self.scroll_to(w, i, cx),
+                    Some(ComesBy::Card(_)) => self.show_card(w, i, cx),
+                    None => self.show_node(w, i, cx),
+                }
             }
+        }
+    }
+
+    fn follow_wipes(&mut self, cx: &mut Context<Self>) {
+        let renamed = self.live_mut().map(|l| l.model.take_renamed());
+        let renamed = renamed.unwrap_or_default();
+        let gone = (self.live_mut()).map_or(vec![], |l| l.model.take_gone());
+        if renamed.is_empty() && gone.is_empty() {
+            return;
+        }
+        for chat in gone {
+            self.box_and_popup_leave(chat as WinId, cx);
+            self.forget_sides(chat);
+        }
+        for r in renamed {
+            self.renumber_window(r, cx);
+        }
+        if let Some(l) = self.live_mut() {
+            l.dirty = true;
+        }
+        self.take_returned(cx);
+        self.keep_now(cx);
+        cx.notify();
+    }
+
+    fn box_and_popup_leave(&mut self, win: WinId, cx: &mut Context<Self>) {
+        if self.left_popup_owner() == Some(win) {
+            if let Some(l) = self.live_mut() {
+                l.model.close_left_popup();
+            }
+            self.sync_btw_panel(cx);
+        }
+        if self.describing.chat_in_box() == Some(win as NodeId) {
+            self.message_takes_box(cx);
+        }
+    }
+
+    fn renumber_window(&mut self, r: Renamed, cx: &mut Context<Self>) {
+        let (from, to) = (r.from as WinId, r.to as WinId);
+        self.box_and_popup_leave(from, cx);
+        self.kept_talk.goes_to(from, to);
+        self.describing.message_goes_to(to, from);
+        let line = |line| BoxAt {
+            line: Some(line),
+            project: Some(r.project),
+        };
+        self.box_becomes(from, Some(r.project), line(to));
+        if let Some(e) = self.expanded.as_mut().filter(|e| e.win == from) {
+            e.win = to;
+        }
+        if let Some(w) = self.windows.remove(&from) {
+            w.update(cx, |w, _| Rc::make_mut(&mut w.win).id = to);
+            self.windows.insert(to, w);
+        }
+        self.controls.renumber(from, to);
+        if self.composer_win == Some(from) {
+            self.composer_win = Some(to);
+        }
+        let words = [from, to].map(|win| self.drafts.remove(&win));
+        for words in words.into_iter().flatten() {
+            self.return_to_box(to, words, cx);
+        }
+        if r.undone
+            && let Some(question) = self.btw.unsent.remove(&AskOn::Chat(from))
+        {
+            self.btw.put_back(AskOn::Chat(to), &question);
+        }
+        self.motion.renumber(r.from, r.to);
+        let Some(l) = self.live_mut() else { return };
+        if r.undone {
+            for (node, _) in l.model.returned.iter_mut().filter(|(n, _)| *n == r.from) {
+                *node = r.to;
+            }
+        }
+        for s in &mut l.sections {
+            s.renumber(r.from, r.to);
+        }
+        l.follow.renumber(from, to, l.model.selected);
+        l.ui.renumber(r.from, r.to);
+        if !r.undone {
+            self.forget_sides(r.to);
         }
     }
 
@@ -385,6 +577,7 @@ impl Workbench {
     }
 
     pub(crate) fn follow(&mut self, c: Rect) {
+        let by_card = self.brought_by_card.take();
         let section = self.selected_section();
         let Some(sel) = self.scene.selected else {
             return;
@@ -403,7 +596,7 @@ impl Workbench {
         };
         let t = follow_target(l, sel, r, section);
         let still = std::mem::take(&mut self.keep_camera);
-        let held = self.holds_canvas() || still;
+        let held = self.holds_canvas() || still || self.sees_all();
         let Source::Live(l) = &mut self.source else {
             return;
         };
@@ -420,6 +613,7 @@ impl Workbench {
             .follow
             .step(t, (cam.pan.x, cam.pan.y), cam.zoom, c, minimap);
         let fitted = stepped.is_some() && l.follow.fitted;
+        let by_card = by_card.filter(|win| *win == sel && l.follow.restored());
         let ((pan, zoom), moved) = (
             stepped.unwrap_or(((cam.pan.x, cam.pan.y), cam.zoom)),
             stepped.is_some(),
@@ -434,6 +628,7 @@ impl Workbench {
             let was = crate::popups::cam_of(self.target_camera());
             self.glide_to(pan, zoom, ms);
             self.hold_side_view(was);
+            self.goes_to = by_card.or(self.goes_to);
         }
     }
 
@@ -470,7 +665,7 @@ impl Workbench {
             .as_ref()
             .is_some_and(|e| !ids.contains(&e.win()))
         {
-            self.about_edit = None;
+            self.put_about_away(cx);
         }
         let edit_at = (self.msg_edit.as_ref()).and_then(|e| self.item_to_edit(e.win(), e.node()));
         let drawn = |l: &Live| !l.dirty && l.model.nodes_of == l.model.project;
@@ -528,10 +723,19 @@ impl Workbench {
             let line = line.filter(|&n| l.model.connected && l.model.index_of(n).is_some());
             l.ask_elsewhere(|e, now| e.writes_to(line, now));
         }
-        let open = self.controls.open.map(|(_, line)| line);
-        if open.is_some_and(|line| self.composer_win != Some(line)) {
+        let open = self.controls.open;
+        let unseen = open.is_some_and(|(m, line)| m == Menu::Copies && !self.shows_copies(line));
+        if unseen
+            && self.refocus_input
+            && let Some(l) = self.live_mut()
+        {
+            l.model.keys_to_box = true;
+        }
+        if unseen || open.is_some_and(|(_, line)| self.composer_win != Some(line)) {
             self.controls.apply(UiAction::Close);
         }
+        self.put_closed_later_away(cx);
+        self.settle_later_words(cx);
         self.input_win = box_at.filter(|_| coming.is_none());
         let status = self.status_at(box_at);
         let error = matches!(status, Some((_, Tone::Failed { .. })));
@@ -544,6 +748,7 @@ impl Workbench {
         if let Source::Live(l) = &self.source {
             self.controls.set_accounts(&l.model.accounts);
         }
+        self.sync_receives();
         let this = cx.entity().downgrade();
         let on_event: EventHandler = Rc::new(move |ev, w, cx| {
             this.update(cx, |t, cx| t.win_event(ev, w, cx)).ok();
@@ -561,6 +766,10 @@ impl Workbench {
             Source::Fixture { turn_times, .. } => turn_times.clone(),
         };
         let draws_figures = self.draws_figures();
+        let agent_talk = self.agent_talk();
+        if agent_talk != AgentTalk::Views {
+            self.kept_talk.forget_seen();
+        }
         let behind_hub = !self.on_canvas();
         let figures_out =
             Rc::new((self.live_ref()).map_or_default(|l| crate::figures::out(&l.model)));
@@ -692,9 +901,14 @@ impl Workbench {
             let held = self.queue.paragraphs(line);
             let queue_stays = held.is_empty();
             queue.extend(held);
+            let waits = self.waits_in(id);
+            let later = self.later_in(id, cx);
+            let senders = self.senders_in(&v.win.body);
+            let in_the_middle = self.in_the_middle(id);
             let queue_slide = self.queue_slide.get(&line).copied().unwrap_or(0);
             let on = on_event.clone();
             let pictures = self.pictures.clone();
+            let kept_talk = self.kept_talk.clone();
             let drawn_files = (self.live_ref()).map(|l| l.model.docked_files.drawn.clone());
             let stood =
                 (v.win.side.key().filter(|_| !self.windows.contains_key(&id))).is_some_and(|k| {
@@ -711,6 +925,7 @@ impl Workbench {
                         t.pictures = Some(pictures);
                         t.drawn_files = drawn_files.unwrap_or_default();
                         t.tab_row = tab_row;
+                        t.talk.kept = kept_talk;
                         if stood {
                             t.stand();
                         }
@@ -719,6 +934,10 @@ impl Workbench {
                 })
                 .clone();
             let nodes = self.nodes_of_rows(id, &v.win.body);
+            let lasting: Vec<_> = (self.live_ref()).map_or_default(|l| {
+                let lasting = |n: &Option<NodeId>| n.map(|n| l.model.lasting(n));
+                nodes.iter().map(lasting).collect()
+            });
             let reply_meta: Option<Vec<crate::chat::window::ReplyMeta>> =
                 match (&self.source, &v.win.body) {
                     (Source::Live(l), Body::Thread { items, .. }) => Some(
@@ -741,6 +960,8 @@ impl Workbench {
                                             .as_deref()
                                             .is_some_and(|s| !s.is_empty()),
                                     showing_original: l.ui.reply_show_orig.contains(&nid),
+                                    sent: (l.model.went_out_at(nid))
+                                        .map(|at| l.model.moment().local_time(at)),
                                 }
                             })
                             .collect(),
@@ -757,6 +978,10 @@ impl Workbench {
                 let mut changed = t.apply(v, selected, cursor);
                 changed |= t.figures.borrow_mut().set_out(&figures_out);
                 changed |= std::mem::replace(&mut t.draws_figures, draws_figures) != draws_figures;
+                changed |= std::mem::replace(&mut t.talk.how, agent_talk) != agent_talk;
+                changed |= std::mem::replace(&mut t.talk.line, line) != line;
+                changed |=
+                    std::mem::replace(&mut t.talk.in_the_middle, in_the_middle) != in_the_middle;
                 changed |= std::mem::replace(&mut t.behind_hub, behind_hub) != behind_hub;
                 let muted = selected && self.scene.views_lit;
                 if t.muted != muted {
@@ -766,6 +991,10 @@ impl Workbench {
                 t.arm_hold(cx);
                 if t.nodes != nodes {
                     t.nodes = nodes;
+                    changed = true;
+                }
+                if t.lasting != lasting {
+                    t.lasting = lasting;
                     changed = true;
                 }
                 let had_box = t.input.is_some();
@@ -807,6 +1036,12 @@ impl Workbench {
                 }
                 if (&t.queue, t.queue_stays) != (&queue, queue_stays) {
                     (t.queue, t.queue_stays) = (queue, queue_stays);
+                    changed = true;
+                }
+                changed |= t.set_waits(waits);
+                changed |= t.set_later(later);
+                if t.senders != senders {
+                    t.senders = senders;
                     changed = true;
                 }
                 if t.queue_slide != queue_slide {
@@ -864,10 +1099,20 @@ impl Workbench {
             true => Tone::Failed {
                 folder: l.model.folder_in_status().map(str::to_owned),
             },
-            false if l.model.says_who_left() || l.model.says_no_room() => Tone::News,
+            false
+                if l.model.says_who_left()
+                    || l.model.says_no_room()
+                    || l.model.says_wiped()
+                    || l.model.says_now_a_chat() =>
+            {
+                Tone::News
+            }
             false => Tone::Said,
         };
-        let said = (here && !l.model.status.is_empty()).then(|| (l.model.status.clone(), tone));
+        let sign = l.model.box_sign();
+        let said = (here && !l.model.status.is_empty())
+            .then(|| (l.model.status_lines(), tone))
+            .or_else(|| sign.map(|words| (words.to_owned(), Tone::Said)));
         if matches!(said, Some((_, Tone::Failed { .. }))) || !l.model.connected {
             return said;
         }
@@ -876,7 +1121,9 @@ impl Workbench {
             .filter(|line| *line != EMPTY_WIN)
             .map(|line| line as NodeId);
         let repos = line.and_then(|_| l.model.repos_shown(chat));
-        let gone = repos.and_then(|repos| crate::derive::gone_words(&repos));
+        let gone = repos
+            .filter(|_| sign.is_none())
+            .and_then(|repos| crate::derive::gone_words(&repos));
         if let Some(words) = gone {
             return Some((words, Tone::Blocked));
         }

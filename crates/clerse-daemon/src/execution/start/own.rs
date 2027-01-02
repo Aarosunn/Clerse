@@ -4,14 +4,16 @@ use super::{
 };
 use crate::data::store::{Along, NewBranch, now_ms};
 use crate::drivers::event::Woke;
-use crate::drivers::{Origin, Prompt, Purpose, Setup};
+use crate::drivers::{Origin, Prompt, PromptText, Purpose, Setup};
 use crate::errors::{internal, not_found};
 use crate::execution::pool::{Live, Parked};
 use crate::execution::reply;
 use crate::execution::turn::Turn;
 use crate::features::accounts::Cli;
+use crate::features::attachments::checked;
+use crate::features::repos::sent_with;
 use crate::features::spawned::Spawned;
-use crate::features::{agents, folder, mode, spawned};
+use crate::features::{agents, folder, inbox, mode, spawned};
 use crate::{App, TurnSlot};
 use clerse_protocol::{
     Agent, Driver, ErrorCode, Event, NodeContent, NodeId, PermissionMode, RpcError,
@@ -31,6 +33,16 @@ pub(in crate::execution) enum NoPlace {
 }
 
 pub(in crate::execution) fn own_place(
+    app: &Arc<App>,
+    whose: &Parked,
+    apart: bool,
+) -> Result<OwnPlace, NoPlace> {
+    let place = phone_place(app, whose, apart)?;
+    place.slot.reports_after(whose.tip);
+    Ok(place)
+}
+
+pub(in crate::execution) fn phone_place(
     app: &Arc<App>,
     whose: &Parked,
     apart: bool,
@@ -87,7 +99,6 @@ pub(in crate::execution) fn own_place(
         Some(Err(e)) => never(e),
         _ => NoPlace::Never,
     })?;
-    slot.reports_after(whose.tip);
     Ok(OwnPlace { slot, head, epoch })
 }
 
@@ -119,10 +130,25 @@ fn own_turn(
 ) -> Result<Turn, RpcError> {
     let OwnPlace { slot, head, epoch } = place;
     let (project, mode) = (whose.project_id, whose.mode());
-    let text = woke.words();
+    let from_phone = match woke {
+        Woke::Phone(message) => Some(message),
+        Woke::Task { .. } | Woke::Unknown => None,
+    };
+    let mut text = woke.words();
+    let files = from_phone.map(|message| checked(message.files.clone()));
+    let files = files.unwrap_or(Ok(vec![])).unwrap_or_else(|e| {
+        text = format!("{text}\n\n[A picture could not be stored: {}]", e.message);
+        vec![]
+    });
+    let tip = app.store.get_node(whose.tip).map_err(internal)?;
+    let repos = match tip.as_ref().and_then(|tip| tip.parent_id) {
+        Some(asked) if from_phone.is_some() => sent_with(app, asked)?,
+        _ => None,
+    };
     let mut content = NodeContent {
         text: text.clone(),
-        woken: true,
+        woken: from_phone.is_none(),
+        repos,
         model: whose.setup.model.clone(),
         effort: whose.setup.effort.clone(),
         permission_mode: Some(mode),
@@ -135,7 +161,6 @@ fn own_turn(
         content.title = crate::features::describe::auto_branch_title(&text);
         content.title_by = Some(clerse_protocol::Author::Agent);
     }
-    let tip = app.store.get_node(whose.tip).map_err(internal)?;
     let cost_base = match tip.and_then(|n| n.claude_session_id) {
         Some(sid) => app.store.session_cost_base(&sid).map_err(internal)?,
         None => None,
@@ -150,6 +175,7 @@ fn own_turn(
         whose.setup.cli.account,
         Along {
             starts: head.is_none().then_some(NewBranch { mode, aside: None }),
+            attach: &files,
             ..Default::default()
         },
     );
@@ -162,6 +188,9 @@ fn own_turn(
     }
     if head.is_none() {
         mode::announce(app, &message, mode);
+    }
+    if from_phone.is_some() {
+        inbox::owner_spoke(app, head.unwrap_or(message.id));
     }
     if whose.setup.agent_tools.is_some() {
         slot.starts_agents();
@@ -248,7 +277,7 @@ pub(crate) fn start_agent_turn(app: &Arc<App>, asked: AgentTask) -> Result<Agent
         ..new_turn(app, slot, reply, task.id, setup, AGENT_MODE)
     };
     let prompt = Prompt {
-        text: format!("{AGENT_NOTE}\n\n{}", asked.task),
+        text: PromptText::foreign(format!("{AGENT_NOTE}\n\n{}", asked.task)),
         attachments: vec![],
     };
     run(app, turn, Origin::New, prompt);

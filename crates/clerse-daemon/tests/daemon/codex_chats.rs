@@ -1,4 +1,5 @@
 use crate::harness::*;
+use crate::new_chats::NOT_BY_A_SUBAGENT;
 use crate::own_turns;
 use crate::repos::{folders, named};
 use crate::sessions::fake_pids;
@@ -579,6 +580,12 @@ fn starts_an_agent(input: &Value) -> Vec<Value> {
 
 const CALLS: usize = 6;
 
+fn calls_ours(tool: &str, input: &Value) -> Vec<Value> {
+    let mut turn = starts_an_agent(input);
+    turn[CALLS]["msg"]["params"]["item"]["tool"] = json!(tool);
+    turn
+}
+
 async fn beside_claude(script: &[Value]) -> Chat {
     let child = [
         init_line(),
@@ -646,6 +653,155 @@ async fn codex_asks_about_a_start_and_the_card_says_what_starts() {
     assert_eq!(agent.unwrap().account_id, Some(1));
     chat.answer(command.unwrap(), "allow").await;
     chat.c.finished(reply).await;
+}
+
+#[tokio::test]
+async fn a_codex_card_that_opens_a_chat_shows_no_json_and_no_tool_name() {
+    let input = json!({ "text": "Look at the drawings" });
+    let usual = "Allow clerse to run tool \"open_chat\"?";
+    let other = "Allow clerse to run it, and to pay for it?";
+    let says_other = format!("Codex asks: {other}");
+    for (as_question, words, says) in [
+        (false, usual, None),
+        (true, usual, None),
+        (false, other, Some(&says_other)),
+        (true, other, Some(&says_other)),
+    ] {
+        let mut turn = calls_ours("open_chat", &input);
+        let of = turn[CALLS]["msg"]["params"].clone();
+        let (method, params) = match as_question {
+            false => (
+                "mcpServer/elicitation/request",
+                json!({
+                    "threadId": of["threadId"], "turnId": of["turnId"], "serverName": "clerse",
+                    "mode": "form", "message": words,
+                    "requestedSchema": { "type": "object", "properties": {} },
+                    "_meta": { "codex_approval_kind": "mcp_tool_call", "tool_params": input } }),
+            ),
+            true => (
+                "item/tool/requestUserInput",
+                json!({
+                    "threadId": of["threadId"], "turnId": of["turnId"], "itemId": "ask-1",
+                    "questions": [{ "id": "mcp_tool_call_approval_call-1", "header": "Approve",
+                        "question": words, "options": [{ "label": "Allow", "description": "" }] }] }),
+            ),
+        };
+        let ask = json!({ "dir": "recv", "msg": { "id": 77, "method": method, "params": params } });
+        turn.insert(CALLS + 1, ask);
+        let mut all = script(&[START]);
+        all.extend(turn);
+        let mut chat = beside_claude(&all).await;
+        chat.start().await;
+        let asked = chat.c.control_request().await;
+        let case = format!("as a question: {as_question}, {words}: {:?}", asked.details);
+        assert_eq!(asked.tool_use_id.as_deref(), Some("call-1"), "{case}");
+        let allow = match as_question {
+            true => Allow::No,
+            false => Allow::Once,
+        };
+        assert_eq!(asked.allow, allow, "{case}");
+        for hidden in ["open_chat", "{"] {
+            let shows = asked.details.iter().any(|line| line.contains(hidden));
+            assert!(!shows, "{hidden} in {case}");
+        }
+        let codex = asked.details.iter().find(|l| l.starts_with("Codex asks:"));
+        assert_eq!(codex, says, "{case}");
+        let folder = chat.env.proj().canonicalize().unwrap();
+        let account = "Codex";
+        let opens = json!({ "kind": "new", "text": "Look at the drawings",
+            "outcome": { "starts": { "folder": folder, "account": account } } });
+        let sent = serde_json::to_value(&asked).unwrap();
+        assert_eq!(sent["opens"], opens, "{case}");
+    }
+}
+
+#[tokio::test]
+async fn the_card_of_a_codex_subagents_call_says_that_it_does_nothing() {
+    let text = json!({ "text": "Look at the drawings" });
+    let agent = json!({ "name": "Count", "task": "How many files?" });
+    let none = json!({});
+    for (tool, input, form, warns) in [
+        ("open_chat", &text, "words", true),
+        ("send_message", &text, "name", true),
+        ("branch_chat", &text, "name", true),
+        ("spawn_agent", &agent, "words", true),
+        ("agent_result", &none, "words", false),
+        ("list_chats", &none, "name", false),
+        ("open_chat", &text, "question", true),
+        ("send_message", &text, "question", true),
+        ("read_chat", &none, "question", false),
+    ] {
+        let mut all = recorded("subagent-question", 0..=20);
+        let of = all[20]["msg"]["params"].clone();
+        all[20] = calls_ours(tool, input)[CALLS].clone();
+        for id in ["threadId", "turnId"] {
+            all[20]["msg"]["params"][id] = of[id].clone();
+        }
+        let message = match form {
+            "name" => "May it?".to_owned(),
+            _ => format!("Allow clerse to run tool \"{tool}\"?"),
+        };
+        let mut meta = json!({ "codex_approval_kind": "mcp_tool_call" });
+        if form == "name" {
+            meta["tool_name"] = json!(tool);
+        }
+        let asks = json!({ "threadId": of["threadId"], "turnId": of["turnId"],
+            "serverName": "clerse", "mode": "form", "message": message,
+            "requestedSchema": { "type": "object", "properties": {} }, "_meta": meta });
+        let question = json!({ "threadId": of["threadId"], "turnId": of["turnId"],
+            "itemId": "ask-1", "questions": [{ "id": "mcp_tool_call_approval_call-1",
+                "header": "Approve", "question": message,
+                "options": [{ "label": "Allow", "description": "" }] }] });
+        let (method, asks) = match form {
+            "question" => ("item/tool/requestUserInput", question),
+            _ => ("mcpServer/elicitation/request", asks),
+        };
+        all.push(json!({ "dir": "recv", "msg": {
+            "id": 77, "method": method, "params": asks } }));
+        all.push(json!({ "dir": "send", "msg": {
+            "id": 77, "result": { "action": "accept", "content": {}, "_meta": null } } }));
+        let mut over = recorded("subagent-question", 54..=54).remove(0);
+        over["msg"]["params"]["turn"]["status"] = json!("interrupted");
+        let ids = json!({ "threadId": over["msg"]["params"]["threadId"],
+            "turnId": over["msg"]["params"]["turn"]["id"] });
+        all.push(json!({ "dir": "send", "msg": {
+            "id": 78, "method": "turn/interrupt", "params": ids } }));
+        all.push(json!({ "dir": "recv", "msg": { "id": 78, "result": {} } }));
+        all.push(over);
+        let mut chat = chat(&all).await;
+        chat.start().await;
+        let card = chat.c.control_request().await;
+        let warning = warns.then(|| NOT_BY_A_SUBAGENT.to_owned());
+        assert_eq!(card.opens, None, "{tool}");
+        if form == "question" {
+            let only_no = "a yes here runs a tool of an MCP server, and Codex does not say with \
+                           what input, so it can only be declined";
+            let details: Vec<_> = [only_no.to_owned()].into_iter().chain(warning).collect();
+            let is = (&card.tool_name[..], card.details, card.allow);
+            assert_eq!(is, ("question", details, Allow::No), "{tool}");
+            continue;
+        }
+        let is = (&card.tool_name[..], card.details, card.allow);
+        let details: Vec<_> = warning.into_iter().collect();
+        assert_eq!(is, ("clerse", details, Allow::Once), "{tool}");
+        assert_eq!(
+            card.input,
+            json!({ "message": message, "meta": meta }),
+            "{tool}"
+        );
+        chat.answer(card.request_id, "allow").await;
+        if warns {
+            let mut mcp = Mcp::serve(&agent_server(&chat.sent("thread/start")[0])).await;
+            let mut call = std::pin::pin!(mcp.call(tool, input.clone()));
+            let early = timeout(Duration::from_secs(1), &mut call).await;
+            assert!(early.is_err(), "it is no call of the chat: {early:?}");
+            chat.c
+                .call("turn.cancel", json!({ "node_id": chat.root }))
+                .await;
+            let why = call.await.unwrap_err();
+            assert!(why.contains("no running reply of this chat made"), "{why}");
+        }
+    }
 }
 
 #[tokio::test]
@@ -1747,6 +1903,39 @@ async fn a_reply_that_ran_nothing_names_no_file_that_changed_meanwhile() {
 }
 
 #[tokio::test]
+async fn a_command_in_two_repos_names_both() {
+    let writes = "x.txt,../other/y.txt,../plain/z.txt";
+    let mut chat = chat_writing(&script(&[START, LISTS_FILES]), writes, true).await;
+    let [other, plain] = folders(&chat.env, ["other", "plain"]);
+    git_init(&other);
+    for repo in [&plain, &other] {
+        chat.c.ask("repo.add", named(chat.root, repo)).await;
+    }
+    let reply = chat.start().await;
+    chat.c.finished(reply).await;
+    let found = chat.changed(&[reply]).await;
+    let y = other.join("y.txt").to_str().unwrap().to_owned();
+    let both = ChangedFiles {
+        paths: vec![y, chat.file("x.txt")],
+        shared: false,
+    };
+    assert_eq!(found, [both]);
+    assert!(plain.join("z.txt").exists(), "a folder outside git");
+}
+
+#[tokio::test]
+async fn a_file_in_a_repo_inside_another_is_named_once() {
+    let mut chat = chat_writing(&script(&[START, LISTS_FILES]), "lib/y.txt", true).await;
+    let inner = chat.env.proj().canonicalize().unwrap().join("lib");
+    git_init(&inner);
+    chat.c.ask("repo.add", named(chat.root, &inner)).await;
+    let reply = chat.start().await;
+    chat.c.finished(reply).await;
+    let found = chat.changed(&[reply]).await;
+    assert_eq!(found[0].paths, [chat.file("lib/y.txt")]);
+}
+
+#[tokio::test]
 async fn a_folder_outside_git_gets_no_list_until_it_is_in_git() {
     let parts = [START, LISTS_FILES, LISTS_FILES];
     let mut chat = chat_writing(&script(&parts), "x.txt;y.txt", false).await;
@@ -2453,4 +2642,19 @@ async fn a_message_does_not_go_without_the_rules_and_the_next_one_brings_them() 
     chat.is_done(last).await;
     let heard = [kind.clone(), kind, "a message".into()];
     assert_eq!(chat.heard(), heard);
+}
+
+#[tokio::test]
+async fn remote_control_is_refused_for_it_is_claude_codes_own() {
+    let mut chat = chat(&script(&[START, SAYS_PINEAPPLE])).await;
+    let reply = chat.start().await;
+    chat.c.finished(reply).await;
+    let on = json!({"node_id": reply, "enabled": true});
+    let refused = chat.c.try_ask("chat.remote_control", on).await;
+    let (code, why) = refused.unwrap_err();
+    assert_eq!(code, "bad_request");
+    assert!(why.contains("only a chat with Claude has it"), "{why}");
+    let of = json!({"node_id": reply});
+    let state = chat.c.ask("chat.get_remote_control", of).await;
+    assert_eq!(state["remote_control"], json!({"state": "off"}));
 }

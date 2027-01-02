@@ -16,7 +16,7 @@ Words: the **Clerse folder** is `~/.clerse/<project>/`, with the project's own `
 - **One quiet line** in the chat: "Added X", "Added X and Y", "Removed X".
 - A change counts from the next message. A running reply goes on as it is.
 - The agent works in the first repo. Remove it, and the next one is first; remove the last, and the agent works in the Clerse folder again. Removing touches nothing in the repo, and the chat still remembers what it read.
-- A repo that is gone is greyed out, with its x. The chat says so before anything is sent.
+- A repo that is gone is greyed out, with its x. The chat says so before anything is sent. Enter looks again, and sends when it is back.
 - If a repo brings settings of its own (ADR 0032), the question comes when it is added. It goes when the repo is removed, and a message that waited for the answer goes out **[C]**.
 - **New** in the Hub makes a blank project. A new chat starts with the repos of the chat used last on that canvas. `clerse` started in a repo makes the Clerse folder and adds that repo. Chats from before go on, with their folder shown as an added repo.
 - **Per project, where new rules and skills go:** in Clerse (default); in Clerse and linked into the repo; in the repo.
@@ -51,7 +51,7 @@ All additions; the number stays 4.
 | event `chat_repos_updated {chat}` | the whole `ChatRepos` |
 | `branch.create` for a new chat | gets `repos?`; left out: those of the chat used last on this canvas, else the project's folder if it is not the Clerse folder, else none |
 | `folder.get`, `folder.answer`, the error `folder_question` and their records | get `path?`; left out: the project's folder |
-| `project.files` | gets `node_id?`: files of that chat's repos |
+| `project.files` | gets `node_id?`: files of that chat's repos; `ProjectFiles` gets `paths?`: the full path of each file that is not in the first |
 | error `repo_missing` | a repo of the list is not there. Nothing is stored or sent **[C]** |
 
 ## The move
@@ -124,4 +124,5 @@ Tried on 2026-12-27 with Claude Code 2.1.358, Codex 0.180.0-alpha.5.1 and Antigr
 | In the chat: the lines "Added X" and "Removed X", the stop and its words while a repo is gone, and the question about an added repo right after the add. A repo picked in the empty box is asked about at the send | built |
 | `linked`: the link in each repo, its line in git's exclude file, `not_linked`, `claudeMdExcludes` (`features/links.rs`) | built |
 | Settings, Rules: the choice of where new rules go, per project | built |
+| `@` lists the files of all repos of the chat, "changed files" counts in each, a tool row names a file by the repos its message ran with, and `session.list` and `session.open` know the repos and the Clerse folder | built |
 | Everything else on this page | designed |

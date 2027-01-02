@@ -160,11 +160,18 @@ impl CodexSession {
         if self.stopping {
             return;
         }
-        let own = child.is_none() && self.agent_tools.is_some();
+        let has_tools = self.agent_tools.is_some();
+        let own = child.is_none() && has_tools;
+        let childs_tool = match has_tools && child.is_some() {
+            true => asks::tool_a_subagent_calls(&ask.what),
+            false => None,
+        };
+        let mut beside = vec![];
         let ours = match &ask.what {
             AskKind::Server { server, .. } => own && server == agent_tools::SERVER,
             AskKind::Question(questions) if own => {
                 let call = asks::questioned(questions, &self.our_calls);
+                beside = call.map_or_default(|c| asks::beside_opening(questions, c));
                 ask.tool_id = call.map(|c| c.id.clone()).or(ask.tool_id);
                 false
             }
@@ -172,9 +179,11 @@ impl CodexSession {
         };
         let agent = child.map(str::to_owned);
         let mut ask = asks::present(id, ask, agent, &self.folder);
+        ask.details.extend(beside);
         if ours {
             ask = asks::about_ours(ask, &mut self.our_calls);
         }
+        agent_tools::says_nothing_is_done(&mut ask, childs_tool);
         self.ready.push_back(DriverEvent::Ask(ask));
     }
 

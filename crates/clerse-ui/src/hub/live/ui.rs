@@ -66,6 +66,10 @@ pub enum Click {
     Timeout(u64),
     QuestionsWait(bool),
     Figures(bool),
+    AgentTalk(crate::chat::window::AgentTalk),
+    AgentsMay(May, bool),
+    LimitField(Limit),
+    LimitBack(Limit),
     When(bool),
     WhenPick(usize),
     RulesOpen(Option<ProjectId>),
@@ -102,6 +106,7 @@ pub fn click(st: &mut MenuState, live: &Live, c: Click) -> Option<Action> {
                 st.editing = Editing::None;
                 return rename_account(st, live, id);
             }
+            Editing::Limit(limit) => return finish_limit(st, live, limit),
             _ => return None,
         }
         st.editing = Editing::None;
@@ -226,6 +231,17 @@ pub fn click(st: &mut MenuState, live: &Live, c: Click) -> Option<Action> {
             let on_replies = st.layer == Layer::Settings && st.sheet.section == Section::Replies;
             on_replies.then(|| set_figures(draws))
         }
+        Click::AgentTalk(how) => {
+            let on_debug = st.layer == Layer::Settings && st.sheet.section == Section::Debug;
+            on_debug.then(|| set_agent_talk(how))
+        }
+        Click::AgentsMay(..) | Click::LimitField(_) | Click::LimitBack(_) if !on_agents(st) => None,
+        Click::AgentsMay(may, on) => set_for_agents(st, live, AgentSetting::May(may, on)),
+        Click::LimitField(limit) => {
+            type_limit(st, limit);
+            None
+        }
+        Click::LimitBack(limit) => usual_limit(st, live, limit),
         Click::QuestionsWait(waits) => on_permissions(st).then(|| set_questions_wait(waits)),
         Click::When(open) => {
             if !on_permissions(st) {

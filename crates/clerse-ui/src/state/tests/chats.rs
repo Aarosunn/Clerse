@@ -181,6 +181,38 @@ fn plans_load_per_task_tip_and_follow_plan_updated() {
 }
 
 #[test]
+fn a_reply_that_only_branches_follow_is_asked_for_its_plan() {
+    use clerse_protocol::TaskStatus::*;
+    let plan = |node_id| Call::PlanGet { node_id };
+    let mut m = model();
+    let mut made = node(2, Some(1), Role::Assistant);
+    made.content.tools = vec![ToolCall {
+        name: "TaskCreate".into(),
+        ..Default::default()
+    }];
+    let mut again = node(5, Some(2), Role::User);
+    again.content.resend_of = Some(3);
+    let mut nodes = vec![
+        node(1, None, Role::User),
+        made,
+        heads_branch(node(3, Some(2), Role::User)),
+        node(4, Some(3), Role::Assistant),
+        again,
+        node(6, Some(5), Role::Assistant),
+    ];
+    let list = Call::NodeList { project_id: 1 };
+    let calls = m.on_response(&list, Ok(json!(nodes)));
+    assert_eq!(calls, [2, 4, 6].map(plan));
+    m.on_response(&plan(2), Ok(json!([task("1", Completed)])));
+    assert_eq!(m.plan_at(2).unwrap()[0].status, Completed);
+
+    nodes.push(node(7, Some(2), Role::User));
+    nodes.push(node(8, Some(7), Role::Assistant));
+    let calls = m.on_response(&list, Ok(json!(nodes)));
+    assert_eq!(calls, [4, 6, 8].map(plan), "the chat goes on after 2");
+}
+
+#[test]
 fn a_branch_cut_loose_by_clear_keeps_its_plan() {
     use clerse_protocol::TaskStatus::*;
     let mut m = model();
@@ -1115,11 +1147,12 @@ fn a_chats_slash_commands_are_read_once_by_its_root_and_kept_fresh_by_events() {
 #[test]
 fn project_files_are_asked_for_the_current_project_and_the_answer_is_taken_once_with_its_letters() {
     let mut m = model();
-    let ask = m.files_request("cr").expect("a project is open");
+    let ask = m.files_request("cr", Some(1)).expect("a project is open");
     assert_eq!(
         ask,
         Call::ProjectFiles {
             project_id: 1,
+            node_id: Some(1),
             query: "cr".into(),
             limit: Some(50)
         }
@@ -1132,6 +1165,7 @@ fn project_files_are_asked_for_the_current_project_and_the_answer_is_taken_once_
     let answer = |files: &[&str], truncated| clerse_protocol::ProjectFiles {
         files: files.iter().map(ToString::to_string).collect(),
         truncated,
+        ..Default::default()
     };
     assert_eq!(
         m.take_files_answer(),
@@ -1140,24 +1174,29 @@ fn project_files_are_asked_for_the_current_project_and_the_answer_is_taken_once_
     assert_eq!(m.take_files_answer(), None, "once");
     let other = Call::ProjectFiles {
         project_id: 9,
+        node_id: None,
         query: "x".into(),
         limit: None,
     };
     m.on_response(&other, Ok(json!({"files": ["x"]})));
     assert_eq!(m.take_files_answer(), None);
-    assert_eq!(Model::new("/w").files_request("a"), None, "no project yet");
+    assert_eq!(
+        Model::new("/w").files_request("a", None),
+        None,
+        "no project yet"
+    );
 }
 
 #[test]
 fn a_stale_project_files_answer_never_replaces_the_latest_querys() {
     let mut m = model();
-    let c = m.files_request("c").unwrap();
-    let cr = m.files_request("cr").unwrap();
+    let c = m.files_request("c", Some(1)).unwrap();
+    let cr = m.files_request("cr", Some(1)).unwrap();
     m.on_response(&cr, Ok(json!({"files": ["crates/a.rs"]})));
     m.on_response(&c, Ok(json!({"files": ["Cargo.toml"]})));
     let answer = clerse_protocol::ProjectFiles {
         files: vec!["crates/a.rs".into()],
-        truncated: false,
+        ..Default::default()
     };
     assert_eq!(m.take_files_answer(), Some(("cr".into(), answer)));
 }
@@ -1372,6 +1411,63 @@ fn a_canvas_step_whose_target_is_gone_says_so() {
     assert_eq!(m.status, "nothing to undo");
 }
 
+fn branch_3_becomes_a_chat(m: &mut Model) {
+    let mut cut = m.nodes.iter().find(|n| n.id == 3).unwrap().clone();
+    cut.parent_id = None;
+    cut.content.detached_from = Some(1);
+    m.apply(Event::NodeUpdated { node: cut });
+}
+
+const NOW_A_CHAT: &str = "it is a chat of its own now";
+
+#[test]
+fn a_branch_that_became_a_chat_is_not_unmade_by_undo() {
+    let mut m = model();
+    m.delete_aside(8);
+    branch_3_made(&mut m);
+    branch_3_becomes_a_chat(&mut m);
+    assert_eq!(m.undo(), []);
+    let said = format!("cannot undo \"branch from a message\": {NOW_A_CHAT}");
+    assert_eq!(m.status, said);
+    assert_eq!(m.redo(), [], "the step is gone");
+    assert_eq!(m.undo(), [Call::AsideRestore { aside_id: 8 }]);
+}
+
+#[test]
+fn a_branch_that_became_a_chat_is_not_minimised_by_undo_or_redo() {
+    for back in [true, false] {
+        let mut m = model();
+        branch_3_made(&mut m);
+        m.dock_branch(3, back, "b");
+        if !back {
+            m.undo();
+        }
+        branch_3_becomes_a_chat(&mut m);
+        let calls = if back { m.undo() } else { m.redo() };
+        assert_eq!(calls, []);
+        let what = match back {
+            true => "undo \"minimise a branch\"",
+            false => "redo \"open a branch\"",
+        };
+        assert_eq!(m.status, format!("cannot {what}: {NOW_A_CHAT}"));
+    }
+}
+
+#[test]
+fn an_undo_that_a_clear_overtakes_says_why_it_was_refused() {
+    let mut m = model();
+    branch_3_made(&mut m);
+    let undo = m.undo();
+    assert_eq!(undo, [Call::NodeDelete { node_id: 3 }]);
+    let tokens = m.batch_tokens(&undo);
+    m.on_sent(1, tokens[0]);
+    branch_3_becomes_a_chat(&mut m);
+    m.on_answer(1, &undo[0], Err(rpc(ErrorCode::BadRequest)));
+    let said = format!("cannot undo \"branch from a message\": {NOW_A_CHAT}");
+    assert_eq!(m.status, said);
+    assert_eq!(m.redo(), [], "the refused step is gone");
+}
+
 #[test]
 fn a_messages_chat_is_found_in_any_order() {
     let mut retry = node(9, None, Role::User);
@@ -1430,4 +1526,41 @@ fn the_modes_are_read_again_when_a_branch_comes_back() {
         node: node(3, Some(2), Role::User),
     });
     assert!(m.mode_request(4).is_some());
+}
+
+#[test]
+fn a_card_made_for_another_workspace_is_undone_there() {
+    use clerse_protocol::ViewKind::{Figure, Note};
+    let empty = view(7);
+    let mut figure = view(8);
+    figure.item.kind = Figure;
+    figure.item.text = Some("tree".into());
+    let mut note = view(9);
+    note.item.kind = Note;
+    note.item.text = Some("a reply".into());
+    for made in [empty, figure, note] {
+        for to_hub in [false, true] {
+            let mut m = model();
+            m.reply_notes.push((2, "a reply".into()));
+            let call = Call::ViewCreate {
+                project_id: 1,
+                node_id: made.node_id,
+                linked_id: None,
+                state: made.state,
+                item: made.item.clone(),
+            };
+            match to_hub {
+                true => m.view = View::Menu,
+                false => drop(m.open_project(2)),
+            }
+            m.on_response(&call, Ok(json!(made)));
+            assert!(m.undo().is_empty(), "nothing was done here: {to_hub}");
+            match to_hub {
+                true => m.view = View::Canvas,
+                false => drop(m.open_project(1)),
+            }
+            let delete = Call::ViewDelete { view_id: made.id };
+            assert!(m.undo().contains(&delete), "{to_hub} {:?}", made.item);
+        }
+    }
 }

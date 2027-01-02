@@ -16,42 +16,64 @@ const NOT_HERE: &str = "not supported in Clerse";
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub enum Native {
     Clear,
+    Wipe,
+    WipeNow,
     Model,
     Effort,
     Context,
     Usage,
+    Resume,
+    Terminal,
+    RemoteControl,
 }
 
 impl Native {
-    const AFTER: [Native; 4] = [
+    const AFTER: [Native; 7] = [
         Native::Model,
         Native::Effort,
         Native::Context,
         Native::Usage,
+        Native::Resume,
+        Native::Terminal,
+        Native::RemoteControl,
     ];
 
     pub fn name(self) -> &'static str {
         match self {
             Native::Clear => "clear",
+            Native::Wipe => "wipe",
+            Native::WipeNow => "wipe-now",
             Native::Model => "model",
             Native::Effort => "effort",
             Native::Context => "context",
             Native::Usage => "usage",
+            Native::Resume => "resume",
+            Native::Terminal => "terminal",
+            Native::RemoteControl => "remote-control",
         }
+    }
+
+    pub fn short(self) -> Option<&'static str> {
+        (self == Native::RemoteControl).then_some("rc")
     }
 
     pub fn note(self) -> &'static str {
         match self {
             Native::Clear => "clears this chat, fresh session",
+            Native::Wipe => "moves this chat to the trash, fresh session",
+            Native::WipeNow => "erases this chat at once, no undo",
             Native::Model => "opens the model picker",
             Native::Effort => "opens the effort picker",
             Native::Context => "opens context",
             Native::Usage => "opens Settings › Usage",
+            Native::Resume => "opens a Claude Code session",
+            Native::Terminal => "copies a line that opens this chat in a terminal",
+            Native::RemoteControl => "opens the phone link",
         }
     }
 
     pub fn from_name(name: &str) -> Option<Native> {
-        [Native::Clear]
+        [Native::Clear, Native::Wipe, Native::WipeNow]
             .into_iter()
             .chain(Native::AFTER)
             .find(|n| n.name() == name)
@@ -66,6 +88,7 @@ pub enum RowKind {
     Missing(Driver),
     WithoutWords(Driver),
     File,
+    Session(AccountId),
 }
 
 #[derive(Clone, Debug, PartialEq, Eq)]
@@ -73,6 +96,19 @@ pub struct Row {
     pub name: String,
     pub note: String,
     pub kind: RowKind,
+}
+
+impl Row {
+    pub fn short(&self) -> Option<&'static str> {
+        match self.kind {
+            RowKind::Native(_) | RowKind::Missing(_) => Native::from_name(&self.name)?.short(),
+            _ => None,
+        }
+    }
+}
+
+fn row_named<'a>(rows: &'a [Row], name: &str) -> Option<&'a Row> {
+    (rows.iter().find(|r| r.name == name)).or_else(|| rows.iter().find(|r| r.short() == Some(name)))
 }
 
 pub fn slash_rows(commands: &[SlashCommand], driver: Driver, who: &str) -> Vec<Row> {
@@ -104,7 +140,12 @@ pub fn slash_rows(commands: &[SlashCommand], driver: Driver, who: &str) -> Vec<R
             }
         }
     };
-    let mut rows = vec![native(Native::Clear), compact];
+    let mut rows = vec![
+        native(Native::Clear),
+        native(Native::Wipe),
+        native(Native::WipeNow),
+        compact,
+    ];
     let own = commands.iter().filter(|c| {
         Native::from_name(&c.name).is_none()
             && c.name != COMPACT
@@ -112,7 +153,13 @@ pub fn slash_rows(commands: &[SlashCommand], driver: Driver, who: &str) -> Vec<R
             && !c.terminal_only
     });
     rows.extend(own.map(|c| pass(&c.name, c.description.as_ref())));
-    rows.extend(Native::AFTER.map(native));
+    rows.extend(Native::AFTER.map(|n| match (n, driver) {
+        (Native::Terminal | Native::RemoteControl, Driver::Codex | Driver::Antigravity) => Row {
+            kind: RowKind::Missing(driver),
+            ..native(n)
+        },
+        _ => native(n),
+    }));
     let reported = commands
         .iter()
         .filter(|c| c.terminal_only && Native::from_name(&c.name).is_none())
@@ -133,6 +180,8 @@ pub fn slash_rows(commands: &[SlashCommand], driver: Driver, who: &str) -> Vec<R
 pub enum Kind {
     Slash,
     File,
+    Session,
+    Chat,
 }
 
 #[derive(Clone, Debug, PartialEq, Eq)]
@@ -176,6 +225,7 @@ pub struct Shown {
     pub row: Row,
     pub label: String,
     pub matched: Range<usize>,
+    pub by_short: bool,
 }
 
 pub fn rank(rows: &[Row], q: &str) -> Vec<Shown> {
@@ -184,7 +234,19 @@ pub fn rank(rows: &[Row], q: &str) -> Vec<Shown> {
         .iter()
         .filter(|r| !matches!(r.kind, RowKind::Missing(_)))
         .filter_map(|r| {
+            if r.short() == Some(&lq) {
+                let named = Shown {
+                    row: r.clone(),
+                    label: format!("/{}", r.name),
+                    matched: 0..0,
+                    by_short: true,
+                };
+                return Some((0, named));
+            }
             let at = r.name.to_ascii_lowercase().find(&lq)?;
+            if at > 0 && r.kind == RowKind::Native(Native::WipeNow) {
+                return None;
+            }
             let tier = match at {
                 0 if r.name.len() == lq.len() => 0,
                 0 => 1,
@@ -202,6 +264,7 @@ pub fn rank(rows: &[Row], q: &str) -> Vec<Shown> {
                     row: r.clone(),
                     label,
                     matched,
+                    by_short: false,
                 },
             ))
         })
@@ -227,7 +290,16 @@ fn without_words(name: &str, driver: Driver) -> String {
 
 pub const SEND_FIRST: &str = "send a message first: the chat starts with it";
 
+pub const COPIED: &str = "Copied. Paste it into a terminal.";
+
 pub const CLEAR: &str = "/clear";
+
+pub const WIPE: &str = "/wipe";
+
+pub const WIPE_NOW: &str = "/wipe-now";
+
+pub(super) const WIPE_NOW_TAKES_NO_WORDS: &str =
+    "/wipe-now erases only the chat it is typed in: send it without words behind it";
 
 pub const CLEAR_BUSY: &str = "a turn is running: stop it first, then /clear";
 
@@ -243,17 +315,24 @@ pub fn run(text: &str, rows: &[Row]) -> Run {
         return Run::Send;
     };
     let first = name.split_whitespace().next().unwrap_or_default();
-    match rows.iter().find(|r| r.name == first).map(|r| r.kind) {
-        Some(RowKind::Missing(driver)) => return Run::Explain(missing(first, driver)),
+    let row = row_named(rows, first);
+    let of_the_cli = row.is_none_or(|r| Native::from_name(&r.name).is_none());
+    match row.map(|r| r.kind) {
+        Some(RowKind::Missing(driver)) if name == first || of_the_cli => {
+            return Run::Explain(missing(first, driver));
+        }
         Some(RowKind::WithoutWords(driver)) if name != first => {
             return Run::Explain(without_words(first, driver));
+        }
+        Some(RowKind::Native(Native::WipeNow)) if name != first => {
+            return Run::Explain(WIPE_NOW_TAKES_NO_WORDS.into());
         }
         _ => {}
     }
     if name.is_empty() || !name.chars().all(name_char) {
         return Run::Send;
     }
-    match rows.iter().find(|r| r.name == name).map(|r| r.kind) {
+    match row_named(rows, name).map(|r| r.kind) {
         Some(RowKind::Native(n)) => Run::Native(n),
         Some(RowKind::TerminalOnly) => Run::Explain(not_supported(name)),
         _ => Run::Send,

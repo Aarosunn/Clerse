@@ -7,7 +7,9 @@ mod coming;
 mod command;
 mod lines;
 mod parser;
+mod phone;
 mod process;
+mod remote;
 mod session;
 mod talk;
 #[cfg(test)]

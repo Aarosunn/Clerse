@@ -1,6 +1,8 @@
 use super::super::attempts::attempts_on;
-use super::super::{DbResult, Store, is_hidden_db};
-use clerse_protocol::{Node, NodeId};
+use super::super::{
+    DbResult, NODE_SELECT, Snapshot, Store, agent_of, is_hidden_db, node_from_row, overlaid, repos,
+};
+use clerse_protocol::{Node, NodeId, ProjectId, Role};
 use rusqlite::{Connection, OptionalExtension};
 
 #[derive(Debug, Clone, Copy)]
@@ -97,7 +99,40 @@ pub(in crate::data::store) const WINDOW_DOWN: &str = concat!(
      SELECT id FROM line"
 );
 
-#[cfg(test)]
+const WINDOWS_BY_USE: &str = concat!(
+    "WITH RECURSIVE inside(above, stood, id, first, heads, stands, sent) AS (
+         SELECT NULL, 0, id, coalesce(resend_of, id), 1, NOT replaced, status <> 'draft'
+         FROM nodes WHERE parent_id IS NULL AND agent_id IS NULL AND deleted_at IS NULL
+         UNION ALL
+         SELECT iif(i.heads, i.first, i.above), i.stands AND (i.heads OR i.stood), n.id,
+                coalesce(n.resend_of, n.id), ",
+    marked!("coalesce(n.resend_of, n.id)"),
+    ", NOT n.replaced, n.status <> 'draft'
+         FROM inside i JOIN nodes n ON n.parent_id = i.id WHERE n.deleted_at IS NULL),
+     used(head, last, windows) AS (
+         SELECT iif(heads, first, above) AS head, max(id), count(*) OVER ()
+         FROM inside WHERE sent AND stands AND (heads OR stood)
+         GROUP BY head ORDER BY max(id) DESC LIMIT ?1)
+     SELECT h.id, h.project_id, h.content_json ->> '$.title', l.created_at,
+            message.content_json -> '$.repos', used.windows
+     FROM used JOIN nodes h ON h.id = used.head JOIN nodes l ON l.id = used.last
+         LEFT JOIN nodes message ON message.id = iif(l.role = 'user', l.id, l.parent_id)
+     ORDER BY used.last DESC"
+);
+
+pub(crate) struct UsedWindow {
+    pub head: NodeId,
+    pub project: ProjectId,
+    pub title: Option<String>,
+    pub used_at: i64,
+    pub repos: Option<Vec<String>>,
+}
+
+pub(crate) struct PageOf {
+    pub head: NodeId,
+    pub branched_off: Option<NodeId>,
+}
+
 const SHOWN_AT: &str = "SELECT COALESCE(
          (SELECT parent_node_id FROM agents WHERE id = nodes.agent_id), id) AS shown_at
      FROM nodes WHERE claude_session_id = ?1
@@ -192,7 +227,10 @@ pub(in crate::data::store) fn window_head(
 }
 
 pub(in crate::data::store) fn window_epoch(db: &Connection, head: NodeId) -> DbResult<u32> {
-    let line = window_line_ids(db, head)?;
+    epoch_of_line(db, head, &window_line_ids(db, head)?)
+}
+
+fn epoch_of_line(db: &Connection, head: NodeId, line: &[NodeId]) -> DbResult<u32> {
     let epoch_of = |id: Option<&NodeId>| -> DbResult<u32> {
         let epoch = "SELECT session_epoch FROM nodes WHERE id = ?1";
         Ok(db
@@ -221,7 +259,6 @@ pub(in crate::data::store) fn shown_in(db: &Connection, node: NodeId) -> DbResul
     Ok((epoch == window_epoch(db, head)?).then_some(head))
 }
 
-#[cfg(test)]
 pub(in crate::data::store) fn window_of_session(
     db: &Connection,
     session: &str,
@@ -233,6 +270,18 @@ pub(in crate::data::store) fn window_of_session(
         }
     }
     Ok(None)
+}
+
+fn branched_off(db: &Connection, first: NodeId, epoch: u32) -> DbResult<Option<NodeId>> {
+    let above = "SELECT above.id FROM nodes first JOIN nodes above ON above.id = first.parent_id
+        WHERE first.id = ?1 AND first.session_epoch = ?2 AND above.session_epoch = ?2";
+    let above = db
+        .query_row(above, (first, epoch), |r| r.get(0))
+        .optional()?;
+    match above {
+        Some(above) => shown_in(db, above),
+        None => Ok(None),
+    }
 }
 
 impl Store {
@@ -282,6 +331,68 @@ impl Store {
         (ids.into_iter())
             .filter_map(|id| self.get_node(id).transpose())
             .collect()
+    }
+
+    pub(crate) fn windows_by_use(&self, most: u32) -> DbResult<(u32, Vec<UsedWindow>)> {
+        let Snapshot { db, .. } = self.snapshot()?;
+        let (mut all, mut windows) = (0, vec![]);
+        let mut stmt = db.prepare(WINDOWS_BY_USE)?;
+        let mut rows = stmt.query([most])?;
+        while let Some(r) = rows.next()? {
+            let repos: Option<String> = r.get(4)?;
+            let repos = repos.map(|repos| serde_json::from_str(&repos)).transpose();
+            let unreadable = |e| {
+                let text = rusqlite::types::Type::Text;
+                rusqlite::Error::FromSqlConversionFailure(4, text, Box::new(e))
+            };
+            all = r.get(5)?;
+            windows.push(UsedWindow {
+                head: r.get(0)?,
+                project: r.get(1)?,
+                title: r.get(2)?,
+                used_at: r.get(3)?,
+                repos: repos.map_err(unreadable)?,
+            });
+        }
+        Ok((all, windows))
+    }
+
+    pub(crate) fn window_page(
+        &self,
+        node: NodeId,
+        before: Option<NodeId>,
+        mut goes_on: impl FnMut(Node, Option<Vec<String>>) -> bool,
+    ) -> DbResult<Option<PageOf>> {
+        let Snapshot { db, live, coming } = &self.snapshot()?;
+        if agent_of(db, node)?.is_some() || is_hidden_db(db, node)? {
+            return Ok(None);
+        }
+        let Some(head) = window_head(db, node)? else {
+            return Ok(None);
+        };
+        let mut read = db.prepare(&format!("{NODE_SELECT} WHERE id = ?1"))?;
+        let line = window_line_ids(db, head)?;
+        let epoch = epoch_of_line(db, head, &line)?;
+        let mut page = PageOf {
+            head,
+            branched_off: None,
+        };
+        let newest_first = line.iter().copied().rev();
+        for id in newest_first.filter(|id| before.is_none_or(|before| *id < before)) {
+            let node = overlaid(live, coming, read.query_row([id], node_from_row)?);
+            if node.content.session_epoch < epoch {
+                return Ok(Some(page));
+            }
+            let repos = match node.role {
+                Role::User => node.content.repos.clone(),
+                Role::Assistant | Role::Unknown => repos::asked_with(db, id)?,
+            };
+            if !goes_on(node, repos) {
+                return Ok(Some(page));
+            }
+        }
+        page.branched_off = branched_off(db, line[0], epoch)?;
+        Ok(Some(page))
     }
 
     pub(crate) fn window_epoch(&self, head: NodeId) -> DbResult<u32> {

@@ -3,9 +3,10 @@ use gpui::{Context, Pixels, Point, Window, point};
 use crate::app::chrome;
 use crate::app::workbench::{Workbench, glide_ms};
 use crate::canvas::camera::{self, Ease, Glide, zoom_snap};
-use crate::canvas::fit;
+use crate::canvas::fit::{self, FitZoom};
 use crate::canvas::paint::{Camera, GRID_PHASE, picture_zoom, quantize_zoom, size_f};
-use crate::canvas::scene::Rect;
+use crate::canvas::placement;
+use crate::canvas::scene::{Rect, WinId};
 use crate::canvas::select::drawn_rects;
 
 const ZOOM_REST_MS: u64 = 120;
@@ -20,7 +21,11 @@ impl Workbench {
     }
 
     pub(crate) fn drawn_camera(&self) -> Camera {
-        (self.last_canvas).map_or(self.camera, |c| self.camera.snapped(c))
+        let mut cam = self.camera;
+        let ((x, y), _) =
+            camera::gone_along(((cam.pan.x, cam.pan.y), cam.zoom), self.motion.view_lag());
+        cam.pan = point(x, y);
+        (self.last_canvas).map_or(cam, |c| cam.snapped(c))
     }
 
     pub(crate) fn selected_section(&self) -> Option<Rect> {
@@ -45,18 +50,65 @@ impl Workbench {
         Some(cam.visible(self.last_canvas?))
     }
 
-    pub(crate) fn go_along(&mut self, down: f32) {
+    pub(crate) fn soon_on_canvas(&self) -> Option<Rect> {
+        let (pan, zoom) = self.resting_camera();
+        let pan = point(pan.0, pan.1);
+        Some(Camera { pan, zoom }.visible(self.last_canvas?))
+    }
+
+    pub(crate) fn resting_camera(&self) -> ((f32, f32), f32) {
+        let t = self.target_camera();
+        (self.expanded).map_or(((t.pan.x, t.pan.y), t.zoom), |e| e.camera)
+    }
+
+    fn camera_is_stored(&self) -> bool {
+        let at = self.resting_camera();
+        let saved = self.live_ref().and_then(|l| l.model.saved_layout());
+        self.camera_by_places == Some(at)
+            || saved.is_some_and(|s| !placement::camera_moved(s.camera.as_ref(), at.0, at.1))
+    }
+
+    fn camera_moved_by_places(&mut self, was_stored: bool) {
+        self.camera_by_places = was_stored.then(|| self.resting_camera());
+    }
+
+    pub(crate) fn go_along(&mut self, by: (f32, f32)) {
         for s in [&mut self.left_slide, &mut self.side_view] {
-            s.iter_mut().for_each(|s| s.go_along(down));
+            s.iter_mut().for_each(|s| s.go_along(by));
         }
+        let stored = self.camera_is_stored();
         if let Some(e) = &mut self.expanded {
-            e.camera = camera::gone_along(e.camera, down);
-            return;
+            e.camera = camera::gone_along(e.camera, by);
+        } else {
+            self.shift_camera(by);
         }
-        let by = down * self.camera.zoom;
-        self.camera.pan.y -= by;
-        self.key_pan.goal.iter_mut().for_each(|(_, y)| *y -= by);
-        self.glide.iter_mut().for_each(|g| g.go_along(down));
+        self.camera_moved_by_places(stored);
+    }
+
+    fn shift_camera(&mut self, by: (f32, f32)) {
+        let zoom = self.camera.zoom;
+        let along = |pan| camera::gone_along((pan, zoom), by).0;
+        let (x, y) = along((self.camera.pan.x, self.camera.pan.y));
+        self.camera.pan = point(x, y);
+        self.key_pan.goal = self.key_pan.goal.map(along);
+        self.glide.iter_mut().for_each(|g| g.go_along(by));
+    }
+
+    pub(crate) fn camera_leaves_chat(&mut self) {
+        let lag = self.motion.let_go_of_view();
+        self.shift_camera(lag);
+    }
+
+    pub(crate) fn hand_takes_camera(&mut self) {
+        self.camera_leaves_chat();
+        self.leave_see_all();
+        (self.glide, self.camera_auto) = (None, false);
+    }
+
+    pub(crate) fn glide_along(&mut self, by: (f32, f32)) {
+        let t = self.target_camera();
+        let (pan, zoom) = camera::gone_along(((t.pan.x, t.pan.y), t.zoom), by);
+        self.glide_eased(pan, zoom, clerse_theme::motion::CAM_FIT.ms, Ease::Glide);
     }
 
     pub(crate) fn glide_to(&mut self, pan: (f32, f32), zoom: f32, ms: u64) {
@@ -80,27 +132,80 @@ impl Workbench {
     }
 
     pub(crate) fn fit_section(&mut self, c: Rect, cx: &mut Context<Self>) {
-        let Some((frame, keep)) = self.section_fit.take() else {
+        let Some(fit) = self.section_fit.take() else {
             return;
         };
         if !self.on_canvas() || self.scene.is_expanded() || self.win_hold.is_some() {
             return;
         }
+        let glide = (clerse_theme::motion::CAM_FIT.ms, Ease::Glide);
+        self.fit_frame(fit.frame, fit.zoom, glide, c, cx);
+    }
+
+    pub(crate) fn view_goes_to(&mut self, line: WinId) {
+        self.leave_see_all();
+        self.goes_to = Some(line);
+    }
+
+    fn workspace_still_opens(&self) -> bool {
+        self.live_ref().is_some_and(|l| {
+            let view_comes = l.model.opened_at_chat && !l.follow.restored();
+            l.model.nodes_of != l.model.project || view_comes
+        })
+    }
+
+    pub(crate) fn fit_chat_gone_to(&mut self, c: Rect, cx: &mut Context<Self>) {
+        if self.workspace_still_opens() {
+            return;
+        }
+        let Some(line) = self.goes_to.take() else {
+            return;
+        };
+        let win = self.live_ref().map_or(line, |l| l.win_of_line(line));
+        let there = self.scene.selected == Some(win) && !self.scene.is_expanded();
+        if let Some(frame) = self.selected_section().filter(|_| there) {
+            let glide = (clerse_theme::motion::CHAT_SWAP.ms, Ease::CubicInOut);
+            self.fit_frame(frame, FitZoom::KeepsReadable, glide, c, cx);
+        }
+    }
+
+    pub(crate) fn go_to_selected_if_hardly_seen(&mut self) {
+        let sel = self.scene.selected;
+        let chosen = (self.scene.windows.iter()).find(|w| Some(w.id) == sel);
+        if let (Some(w), Some(c)) = (chosen, self.last_canvas)
+            && placement::hardly_seen(self.at_home(w.section, w.rect), self.resting_camera(), c)
+        {
+            self.goes_to = sel;
+        }
+    }
+
+    fn fit_frame(
+        &mut self,
+        frame: Rect,
+        zoom: FitZoom,
+        (ms, ease): (u64, Ease),
+        c: Rect,
+        cx: &mut Context<Self>,
+    ) {
         let around = camera::chat_fit_box(frame);
-        let held = self.glide.map_or(self.camera.zoom, |g| g.to.1);
-        let new = self.new_chat_at.take() == Some(frame);
-        let (pan, zoom) = match self.live_mut() {
-            Some(l) if new => l.follow.start(frame, c, Some(held)),
-            _ if keep => camera::cam_fit_keep(around, c, held),
-            _ => camera::cam_fit(around, c),
+        let before = self.zoom_before_all();
+        let held = before.unwrap_or(self.glide.map_or(self.camera.zoom, |g| g.to.1));
+        let (pan, zoom) = match (zoom, self.live_mut()) {
+            (FitZoom::StartsChat, Some(l)) => l.follow.start(frame, c, Some(held)),
+            (FitZoom::ShowsAll, _) => camera::cam_fit(around, c),
+            _ if before.is_some() => camera::cam_fit_at(around, c, held),
+            _ => camera::cam_fit_keep(around, c, held),
         };
         let chosen = (self.scene.windows.iter()).find(|w| Some(w.id) == self.scene.selected);
         let pan = chosen.map_or(pan, |w| {
-            camera::show_chosen(w.rect, around, (pan, zoom), c, self.scene.minimap)
+            let home = self.at_home(w.section, w.rect);
+            let aside = self.at_rest(w.section, w.rect).x - home.x;
+            let pan = camera::show_chosen(home, around, (pan, zoom), c, self.scene.minimap);
+            camera::gone_along((pan, zoom), (aside, 0.)).0
         });
         let from = self.camera.zoom;
         let was = crate::popups::cam_of(self.target_camera());
-        self.glide_eased(pan, zoom, clerse_theme::motion::CAM_FIT.ms, Ease::Glide);
+        self.glide_eased(pan, zoom, ms, ease);
         self.hold_side_view(was);
         if self.glide.is_none() {
             self.rescale_scrolls(from, zoom, cx);
@@ -128,8 +233,7 @@ impl Workbench {
         if !self.on_canvas() {
             return;
         }
-        self.camera_auto = false;
-        self.glide = None;
+        self.hand_takes_camera();
         let from = self.camera.zoom;
         match self.last_canvas {
             Some(c) => self.camera.zoom_drawn_about(zoom, at, c),
@@ -164,6 +268,8 @@ impl Workbench {
         }
         let (w, h) = size_f(window.viewport_size());
         let c = chrome::canvas_rect(w, h);
+        self.camera_leaves_chat();
+        self.leave_see_all();
         let mut t = self.target_camera();
         let base = self.scene.zoom_percent as f32 / 100.;
         let zoom = if dir == 0. {
@@ -199,8 +305,7 @@ impl Workbench {
         let (w, h) = size_f(window.viewport_size());
         let c = chrome::canvas_rect(w, h);
         let pan = proj.pan_to(c, self.camera.zoom, (at.x.into(), at.y.into()));
-        self.glide = None;
-        self.camera_auto = false;
+        self.hand_takes_camera();
         self.camera.pan = point(pan.0, pan.1);
         cx.notify();
     }
@@ -213,8 +318,7 @@ impl Workbench {
         if !self.pans() {
             return;
         }
-        self.camera_auto = false;
-        self.glide = None;
+        self.hand_takes_camera();
         self.camera.pan_drawn(dx, dy);
         cx.notify();
     }
@@ -223,8 +327,7 @@ impl Workbench {
         if !self.pans() {
             return;
         }
-        self.camera_auto = false;
-        self.glide = None;
+        self.hand_takes_camera();
         self.key_pan
             .shift((self.camera.pan.x, self.camera.pan.y), (dx, dy));
         cx.notify();
@@ -272,11 +375,12 @@ impl Workbench {
         }
     }
 
-    pub(crate) fn fit_camera(&mut self, c: Rect, cx: &mut Context<Self>) {
+    pub(crate) fn fit_camera(&mut self, c: Rect, window: &Window, cx: &mut Context<Self>) {
         let fixture = self.live_ref().is_none();
         if self.last_canvas.is_none() && fixture {
             self.camera_auto = true;
         }
+        let stored = self.camera_is_stored();
         let (pan, zoom) = match self.last_canvas {
             Some(old) if old == c => {
                 self.last_canvas = Some(c);
@@ -289,9 +393,14 @@ impl Workbench {
                     e.camera = now;
                 }
                 self.last_canvas = Some(c);
+                self.camera_moved_by_places(stored);
                 return;
             }
             _ if self.camera_auto && fixture => fit::initial_camera(c),
+            Some(_) if self.sees_all() => {
+                let t = self.target_camera();
+                (self.all_in_view(c, window)).unwrap_or(((t.pan.x, t.pan.y), t.zoom))
+            }
             Some(old) => {
                 let t = self.target_camera();
                 self.camera_resized(((t.pan.x, t.pan.y), t.zoom), old, c)
@@ -308,6 +417,7 @@ impl Workbench {
             zoom,
         };
         self.last_canvas = Some(c);
+        self.camera_moved_by_places(stored);
     }
 
     fn camera_resized(

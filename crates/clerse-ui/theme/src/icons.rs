@@ -63,6 +63,7 @@ icons! {
     Maximize2 => "maximize-2",
     ArrowUp => "arrow-up",
     ArrowUpLeft => "arrow-up-left",
+    Pause => "pause",
     TriangleAlert => "triangle-alert",
     ArrowUpBold => "arrow-up-bold",
     FolderOpen => "folder-open",
@@ -83,7 +84,9 @@ icons! {
     ShellPrompt => "shell-prompt",
     TerminalWide => "terminal-wide",
     FolderClosed => "folder-closed",
+    Folders => "folders",
     Copy => "copy",
+    Phone => "phone",
     Wrench => "wrench",
     LoaderCircle => "loader-circle",
     SpinArc => "spin-arc",
@@ -126,6 +129,10 @@ icons! {
 
     ViewWindow => "view-window",
     ViewsWindow => "views-window",
+    Terminals => "terminals",
+
+    Bug => "bug",
+    TalkBubble => "talk-bubble",
 }
 
 impl AssetSource for Assets {

@@ -4,7 +4,7 @@ use crate::errors::{bad_request, internal, not_found};
 use crate::execution::catch_up::{Caught, catch_up};
 use crate::features::agents;
 use crate::features::attachments::checked;
-use crate::features::canvas_chats;
+use crate::features::canvas_chats::{self, WordsOf};
 use crate::features::links;
 use crate::features::mode;
 use crate::features::projects;
@@ -12,7 +12,7 @@ use crate::features::saved_prompts::{self, ReadPrompt, ToSend};
 use crate::{App, STOP_WAIT, TurnSlot};
 use clerse_protocol::{
     AttachmentInput, ErrorCode, Event, Node, NodeId, NodeStatus, PermissionMode, Project, Role,
-    RpcError, SavedPromptId, ShellId, TurnOptions, TurnStarted,
+    RpcError, SavedPromptId, ShellId, TurnOptions, TurnStarted, Writer,
 };
 use std::sync::Arc;
 
@@ -27,9 +27,11 @@ use checks::{check_effort, check_mode};
 pub(crate) use checks::{check_options, check_prompt};
 use launch::{in_task, launch, new_turn, run};
 use message::Written;
-pub(crate) use message::start_message_turn;
+pub(crate) use message::{
+    NOTE_OF_CLERSE, WHO_WROTE_IT, account_of_next, another_chat, not_the_user, start_message_turn,
+};
 pub(crate) use own::{AgentTask, start_agent_turn};
-pub(in crate::execution) use own::{NoPlace, OwnPlace, own_place, start_own_turn};
+pub(in crate::execution) use own::{NoPlace, OwnPlace, own_place, phone_place, start_own_turn};
 use plan::{DENY_NOTE, Plan, mode_now, one_time_notes, plan, task_list_of};
 pub(crate) use plan::{root_of, setting_str, task_list_id};
 use store::{Stored, store};
@@ -52,7 +54,8 @@ const DEFAULT_AGENTS_IN_ALL: u64 = 10;
 /// Whatever the chat's own mode is (ADR 0031).
 pub(crate) const AGENT_MODE: PermissionMode = PermissionMode::Auto;
 
-const AGENT_NOTE: &str = "You were started by another chat. Your last message is returned to it.";
+const AGENT_NOTE: &str = "You were started by another chat and go on also when its reply is over. \
+     It fetches your last message.";
 
 #[derive(Clone, Copy, Debug, PartialEq)]
 pub(crate) struct AgentLimits {
@@ -287,6 +290,18 @@ struct Request {
     goes_on: bool,
 }
 
+impl Request {
+    fn words_of(&self) -> WordsOf {
+        match &self.words {
+            Words::Message(_, written) if written.by.writer != Writer::Owner => WordsOf::Another,
+            _ if self.shell.is_some() => WordsOf::Shell,
+            Words::Send(_) | Words::Saved(..) | Words::Resend(_) | Words::Message(..) => {
+                WordsOf::User
+            }
+        }
+    }
+}
+
 fn begin_turn(app: &Arc<App>, mut asked: Request) -> Result<TurnStarted, RpcError> {
     let (mut place, wrong) = find(app, &asked)?;
     let folders = match &wrong {
@@ -301,7 +316,7 @@ fn begin_turn(app: &Arc<App>, mut asked: Request) -> Result<TurnStarted, RpcErro
     }
     let (slot, epoch) = claim(app, &mut place, wrong)?;
     let mut plan = plan(app, &place, epoch, &asked, folders?)?;
-    canvas_chats::turn_starts(app, place.root, asked.shell.is_some())?;
+    canvas_chats::turn_starts(app, place.root, asked.words_of())?;
     if place.goes_on_in_its_window()
         && let Some((end, caught)) = catch_up(app, &place.project, &place.target)
     {

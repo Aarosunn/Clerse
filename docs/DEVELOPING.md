@@ -10,6 +10,8 @@ cargo build && .target/debug/clerse    # or: just run
 
 `cargo run -p clerse-ui` alone does not build the daemon.
 
+`cargo build` also builds the terminal engine, which needs Zig 0.17.x or a ready library: [without Zig](#without-zig).
+
 ## Without spending quota
 
 Stand-in CLIs replay recorded or scripted output: `clerse-fake-claude`, `clerse-fake-codex` and `clerse-fake-acp`. The normal tests use only these.
@@ -30,6 +32,30 @@ These variables only reach a daemon that the window starts. If one is already ru
 - `just perf <out.json>` and `just gate`: measuring, and a check that drawing does not cost more work than before.
 
 `dev/scripts/real/` runs the real CLI and spends quota. Read [`CLAUDE.md`](../CLAUDE.md) (Hard rules) first.
+
+## Which Linux systems
+
+A program starts only where glibc is at least as new as the one it needs, and where its libraries are. The oldest system we aim at is Ubuntu 22.04, with glibc 2.35. After a release build:
+
+```sh
+dev/packaging/needs.sh --at-most 2.35 .target/release/clerse .target/release/clerse-daemon
+```
+
+It says for each program which glibc it needs. It exits with 1 when that is newer than 2.35 or when the program links a library that the script does not list, and with 2 when it cannot check. A build on a system with a newer glibc may well be refused. A release build in an Ubuntu 24.04 container passed in December 2026. On a system with a glibc older than 2.39 such a build starts with a warning of the loader on stderr (`weak version 'GLIBC_2.39' not found`) and runs.
+
+The list is `ALLOWED_LIBS` in the script. The app also loads `libvulkan.so.1` and `libwayland-client.so.0` while it runs, so the script does not see these two. The packages for the list and for them, on x86_64, as the package managers named them in December 2026:
+
+| Libraries | Debian 13, Ubuntu 24.04 | Fedora 45 | openSUSE Tumbleweed |
+|---|---|---|---|
+| `libc.so.6`, `libm.so.6`, `ld-linux-x86-64.so.2` | `libc6` | `glibc` | `glibc` |
+| `libgcc_s.so.1` | `libgcc-s1` | `libgcc` | `libgcc_s1` |
+| `libxcb.so.1` | `libxcb1` | `libxcb` | `libxcb1` |
+| `libxkbcommon.so.0` | `libxkbcommon0` | `libxkbcommon` | `libxkbcommon0` |
+| `libxkbcommon-x11.so.0` | `libxkbcommon-x11-0` | `libxkbcommon-x11` | `libxkbcommon-x11-0` |
+| `libvulkan.so.1` | `libvulkan1` | `vulkan-loader` | `libvulkan1` |
+| `libwayland-client.so.0` | `libwayland-client0` | `libwayland-client` | `libwayland-client0` |
+
+The window also needs a Vulkan driver for the graphics chip, which this table does not cover.
 
 ## How the CLIs are run
 
@@ -56,6 +82,57 @@ On 25 Dec 2026 a test of new drawing code hung the laptop's Intel chip, and the 
 
 `dev/scripts/test/gpu-guard.sh` checks all this without a chip. Not guarded: `tools/observe.sh` and `just run`, which open the app on your own desktop.
 
+## The words about commands
+
+`derive/command_words.rs` in `crates/clerse-ui` tells in one line what a part of a shell command does, without a network. The open row of a command and a permission card show it when the pointer rests on a part (`derive/command_parts.rs`).
+
+- Our own words are in `command_words/own.txt`, for the basic Unix commands and for gaps in the other list. Each flag was checked against its manual on Linux, except the two of `kubectl apply`. One that means something else on macOS is left out. A command that stands there without a `+` is told from there alone.
+- All others come from Fig's list (MIT, `theme/assets/commands.LICENSE`), packed into `theme/assets/commands.bin` by `dev/scripts/tools/pack-commands.py`.
+- Both are written alike: `names: text`, one space deeper for what belongs to the line above. `-n=` needs a value, `-i~` may have one attached, `-#` is a number, `'x` is a letter without a dash in the first word (`tar xzf`), and `i >install` has all that `install` has. What stands below `+git` in `own.txt` goes before Fig's words and does not replace the rest.
+- Fig does not say which flags have a value. `command_words/values.rs` does, for the commands whose flags people write in one (`-am`) or that start another program (`docker run`). It must name every letter with a value: `-XPOST` would be read as five flags otherwise.
+- What neither knows stays unsaid, and so do the words of a program that another one starts: the `-l` in `docker run image ls -l`.
+
+## The terminal engine
+
+`crates/clerse-term` links `libghostty-vt` 1.1.0, a C library written in Zig. `cargo build` and `just check` at the root build it too. It needs `curl` and `tar`, and either [Zig](https://ziglang.org/download/) 0.17.x in `PATH` or a ready library.
+
+### Without Zig
+
+On x86_64 Linux with glibc, load the ready library from our release, unpack it (`zstd`), and name it in `CLERSE_VT_LIBRARY` for every later `cargo` command, best in your shell's profile:
+
+```sh
+curl -LsSf https://github.com/Aarosunn/Clerse/releases/download/terminal-engine-b5ca2ad0f45c/libghostty-vt-x86_64-linux-gnu-b5ca2ad0f45c.a.zst | zstd -d -o ~/libghostty-vt.a
+export CLERSE_VT_LIBRARY=~/libghostty-vt.a
+```
+
+GitHub's machines do the same in `dev/scripts/ci/tools.sh`. On any other machine install Zig: `clerse-ui` links the engine. `cargo build -p clerse-daemon` needs neither.
+
+### How it is built
+
+- The first build fetches two archives (10 MB), compares them with the checksums in `build.rs`, and then compiles for a long time: Zig builds its own build program first. Later builds, of other profiles too, take the finished library and need neither Zig nor a network.
+- All of it lies in `ghostty-vt-<version>-<sum>/` of cargo's target folder, about 550 MB, most of it Zig's caches; `cargo clean` removes it. The sum is made from the checksums and the build options, so a change of either starts a new folder.
+- A machine need not build it: when `CLERSE_VT_LIBRARY` holds the absolute path of a ready `libghostty-vt.a`, `build.rs` takes that file and starts no Zig. It still fetches the source archive, for the headers. It is taken for x86_64 Linux with glibc only, and only with the sha256 `READY_SHA256` in `build.rs`; anything else stops the build.
+- That sha256 belongs to one file, not to the recipe: two builds of the same source can give different bytes. To make a new one, build without the variable in an empty target folder whose path may be public (the library holds it), run `dev/scripts/tools/pack-terminal-engine.sh <target>/ghostty-vt-*/libghostty-vt.a <folder>`, put the "sha256 unpacked" it prints into `READY_SHA256`, and attach that very file to a pre-release `terminal-engine-<first 12 letters of that sha256>`. Those 12 letters and the "sha256 packed" go into `dev/scripts/ci/tools.sh` and `crates/clerse-protocol/tests/ci_zig.rs`, the 12 letters also into the address above.
+- The ready library calls `arc4random_buf`, which glibc has only since 2.36. `crates/clerse-term/src/random.rs` provides that function, so that glibc 2.35 is enough. Build the next ready library with the Zig option `-Dtarget=x86_64-linux-gnu.2.35`; that file can then go.
+- A new version: change `VERSION` and both checksums in `build.rs`, make a new ready library (a change of the build options needs one too), then run the tests: `tests/header.rs` compares every number, size and offset in `src/engine.rs` with the new headers. The functions declared at its end nobody compares: read them yourself.
+- Licences: `libghostty-vt` is MIT. Compiled into it are simdutf 9.0.0 (Apache-2.0 or MIT), Highway 1.2.0 (Apache-2.0 or BSD-3-Clause), uucode 0.2.0 (MIT and Unicode-3.0), Wuffs 0.4.0-alpha.10 (Apache-2.0 or MIT) and translate_c 2.0.0 (MIT). The list is `deps/libghostty-vt-third-party.json` in its source.
+
+## The shells of the terminal
+
+`crates/clerse-shells` runs one shell in a pseudo terminal (pty) of its own. `open` gives a `Shell` (write, resize, close, `is_busy`) and an `Output`, whose `next` gives the bytes, then the end of the shell once, then nothing. It needs a tokio runtime, and Linux 5.11: it finds a session in `/proc` and hears the end of a process through its pidfd. On other systems the crate is empty.
+
+`Kept` holds the last bytes a shell showed, up to a limit, each with its number and the size it was shown at, so a window that opens later can have them (`src/shown.rs`). Nothing feeds it yet.
+
+- **The environment is all of what is given.** Nothing is inherited, no ignored or blocked signal either, and no open descriptor but the terminal, also none that we were started with ourselves (`close_range`, which gives the Linux version above).
+- **The end is that of the shell's process**, not of the terminal: a background program can hold the terminal longer, and a shell can close it and open `/dev/tty` again. So we hold the shell's side open too, and a read that fails with `EIO` only comes after a `vhangup` (`login` makes one). After the end, `next` still gives what the system held, 64 KB at most: Linux holds less (`drivers/tty/pty.c`, `n_tty.c`), and a background program that prints on and on cannot put the end off.
+- **`next` can be dropped while it waits** and loses nothing. A `write` that is dropped may have typed a part. After the shell's end, `write` fails with `BrokenPipe`.
+- **The shell is reaped only when both `Shell` and `Output` are dropped.** Its process number names the session, and until then the system gives it to nobody else, so `close` reaches nothing foreign. If the shell still runs then, it is killed; only `close` also ends what runs in it.
+- **`close` cannot signal a program of another user**, such as `sudo`. When the shell ends, the system hangs up what has the foreground. What still runs after the 3 s makes `close` fail.
+- **Where `/proc` hides processes** (`hidepid`, a security module), sessions are still found, because `getsid` tells them and not a file. A program in the background whose state may not be read counts as stopped, so `is_busy` says yes. With `hidepid=2` the system does not even list a program of another user, or one that lets nobody look into it: `close` then does not wait for it. The shell itself is always waited for.
+- Only `src/pty.rs` holds unsafe code. Between fork and exec it makes only system calls and what signal-safety(7) allows.
+
+`cargo nextest run -p clerse-shells` takes about 4 s: one test waits for the 3 s after which `close` kills.
+
 ## Repository layout
 
 | Path | What it is |
@@ -65,6 +142,8 @@ On 25 Dec 2026 a test of new drawing code hung the laptop's Intel chip, and the 
 | `crates/clerse-genui` | The figures an agent draws in a reply: reads the text of a `ui` block, lays it out, forms it and paints it. Knows neither the daemon nor the app; tried out in `dev/genui`. In the app: `crates/clerse-ui/src/figures/` puts them in the place of their code blocks. |
 | `crates/clerse-ui` | The window (GPUI, program `clerse`), one folder per feature. State logic is kept apart from drawing so that it can be unit tested. |
 | `crates/clerse-math` | Math that is typed and drawn inside a text: what a key changes, reading and writing LaTeX, and where each sign and the cursor go. In an open bracket of a formula every key belongs to the formula, words too, until the bracket is closed or a new line, a backtick or a dollar ends it; the switch gives the typed text back. Between two dollar signs, as in code, no formula begins: a formula there turns back into the letters that were typed. It knows no window and no app; it holds the font STIX Two Math. |
+| `crates/clerse-shells` | One shell in a pseudo terminal of its own: open, type, read, resize, close, hear its end, ask whether something runs in it. Raw bytes only; it knows neither the daemon nor the app. Nothing uses it yet; see [The shells of the terminal](#the-shells-of-the-terminal). The design is [TERMINAL.md](spec/TERMINAL.md). |
+| `crates/clerse-term` | The terminal engine: takes the bytes a shell prints and gives the rows of the screen, which of them changed, the history, the last command with its output, the selected text, what a chat takes of it all, the answers for the program, and the bytes it gets for keys, pastes, the mouse and focus, with Ghostty's `libghostty-vt`. In the app `crates/clerse-ui/src/terminal/` turns its cells into rows to draw, and `TerminalCardView` there is one card with keys, mouse and pastes; only the fixture `terminal-card` opens it yet. See [The terminal engine](#the-terminal-engine). |
 | `crates/clerse-ui/theme` | Design tokens, bundled Geist fonts, components, shape painters. Formulas in replies: before Markdown reads the text, `src/markdown/formulas.rs` of `clerse-ui` puts a heading of the same length in the place of each one, and `reply_formula.rs` here draws them with RaTeX. |
 | `crates/vendor/gpui-0.3` | What the app is built with: gpui 0.3.0, its Linux part, its renderer over wgpu, and wgpu-hal, with our patches (`CLERSE.md` there; state: `docs/status/gpui-0.3.md`). |
 | `crates/vendor/{gpui,taffy,blade-graphics}` | Not used any more, kept as the way back: gpui 0.2.2, its layout engine taffy 0.9.0 and what it draws through, blade-graphics 0.7.1, with a few patches, listed in the `CLERSE.md` of each. |

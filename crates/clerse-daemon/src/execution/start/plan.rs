@@ -1,6 +1,6 @@
 use super::{Place, Request, Words, check_effort, check_mode, check_model, check_prompt};
 use crate::data::store::{Step, Taken};
-use crate::drivers::{Folders, GoesOn, Origin, Purpose, Setup};
+use crate::drivers::{Folders, GoesOn, Origin, PromptText, Purpose, Setup};
 use crate::errors::{bad_request, internal, not_found};
 use crate::execution::catch_up::Caught;
 use crate::execution::history::{Replay, Retry, Told, other_agents_last, was_cut_short};
@@ -178,8 +178,12 @@ pub(super) fn plan(
     } = place;
     let (prompt, options) = match &asked.words {
         Words::Resend(edited) => {
-            let prompt = (edited.clone()).unwrap_or_else(|| target.content.text.clone());
-            check_prompt(&prompt)?;
+            let stored = &target.content;
+            let prompt = (edited.clone()).unwrap_or_else(|| stored.text.clone());
+            let only_files = stored.text.trim().is_empty() && !stored.attachments.is_empty();
+            if edited.is_some() || !only_files {
+                check_prompt(&prompt)?;
+            }
             let options = match asked.options == TurnOptions::default() {
                 true => TurnOptions {
                     account_id: Some(target.account_id),
@@ -207,7 +211,7 @@ pub(super) fn plan(
     let account = options.account_id.unwrap_or(target.account_id);
     let mode = mode_now(app, place, asked, account)?;
     let by = written_by(place, asked);
-    let typed = never_a_command_of_another(by, &prompt);
+    let text = text_for_the_cli(place, asked, &prompt);
     let shell = told_shell(place, asked);
     let task_list = task_list_after(app, &place.chain, target.id, epoch, account)?;
     let cli = accounts::cli(app, account)?;
@@ -216,7 +220,7 @@ pub(super) fn plan(
         true => !target.content.attachments.is_empty(),
         false => !asked.attachments.is_empty(),
     };
-    if let Some(why) = drivers::no_command(cli.driver, &typed, attached) {
+    if let Some(why) = drivers::no_command(cli.driver, &text.whole(), attached) {
         return Err(bad_request(why));
     }
     let works_in = folders.works_in.named().to_owned();
@@ -242,7 +246,6 @@ pub(super) fn plan(
         .flatten();
     let point = tip.as_ref().map(|tip| app.store.resume_point(tip.id));
     let point = point.transpose().map_err(internal)?.flatten();
-    let is_from_the_terminal = point.is_some();
     let session = history.session(tip.as_ref(), point.is_some());
     let cost_base = match &session {
         Some(_) if place.caught.is_some_and(Caught::hides_the_total) => None,
@@ -258,7 +261,7 @@ pub(super) fn plan(
         _ => Origin::New,
     };
     let resumes = origin.session().is_some();
-    let retry = resumes.then(|| history.again(&typed)).flatten();
+    let retry = resumes.then(|| history.again(text.clone())).flatten();
     // An idle process that wrote the parent is written to (ADR 0009).
     let stopped = tip.as_ref().filter(|n| {
         n.account_id == account && n.content.end == Some(EndReason::Cancelled) && has_begun(n)
@@ -271,13 +274,13 @@ pub(super) fn plan(
             .then_some(Reuse { tip, stopped: None }),
         (Some(tip), Some(_)) => Some(Reuse {
             tip,
-            stopped: Some(typed.clone()),
+            stopped: Some(text.clone()),
         }),
         (None, _) => None,
     };
 
     let own_views = || asked.attachments.iter().filter_map(|a| a.view);
-    let takes_attachments = drivers::takes_attachments(cli.driver, &typed);
+    let takes_attachments = drivers::takes_attachments(cli.driver, &text.whole());
     let mut linked = if place.resend || !takes_attachments {
         vec![]
     } else {
@@ -308,18 +311,18 @@ pub(super) fn plan(
     }
 
     let unfinished = tip.filter(|n| {
-        was_cut_short(n) && n.content.session_cost_usd.is_none() && !is_from_the_terminal
+        was_cut_short(n) && n.content.session_cost_usd.is_none() && !n.content.from_session_file
     });
     let told = if let (true, Some(reply)) = (resumes, unfinished) {
-        Told::just(&history.cut_off(reply.id, &typed)?)
+        Told::just(history.cut_off(reply.id, text)?)
     } else if resumes {
-        Told::just(&typed)
+        Told::just(text)
     } else {
         let own = target.content.attachments.iter().filter(|_| place.resend);
         let own = own.filter_map(|a| a.view_id);
         let along = linked.iter().map(|(v, _)| *v).chain(own).chain(own_views());
         let along = along.collect();
-        history.along(along).afresh(&typed)?
+        history.along(along).afresh(text)?
     };
 
     let setup = Setup {
@@ -407,10 +410,13 @@ fn told_shell(place: &Place, asked: &Request) -> Option<ShellId> {
     }
 }
 
-fn never_a_command_of_another(by: Option<WrittenBy>, text: &str) -> String {
-    match by {
-        None => text.to_owned(),
-        Some(_) => format!("This message is not from the user:\n\n{text}"),
+fn text_for_the_cli(place: &Place, asked: &Request, prompt: &str) -> PromptText {
+    let edited = matches!(asked.words, Words::Resend(Some(_)));
+    let report = told_shell(place, asked).is_some() && !edited;
+    match written_by(place, asked) {
+        Some(_) => PromptText::foreign(format!("This message is not from the user:\n\n{prompt}")),
+        None if report => PromptText::foreign(prompt),
+        None => PromptText::own(prompt),
     }
 }
 

@@ -9,9 +9,9 @@ use gpui::{
     px,
 };
 
-use crate::canvas::camera::{ZOOM_MAX, ZOOM_MIN};
+use crate::canvas::camera::{ALL_ZOOM_MIN, ZOOM_MAX, zoom_by_hand};
 use crate::canvas::room::Beside;
-use crate::canvas::scene::{Rect, Scene, SectionId, WinId};
+use crate::canvas::scene::{Rect, Scene, Section, SectionId, WinId};
 use crate::chat::stream::Lit;
 use crate::chat::window::ThreadWindow;
 
@@ -27,7 +27,7 @@ pub fn quantize_rem(rem_px: f32) -> f32 {
     const PCT_PX: f32 = 16. / 100.;
     let pct = (rem_px / PCT_PX)
         .round()
-        .clamp(ZOOM_MIN * 100., ZOOM_MAX * 100.);
+        .clamp(ALL_ZOOM_MIN * 100., ZOOM_MAX * 100.);
     pct * PCT_PX
 }
 
@@ -43,7 +43,9 @@ pub fn nested_zoom(scale: f32) -> f32 {
 
 impl Camera {
     pub fn zoom_about(&mut self, zoom: f32, at: Point<f32>) -> f32 {
-        let zoom = zoom.clamp(ZOOM_MIN, ZOOM_MAX);
+        self.scale_about(zoom_by_hand(self.zoom, zoom), at)
+    }
+    fn scale_about(&mut self, zoom: f32, at: Point<f32>) -> f32 {
         let ratio = zoom / self.zoom;
         let pan = self.pan;
         self.pan = point(at.x - (at.x - pan.x) * ratio, at.y - (at.y - pan.y) * ratio);
@@ -65,7 +67,7 @@ impl Camera {
         let zoom = quantize_zoom(self.zoom);
         let mut cam = self;
         if (zoom - self.zoom).abs() >= 1e-6 {
-            cam.zoom_about(zoom, centre(screen));
+            cam.scale_about(zoom, centre(screen));
         }
         cam
     }
@@ -102,7 +104,7 @@ pub fn intersects(a: Rect, b: Rect) -> bool {
     a.x < b.x + b.w && b.x < a.x + a.w && a.y < b.y + b.h && b.y < a.y + a.h
 }
 
-pub fn section_reach(s: &crate::canvas::scene::Section, rect: Rect) -> Rect {
+pub fn section_reach(s: &Section, rect: Rect) -> Rect {
     let pad = |r: Rect| Rect {
         x: r.x - 20.,
         y: r.y - 60.,
@@ -233,6 +235,10 @@ pub struct World<'a> {
     pub rects: &'a [(WinId, Rect)],
     pub look: &'a HashMap<WinId, crate::canvas::motion::Look>,
     pub frames: &'a HashMap<SectionId, Rect>,
+    pub fades: &'a HashMap<SectionId, f32>,
+    pub leaving: &'a [Section],
+    pub front: Option<SectionId>,
+    pub loose: &'a HashMap<WinId, SectionId>,
     pub tiles: &'a HashMap<crate::canvas::motion::Key, (Rect, f32)>,
     pub flying: &'a [crate::canvas::motion::Flying],
     pub screen: Rect,
@@ -292,8 +298,13 @@ fn placed<S: Styled>(s: S, r: Rect) -> S {
 }
 
 fn window_view<V: gpui::Render>(e: &Entity<V>) -> AnyElement {
-    let whole = StyleRefinement::default().size_full();
-    AnyView::from(e.clone()).cached(whole).into_any_element()
+    kept_view(e, StyleRefinement::default().size_full())
+}
+
+fn kept_view<V: gpui::Render>(e: &Entity<V>, there: StyleRefinement) -> AnyElement {
+    let drawn = AnyView::from(e.clone()).cached(there).into_any_element();
+    let view = e.entity_id();
+    ui::NotesPlace { view, drawn }.into_any_element()
 }
 
 fn drawn_window<V: gpui::Render>(
@@ -302,8 +313,7 @@ fn drawn_window<V: gpui::Render>(
     e: &Entity<V>,
 ) -> AnyElement {
     if look.opacity >= 1. && look.full.is_none() && look.clip.is_none() {
-        let there = placed(StyleRefinement::default(), r);
-        return AnyView::from(e.clone()).cached(there).into_any_element();
+        return kept_view(e, placed(StyleRefinement::default(), r));
     }
     let view = window_view(e);
     let win = at(r).when(look.opacity < 1., |d| d.opacity(look.opacity));
@@ -401,6 +411,10 @@ pub fn canvas(world: World, camera: Camera, cx: &App) -> AnyElement {
         rects,
         look,
         frames,
+        fades,
+        leaving,
+        front,
+        loose,
         tiles,
         flying,
         screen,
@@ -437,7 +451,7 @@ pub fn canvas(world: World, camera: Camera, cx: &App) -> AnyElement {
         let id = (picked.filter(|w| w.section == Some(s))).map_or(chat as WinId, |w| w.id);
         shown_agent(windows, id, cx)
     };
-    let title_of = |s: &crate::canvas::scene::Section, chat| -> gpui::SharedString {
+    let title_of = |s: &Section, chat| -> gpui::SharedString {
         (held_titles.get(&chat).cloned()).unwrap_or_else(|| s.label.clone())
     };
     let typed = (views.section_field.as_ref())
@@ -448,35 +462,41 @@ pub fn canvas(world: World, camera: Camera, cx: &App) -> AnyElement {
         };
         beside.iter().filter(own)
     };
-    let sections = (scene.sections.iter())
-        .filter(|s| {
-            let rect = frames.get(&s.id).copied().unwrap_or(s.rect);
-            let renamed = (s.tiled.as_ref()).is_some_and(|t| renamed_in == Some(t.chat as WinId));
-            let reach = section_reach(s, rect);
-            let reach = match beside_of(s.id).next() {
-                Some(_) => Rect {
-                    x: reach.x - LEFT_POPUP_W,
-                    w: reach.w + LEFT_POPUP_W,
-                    ..reach
-                },
-                None => reach,
-            };
-            renamed || intersects(reach, visible)
-        })
+    let in_view = |s: &&Section| {
+        let rect = frames.get(&s.id).copied().unwrap_or(s.rect);
+        let renamed = (s.tiled.as_ref()).is_some_and(|t| renamed_in == Some(t.chat as WinId));
+        let reach = section_reach(s, rect);
+        let reach = match beside_of(s.id).next() {
+            Some(_) => Rect {
+                x: reach.x - LEFT_POPUP_W,
+                w: reach.w + LEFT_POPUP_W,
+                ..reach
+            },
+            None => reach,
+        };
+        renamed || intersects(reach, visible)
+    };
+    let is_front = |s: &&Section| Some(s.id) == front;
+    let in_front = scene.sections.iter().find(is_front).filter(in_view);
+    let sections = (leaving.iter().chain(&scene.sections))
+        .filter(|s| !is_front(s) && in_view(s))
+        .chain(in_front)
         .map(|s| match &s.tiled {
             Some(t) => {
                 let rect = frames.get(&s.id).copied().unwrap_or(s.rect);
                 let chat = t.chat;
                 let accent = !dim(s.id);
+                let text = scene.text_shown(Some(s.id), camera.zoom);
                 at(rect)
                     .debug_selector(move || crate::app::ui_map::section_mark(chat))
-                    .opacity(stage)
+                    .opacity(stage * fades.get(&s.id).copied().unwrap_or(1.))
                     .child(
                         ui::section_frame(title_of(s, chat), t.state, (rect.w, rect.h))
                             .id(("section", s.id as u64))
                             .agent(agent_of(s.id, chat))
                             .dim(!accent)
                             .pinned(t.pinned)
+                            .title_shown(text)
                             .outside(
                                 (beside_of(s.id))
                                     .map(|b| b.outside.clone().seen_from((rect.x, rect.y)))
@@ -501,16 +521,20 @@ pub fn canvas(world: World, camera: Camera, cx: &App) -> AnyElement {
                             })
                             .map(|v| {
                                 let key = crate::canvas::motion::place(v);
-                                let tile = tiles.get(&key).copied().unwrap_or((v.tile(), 1.));
+                                let (r, shown) = tiles.get(&key).copied().unwrap_or((v.tile(), 1.));
+                                let tile = (r, shown * text);
                                 crate::views::window::element(v, tile, rect, accent, &mut views)
                             }),
                     )
-                    .children(crate::views::window::symbols(
-                        &t.symbols,
-                        (rect.w, rect.h),
-                        accent,
-                        &views.on,
-                    ))
+                    .children(
+                        crate::views::window::symbols(
+                            &t.symbols,
+                            (rect.w, rect.h),
+                            accent,
+                            &views.on,
+                        )
+                        .map(|s| s.opacity(text)),
+                    )
                     .into_any_element()
             }
             None => {
@@ -598,14 +622,19 @@ pub fn canvas(world: World, camera: Camera, cx: &App) -> AnyElement {
                 .into_any_element()
         })
         .collect();
-    let in_section = |id: WinId| (scene.windows.iter()).any(|w| w.id == id && w.section.is_some());
-    let (tiled, loose): (Vec<_>, Vec<_>) = (rects.iter()).partition(|(id, _)| in_section(*id));
-    let wins = |of: Vec<&(WinId, Rect)>| -> Vec<AnyElement> {
-        of.into_iter()
+    let section_of = |id: WinId| scene.windows.iter().find(|w| w.id == id)?.section;
+    let is_behind = |id: WinId| {
+        let own = section_of(id).or(loose.get(&id).copied());
+        front.is_some() && own.is_some() && own != front
+    };
+    let wins = |behind: bool, tiled: bool| -> Vec<AnyElement> {
+        (rects.iter())
+            .filter(|(id, _)| (is_behind(*id), section_of(*id).is_some()) == (behind, tiled))
             .filter(|(id, r)| (renamed_in == Some(*id) || intersects(*r, visible)) && !lifted(*id))
             .filter_map(|(id, r)| {
                 windows.get(id).map(|e| {
-                    let look = look.get(id).copied().unwrap_or_default();
+                    let mut look = look.get(id).copied().unwrap_or_default();
+                    look.opacity *= scene.text_shown(section_of(*id), camera.zoom);
                     drawn_window(*r, look, e)
                 })
             })
@@ -638,8 +667,10 @@ pub fn canvas(world: World, camera: Camera, cx: &App) -> AnyElement {
                 .size_full(),
             )
     });
-    let sections: Vec<_> = sections.collect();
-    let (tiled, loose) = (wins(tiled), wins(loose));
+    let mut sections: Vec<_> = sections.collect();
+    let front_section = in_front.and_then(|_| sections.pop());
+    let behind = [true, false].map(|tiled| wins(true, tiled));
+    let [tiled, loose] = [true, false].map(|tiled| wins(false, tiled));
     let mark = mark.map(|(r, o)| at(r).opacity(o).child(ui::landing_box()));
     let hand = hand.map(|h| in_hand(h, camera.zoom, windows, &mut views));
     let world = div()
@@ -649,6 +680,8 @@ pub fn canvas(world: World, camera: Camera, cx: &App) -> AnyElement {
         .size_full()
         .children(sections)
         .children(flying)
+        .children(behind.into_iter().flatten())
+        .children(front_section)
         .children(tiled)
         .children(grips)
         .children(loose)
@@ -684,7 +717,6 @@ pub fn size_f(s: Size<Pixels>) -> (f32, f32) {
 #[cfg(test)]
 mod tests {
     use super::*;
-    use crate::canvas::scene::Section;
 
     fn rect(x: f32, y: f32, w: f32, h: f32) -> Rect {
         Rect { x, y, w, h }
@@ -756,15 +788,15 @@ mod tests {
     fn quantized_rem_and_zoom_are_strictly_bounded_and_exact_on_snap_stops() {
         let mut distinct = std::collections::HashSet::new();
         for i in 0..=20000 {
-            let z = 0.1 + (i as f32) * 0.00015;
+            let z = 0.05 + (i as f32) * 0.00015;
             let r = quantize_rem(z * 16.0);
             distinct.insert(r.to_bits());
-            assert!((ZOOM_MIN * 16.0 - 1e-4..=ZOOM_MAX * 16.0 + 1e-4).contains(&r));
+            assert!((ALL_ZOOM_MIN * 16.0 - 1e-4..=ZOOM_MAX * 16.0 + 1e-4).contains(&r));
         }
-        assert_eq!(distinct.len(), 181, "finite glyph-cache zoom buckets");
+        assert_eq!(distinct.len(), 191, "finite glyph-cache zoom buckets");
         let step = quantize_zoom(0.876) - quantize_zoom(0.866);
         assert!((step - 0.01).abs() < 1e-5, "one percent apart: {step}");
-        for pct in 20..=200 {
+        for pct in 10..=200 {
             let z = pct as f32 / 100.0;
             assert!(
                 (quantize_zoom(z) - z).abs() < 1e-6,

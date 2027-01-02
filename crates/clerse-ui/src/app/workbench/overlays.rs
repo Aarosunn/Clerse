@@ -1,4 +1,5 @@
 use super::*;
+use crate::canvas::see_all::Drawn;
 
 const NOTICE_W: f32 = 620.;
 
@@ -10,13 +11,15 @@ impl Workbench {
     ) -> AnyElement {
         let (w, h) = size_f(window.viewport_size());
         let c = chrome::canvas_rect(w, h);
-        self.fit_camera(c, cx);
+        self.fit_camera(c, window, cx);
         self.expand_opened(c, cx);
         self.sides_opened(cx);
         if self.on_canvas() {
             self.follow(c);
+            self.keep_all_in_view(c, window, cx);
             self.fit_section(c, cx);
             self.restore_camera(c);
+            self.fit_chat_gone_to(c, cx);
             if self.live_ref().is_some_and(|l| l.dirty) {
                 window.request_animation_frame();
             }
@@ -92,6 +95,10 @@ impl Workbench {
                 rects: &shown.rects,
                 look: &shown.look,
                 frames: &shown.frames,
+                fades: &shown.fades,
+                leaving: &shown.leaving,
+                front: shown.front,
+                loose: self.motion.loose(),
                 tiles: &shown.views,
                 flying: &shown.flying,
                 screen: c,
@@ -109,16 +116,28 @@ impl Workbench {
             cam,
             cx,
         );
+        let names = self.far_names(
+            &Drawn {
+                canvas: c,
+                camera: cam,
+                frames: &shown.frames,
+                fades: &shown.fades,
+                stage: self.stage_fade.value(self.now_ms()),
+            },
+            cx,
+        );
         let zoom_capture = {
             let this = cx.entity().downgrade();
+            let popup = self.parts.rail_popup.clone();
             gpui::canvas(
                 |_, _, _| {},
                 move |_, _, window, _| {
                     let inside = move |p: Point<Pixels>| {
                         let (x, y) = (f32::from(p.x), f32::from(p.y));
-                        c.x <= x && x < c.x + c.w && c.y <= y && y < c.y + c.h
+                        let canvas = c.x <= x && x < c.x + c.w && c.y <= y && y < c.y + c.h;
+                        canvas && !popup.get().is_some_and(|b| b.contains(&p))
                     };
-                    let wheel = this.clone();
+                    let (wheel, inside_pinch) = (this.clone(), inside.clone());
                     window.on_mouse_event(move |e: &ScrollEvent, phase, _, cx| {
                         if phase != gpui::DispatchPhase::Capture || !inside(e.position) {
                             return;
@@ -130,7 +149,7 @@ impl Workbench {
                     });
                     let pinch = this;
                     window.on_mouse_event(move |e: &gpui::PinchEvent, phase, _, cx| {
-                        if phase != gpui::DispatchPhase::Capture || !inside(e.position) {
+                        if phase != gpui::DispatchPhase::Capture || !inside_pinch(e.position) {
                             return;
                         }
                         let zoomed = pinch.update(cx, |t, cx| t.pinch_zoom(e, cx));
@@ -145,7 +164,7 @@ impl Workbench {
         };
         let pop = fit::popouts(c, self.scene.map_ask());
         let offline = self.live_ref().is_some_and(|l| l.model.is_away());
-        let frame = ui::frame((c.x, c.y, c.w, c.h), chrome::notches(c, pop))
+        let mut frame = ui::frame((c.x, c.y, c.w, c.h), chrome::notches(c, pop))
             .frame_grid(
                 (
                     cam.pan.x + crate::canvas::paint::GRID_PHASE.0 * cam.zoom,
@@ -153,9 +172,11 @@ impl Workbench {
                 ),
                 cam.zoom,
             )
-            .on_canvas(world)
-            .on_canvas(zoom_capture)
-            .on_canvas(side_layer);
+            .on_canvas(world);
+        if let Some(names) = names {
+            frame = frame.on_canvas(names);
+        }
+        let frame = frame.on_canvas(zoom_capture).on_canvas(side_layer);
         let live = self.live_ref().is_some();
         let drawer = match (self.add_open, self.add_leaving) {
             (true, _) => chrome::Drawer::Open,
@@ -167,6 +188,9 @@ impl Workbench {
             offline,
             logo_turn: self.logo_turn,
             drawer,
+            chats: self.scene.numbers.clone(),
+            popup_at: self.parts.rail_popup.clone(),
+            covered: self.view() == View::Menu,
             live,
         };
         let frame = frame.overlay(self.parts.rail.show(rail, chrome::rail, cx));
@@ -202,6 +226,7 @@ impl Workbench {
                 corner: (c.x + c.w, c.y + c.h),
                 open,
                 flips: open.is_some() || !self.scene.minimap,
+                see_all: (!self.scene.numbers.is_empty()).then(|| self.sees_all()),
             };
             frame = frame.overlay(self.parts.map_head.show(head, chrome::map_head, cx));
             if let Some(w) = open {
@@ -388,7 +413,7 @@ impl Workbench {
     }
 
     pub(crate) fn answer_shells(&mut self, a: ShellAnswer, cx: &mut Context<Self>) {
-        self.with_shells(cx, |m| m.answer_shells(a));
+        self.send_from_model(cx, |m| m.answer_shells(a));
     }
 
     pub(crate) fn help_overlay(&self, cx: &mut Context<Self>) -> AnyElement {

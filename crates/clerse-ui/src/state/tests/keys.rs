@@ -1168,19 +1168,33 @@ fn ticks_stay_with_their_card() {
     );
 }
 
+fn chosen_in(calls: &[Call]) -> String {
+    let [
+        Call::PermissionRespond {
+            updated_input: Some(input),
+            ..
+        },
+    ] = calls
+    else {
+        panic!("{calls:?}")
+    };
+    chosen(input["answers"].as_object().unwrap(), &questions_in(input))
+}
+
 #[test]
 fn own_words_are_quoted_in_what_was_chosen() {
     let ask = json!({"questions": [{"question": "Which?", "multiSelect": true,
         "options": [{"label": "Capers"}]}]});
     let mut m = model();
-    let mut ask = permission("q", "AskUserQuestion", ask);
-    ask.tool_use_id = Some("t".into());
-    m.apply(Event::ControlRequest(ask));
+    m.apply(Event::ControlRequest(permission(
+        "q",
+        "AskUserQuestion",
+        ask,
+    )));
     m.key("1");
     m.answer_in_words("q", 0, "tofu, a little");
-    m.key("enter");
-    let said: Vec<_> = m.question_answers.values().collect();
-    assert_eq!(said, ["Capers, \u{201c}tofu, a little\u{201d}"]);
+    let said = chosen_in(&m.key("enter"));
+    assert_eq!(said, "Capers, \u{201c}tofu, a little\u{201d}");
 }
 
 #[test]
@@ -1189,43 +1203,40 @@ fn each_of_several_answers_stands_with_its_question() {
         json!({"question": format!("{id}?"), "header": header, "multiSelect": id == "Extras",
             "optional": id == "Size", "options": [{"label": "A"}, {"label": "B"}]})
     };
-    let summary = |questions: Value, answer: &dyn Fn(&mut Model)| {
+    let summary = |questions: Value, answer: &dyn Fn(&mut Model) -> Vec<Call>| {
         let mut m = model();
         let input = json!({ "questions": questions });
-        let mut req = permission("q", "AskUserQuestion", input);
-        req.tool_use_id = Some("t".into());
-        m.apply(Event::ControlRequest(req));
-        answer(&mut m);
-        m.question_answers["t"].clone()
+        m.apply(Event::ControlRequest(permission(
+            "q",
+            "AskUserQuestion",
+            input,
+        )));
+        chosen_in(&answer(&mut m))
     };
-    let one = summary(json!([ask("Base", "Base")]), &|m| {
-        m.key("2");
-    });
+    let one = summary(json!([ask("Base", "Base")]), &|m| m.key("2"));
     assert_eq!(one, "B");
     let two = summary(
         json!([ask("Extras", "Extras"), ask("Base", "Base")]),
-        &|m| {
-            press(m, &["1", "2", "enter", "1"]);
-        },
+        &|m| press(m, &["1", "2", "enter", "1"]),
     );
     assert_eq!(two, "Extras: A, B \u{b7} Base: A");
     let typed = summary(json!([ask("Base", "Base"), ask("Sauce", "Sauce")]), &|m| {
         m.key("1");
-        m.answer_in_words("q", 1, "none, thanks");
+        m.answer_in_words("q", 1, "none, thanks")
     });
     assert_eq!(typed, "Base: A \u{b7} Sauce: \u{201c}none, thanks\u{201d}");
     let left_empty = summary(json!([ask("Size", "Size"), ask("Base", "Base")]), &|m| {
-        press(m, &["3", "2"]);
+        press(m, &["3", "2"])
     });
     assert_eq!(left_empty, "Base: B");
     let no_heading = summary(json!([ask("Base", ""), ask("Sauce", "Sauce")]), &|m| {
-        press(m, &["1", "2"]);
+        press(m, &["1", "2"])
     });
     assert_eq!(no_heading, "Base?: A \u{b7} Sauce: B");
     let heading_of = |header: &str, question: &str| {
         let first = json!({"question": question, "header": header, "options": [{"label": "A"}]});
         let both = summary(json!([first, ask("Base", "Base")]), &|m| {
-            press(m, &["1", "1"]);
+            press(m, &["1", "1"])
         });
         let heading = both.strip_suffix(": A \u{b7} Base: A");
         heading.unwrap_or_else(|| panic!("{both}")).to_string()
@@ -1394,8 +1405,9 @@ fn the_line_about_enter_and_esc_goes_with_the_description() {
     for key in ["enter", "escape"] {
         let mut m = model();
         press(&mut m, &["E"]);
-        assert_eq!(m.status, "description: Enter saves, Esc cancels");
+        let sign = "description: Enter saves, Esc cancels";
+        assert_eq!((m.box_sign(), &*m.status), (Some(sign), ""));
         press(&mut m, &[key]);
-        assert_eq!(m.status, "", "after {key}");
+        assert_eq!((m.box_sign(), &*m.status), (None, ""), "after {key}");
     }
 }

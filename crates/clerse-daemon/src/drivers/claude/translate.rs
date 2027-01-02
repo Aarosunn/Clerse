@@ -2,9 +2,10 @@ use super::coming::Coming;
 use super::command::warn_unlisted;
 use super::lines::{self, Line};
 use super::parser::{
-    AskLine, CliEvent, Origin, classify, is_resume_miss, kept_and_whole, models_answer,
+    AskLine, CliEvent, CommandIs, Origin, classify, is_resume_miss, kept_and_whole, models_answer,
     usage_answer,
 };
+use super::phone::{self, Phone};
 use crate::drivers::Question;
 use crate::drivers::event::{
     AgentLine, Ask, AskId, BackgroundLine, CommandsLine, Compacting, ContextNow, DriverEvent, End,
@@ -72,7 +73,7 @@ pub(crate) struct Translator {
     tools_checked: bool,
     ask_context: bool,
     asks: HashMap<AskId, OpenAsk>,
-    yeses: HashMap<String, AskId>,
+    answered: HashMap<String, Answered>,
     asked: u64,
     commands: HashSet<String>,
     agent_calls: HashSet<String>,
@@ -85,12 +86,20 @@ pub(crate) struct Translator {
     own_turn_may_be_late: bool,
     quiet: bool,
     held: bool,
+    pub phone: Phone,
 }
 
 pub(crate) struct OpenAsk {
     pub request_id: String,
     pub input: Value,
     agent: Option<String>,
+    stopped: bool,
+}
+
+struct Answered {
+    ask: AskId,
+    yes: bool,
+    stopped: bool,
 }
 
 impl Translator {
@@ -121,9 +130,11 @@ impl Translator {
             own_turn_may_be_late: self.own_turn_may_be_late,
             agent_calls: std::mem::take(&mut self.agent_calls),
             asks: std::mem::take(&mut self.asks),
-            yeses: std::mem::take(&mut self.yeses),
+            answered: std::mem::take(&mut self.answered),
+            phone: std::mem::take(&mut self.phone),
             ..Default::default()
         };
+        (self.phone.runs, self.phone.ahead) = (false, false);
         self.owed.iter_mut().for_each(|o| o.in_turn = false);
     }
 
@@ -237,10 +248,41 @@ impl Translator {
 
     pub(crate) fn close_ask(&mut self, ask: AskId, yes: bool) -> Option<OpenAsk> {
         let open = self.asks.remove(&ask)?;
-        if yes {
-            self.yeses.insert(open.request_id.clone(), ask);
-        }
+        let answered = Answered {
+            ask,
+            yes,
+            stopped: open.stopped,
+        };
+        self.answered.insert(open.request_id.clone(), answered);
         Some(open)
+    }
+
+    pub(crate) fn asks_are_stopped(&mut self) {
+        self.asks.values_mut().for_each(|ask| ask.stopped = true);
+        (self.answered.values_mut()).for_each(|answered| answered.stopped = true);
+    }
+
+    fn ask_gone(&mut self, request_id: &str, out: &mut Out) {
+        let open = (self.asks.iter()).find(|(_, open)| open.request_id == request_id);
+        let (ask, our_yes, stopped) = if let Some((&ask, open)) = open {
+            let stopped = open.stopped;
+            self.asks.remove(&ask);
+            (ask, None, stopped)
+        } else if let Some(answered) = self.answered.remove(request_id) {
+            (answered.ask, Some(answered.yes), answered.stopped)
+        } else {
+            return;
+        };
+        out.events.extend(match our_yes {
+            _ if self.phone.is_reached() && !stopped => Some(DriverEvent::PhoneAnswered(ask)),
+            None => Some(DriverEvent::AskGone(ask)),
+            Some(true) => Some(DriverEvent::YesNotSaid {
+                ask,
+                told_no: false,
+                why: NO_LONGER_ASKED.into(),
+            }),
+            Some(false) => None,
+        });
     }
 
     fn whose(&mut self, ev: CliEvent, out: &mut Out) -> Option<CliEvent> {
@@ -376,6 +418,7 @@ impl Translator {
                     (o.reported, o.seen) = (true, false);
                 }
             }
+            None if self.phone.runs => {}
             None => drop(self.owed.drain(..self.owed.len().min(1))),
         }
     }
@@ -402,9 +445,96 @@ impl Translator {
         self.had_its_turn(origin.as_ref(), says_nothing(result));
         let cost = *turn_cost_usd;
         out.events.push_back(DriverEvent::OwnTurn { cost });
+        if self.phone.ahead {
+            self.begin();
+        }
+        self.phone.runs = false;
+    }
+
+    fn wake_phone(&mut self, ahead: bool, out: &mut Out) {
+        let (held, message) = (self.held || ahead, self.phone.take());
+        self.begin();
+        (self.turn, self.held) = (Turn::Woken, held);
+        (self.phone.runs, self.phone.ahead) = (true, ahead);
+        out.events
+            .push_back(DriverEvent::Woken(Woke::Phone(message)));
+    }
+
+    fn tell_phone(&mut self, out: &mut Out) {
+        let message = Woke::Phone(self.phone.take());
+        out.events.push_back(DriverEvent::Woken(message));
+    }
+
+    fn phone_is_answered(&mut self, next: &CliEvent, out: &mut Out) {
+        if !self.phone.has_begun() || !phone::says_more(next) {
+            return;
+        }
+        match self.turn {
+            Turn::Own
+            | Turn::User {
+                unsure: Some(_), ..
+            } => {}
+            Turn::Idle | Turn::Begun(_) if *next == CliEvent::Requesting => {}
+            Turn::Idle | Turn::Begun(_) => {
+                let init = self.take_begun();
+                self.wake_phone(false, out);
+                init.into_iter().for_each(|init| self.push(init, out));
+            }
+            Turn::User { opened: false, .. } if !self.phone.has_ours() => {
+                self.wake_phone(true, out);
+            }
+            Turn::User { opened: false, .. } => self.tell_phone(out),
+            Turn::Woken if self.held => self.tell_phone(out),
+            Turn::User { .. } | Turn::Woken => {
+                out.events.push_back(goes_on_below());
+                self.wake_phone(false, out);
+            }
+        }
+    }
+
+    pub(crate) fn phone_goes_unanswered(&mut self, out: &mut Out) {
+        let before_ours = matches!(
+            self.turn,
+            Turn::User {
+                opened: false,
+                unsure: None,
+                ..
+            }
+        );
+        let idle = matches!(self.turn, Turn::Idle);
+        if self.phone.is_unanswered() && (idle || before_ours) {
+            self.tell_phone(out);
+            if idle && !self.held {
+                out.events.push_back(goes_on_below());
+            }
+        }
+    }
+
+    pub(crate) fn is_not_from_phone(&mut self) -> bool {
+        let runs = self.told_own_turn() && self.phone.runs;
+        if runs {
+            self.turn = Turn::Own;
+        }
+        runs
+    }
+
+    fn lifecycle(&mut self, of: (String, CommandIs, Option<String>), out: &mut Out) {
+        let mut tell = |event| out.events.push_back(event);
+        let rests = matches!(self.turn, Turn::Idle | Turn::Own);
+        let ours_begins = self.phone.our_message_begins(of, rests, &mut tell);
+        if ours_begins && self.phone.ahead {
+            (self.phone.runs, self.phone.ahead, self.held) = (false, false, false);
+            self.turn = Turn::User {
+                opened: true,
+                unsure: None,
+                sure: true,
+                past_boundary: false,
+            };
+        }
     }
 
     pub(crate) fn push(&mut self, ev: CliEvent, out: &mut Out) {
+        self.phone_is_answered(&ev, out);
         let Some(ev) = self.whose(ev, out) else {
             return;
         };
@@ -416,6 +546,7 @@ impl Translator {
                 slash_commands,
                 skills,
                 terminal_slash_commands,
+                version: _,
             } => {
                 if !self.tools_checked {
                     self.tools_checked = true;
@@ -569,6 +700,7 @@ impl Translator {
                     request_id: a.request_id,
                     input: a.input.clone(),
                     agent: a.agent_id.clone(),
+                    stopped: false,
                 };
                 self.asks.insert(id, open);
                 out.events.push_back(DriverEvent::Ask(Ask {
@@ -597,19 +729,7 @@ impl Translator {
                     ask_rule: a.ask_rule,
                 }));
             }
-            CliEvent::AskGone { request_id } => {
-                let open = (self.asks.iter()).find(|(_, open)| open.request_id == request_id);
-                if let Some(ask) = open.map(|(ask, _)| *ask) {
-                    self.asks.remove(&ask);
-                    out.events.push_back(DriverEvent::AskGone(ask));
-                } else if let Some(ask) = self.yeses.remove(&request_id) {
-                    out.events.push_back(DriverEvent::YesNotSaid {
-                        ask,
-                        told_no: false,
-                        why: NO_LONGER_ASKED.into(),
-                    });
-                }
-            }
+            CliEvent::AskGone { request_id } => self.ask_gone(&request_id, out),
             CliEvent::OtherControl { request_id } => {
                 out.lines.push(lines::unsupported_line(&request_id));
             }
@@ -624,11 +744,13 @@ impl Translator {
                 if self.context_request.as_deref() == Some(request_id.as_str()) {
                     self.context_request = None;
                     out.events
-                        .push_back(DriverEvent::Context(response.and_then(context_now)));
+                        .push_back(DriverEvent::Context(response.ok().and_then(context_now)));
                 } else if let Some(question) = self.questions.remove(&request_id) {
-                    answer(question, response);
+                    answer(question, response.ok());
                 }
             }
+            CliEvent::BridgeState { .. } => {}
+            CliEvent::Lifecycle { id, now, session } => self.lifecycle((id, now, session), out),
             CliEvent::RateLimit(windows) => out.events.push_back(DriverEvent::Limits(windows)),
             CliEvent::SubagentToolUse(l) => {
                 self.agent_calls.insert(l.tool_use_id.clone());
@@ -737,7 +859,7 @@ impl Translator {
             CliEvent::AgentsOpen(ids) => self.agents = ids.into_iter().collect(),
             CliEvent::Requesting => {
                 if self.running() {
-                    let ours = matches!(self.turn, Turn::User { .. });
+                    let ours = self.phone.runs || matches!(self.turn, Turn::User { .. });
                     let told = |o: &Owed| o.in_turn || ours;
                     for o in self.owed.iter_mut().filter(|o| told(o) && !o.seen) {
                         o.seen = true;
@@ -762,7 +884,7 @@ impl Translator {
                 denials,
                 origin: _,
             } => {
-                self.turn = Turn::Idle;
+                (self.turn, self.phone.runs) = (Turn::Idle, false);
                 (self.streamed, self.thought) = (String::new(), None);
                 self.asks.retain(|_, o| o.agent.is_some());
                 let end = if aborted {
@@ -835,6 +957,10 @@ impl Translator {
     }
 }
 
+fn goes_on_below() -> DriverEvent {
+    DriverEvent::TurnEnd(TurnEnd::without_words(End::Completed))
+}
+
 fn agent(line: AgentLine, out: &mut Out) {
     out.events.push_back(DriverEvent::Agent(line));
 }
@@ -882,6 +1008,8 @@ fn starts_a_turn(ev: &CliEvent) -> bool {
         CliEvent::CanUseTool(ask) => ask.agent_id.is_none(),
         CliEvent::CommandsChanged(_)
         | CliEvent::ControlResponse { .. }
+        | CliEvent::BridgeState { .. }
+        | CliEvent::Lifecycle { .. }
         | CliEvent::AskGone { .. }
         | CliEvent::RateLimit(_)
         | CliEvent::SubagentToolUse(_)

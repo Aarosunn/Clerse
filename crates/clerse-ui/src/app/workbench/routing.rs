@@ -2,7 +2,7 @@ use super::*;
 use crate::app::ui_state::UiAction;
 use crate::chat::queue::Message;
 use crate::chat::window::shows_enough;
-use clerse_theme::components::FolderHit;
+use clerse_theme::components::{CopiesHit, FolderHit};
 
 const JUST_CAME: &str = "nothing answered: the card had only just come, press again";
 
@@ -12,6 +12,21 @@ fn menu_narrow(window: &Window) -> bool {
 
 impl Workbench {
     pub(crate) fn model_key(
+        &mut self,
+        key: &str,
+        held: bool,
+        window: &mut Window,
+        cx: &mut Context<Self>,
+    ) -> bool {
+        let taken = self.key_taken(key, held, window, cx);
+        if !taken && let Some(l) = self.live_mut() {
+            l.swallow(key);
+            cx.notify();
+        }
+        taken
+    }
+
+    fn key_taken(
         &mut self,
         key: &str,
         held: bool,
@@ -32,6 +47,7 @@ impl Workbench {
         } else {
             let digit = key.len() == 1 && key.as_bytes()[0].is_ascii_digit();
             let to_text = !held
+                && l.guard.lets_into_the_box()
                 && l.model
                     .front()
                     .is_some_and(|r| key == "i" || key == "enter" && !crate::state::is_question(r));
@@ -39,6 +55,7 @@ impl Workbench {
                 || l.model.mode == Mode::Modal
                     && !l.model.help
                     && key != "ctrl-c"
+                    && !(in_box && key == "escape")
                     && !to_text
                     && (held || l.guard_blocks())
         };
@@ -48,7 +65,6 @@ impl Workbench {
             if !menu && decision {
                 l.model.status = JUST_CAME.into();
                 l.dirty = true;
-                cx.notify();
             }
             return false;
         }
@@ -68,8 +84,6 @@ impl Workbench {
             && l.ui.folded_chats.remove(&(*chat as NodeId))
         {
             l.dirty = true;
-            l.restart_guard();
-            cx.notify();
             return false;
         }
         if menu {
@@ -99,6 +113,10 @@ impl Workbench {
             self.close_side_list(cx);
             return true;
         }
+        if closes && l.model.remote_popup().is_some() {
+            self.close_remote(cx);
+            return true;
+        }
         if closes && l.model.tools_open() {
             self.close_tools_panel(cx);
             return true;
@@ -111,7 +129,11 @@ impl Workbench {
             && l.model.mode == Mode::Modal
             && (l.model.selected != shown || in_path)
         {
-            l.restart_guard();
+            if menu || in_path || answers {
+                l.restart_guard();
+            } else {
+                l.swallow(key);
+            }
         }
         true
     }
@@ -140,7 +162,7 @@ impl Workbench {
             let Some(view) = self.windows.get(win) else {
                 return false;
             };
-            if !self.on_screen(view.read(cx).rect(), canvas) {
+            if !self.on_screen(view.read(cx).rect(), canvas) || self.text_faded(*win) {
                 return false;
             }
             let rows = self.rows_of(*win);
@@ -169,8 +191,13 @@ impl Workbench {
                 l.ui.folded_chats.remove(&(chat as NodeId));
             }
             if let Some((win, item)) = there {
-                self.scroll_to(win, item, cx);
-                self.reveal_card(win, item, canvas, window, cx);
+                self.show_card(win, item, cx);
+                if self.text_faded(win) {
+                    self.leave_see_all();
+                    self.goes_to = line;
+                } else {
+                    self.reveal_card(win, item, canvas, window, cx);
+                }
             }
             "nothing answered: the card was out of sight, here it is"
         } else if moves {
@@ -186,15 +213,19 @@ impl Workbench {
         };
         if let Some(l) = self.live_mut() {
             l.model.status = status.into();
-            l.restart_guard();
             l.dirty = true;
         }
-        cx.notify();
         false
     }
 
     fn on_screen(&self, r: crate::canvas::scene::Rect, canvas: crate::canvas::scene::Rect) -> bool {
         crate::canvas::paint::intersects(r, self.drawn_camera().visible(canvas))
+    }
+
+    fn text_faded(&self, win: WinId) -> bool {
+        let section = (self.scene.windows.iter()).find(|w| w.id == win);
+        let section = section.and_then(|w| w.section);
+        self.scene.text_shown(section, self.drawn_camera().zoom) < 1.
     }
 
     fn reveal_card(
@@ -205,9 +236,10 @@ impl Workbench {
         window: &Window,
         cx: &App,
     ) {
-        let Some(mut r) = (self.scene.windows.iter().find(|w| w.id == win)).map(|w| w.rect) else {
+        let Some(w) = self.scene.windows.iter().find(|w| w.id == win) else {
             return;
         };
+        let (section, mut r) = (w.section, w.rect);
         let cam = self.target_camera();
         let (beside, above) = crate::canvas::camera::REVEAL_SPARE;
         let fits = r.w * cam.zoom + beside <= canvas.w && r.h * cam.zoom + above <= canvas.h;
@@ -227,7 +259,7 @@ impl Workbench {
                 h: f32::from(at.size.height) / drawn.zoom,
             };
         }
-        self.bring_into_view(r, canvas);
+        self.bring_into_view(self.at_rest(section, r), canvas);
     }
 
     pub(crate) fn bring_into_view(
@@ -334,6 +366,7 @@ impl Workbench {
 
     pub(crate) fn follow_model(&mut self, window: &mut Window, cx: &mut Context<Self>) {
         self.leave_gone_field(window, cx);
+        self.hear_later(window, cx);
         self.message_back_when_described(cx);
         self.take_returned(cx);
         let in_box = self.describing.chat_in_box();
@@ -359,14 +392,17 @@ impl Workbench {
             elsewhere = false;
         }
         let popover = self.controls.open.is_some();
+        let to_box = |l: &mut Live| std::mem::take(&mut l.model.keys_to_box);
+        if self.live_mut().is_some_and(to_box) {
+            elsewhere = false;
+            self.unselect_views(cx);
+        }
         let Some(l) = self.live_mut() else { return };
-        elsewhere &= !std::mem::take(&mut l.model.keys_to_box);
         if let Some(text) = l.model.clipboard.take() {
             cx.write_to_clipboard(gpui::ClipboardItem::new_string(text));
         }
         if !l.model.prompt.text.is_empty() {
-            let typed = self.typed(cx);
-            self.end_walk();
+            let typed = self.take_message_from_walk(cx);
             let Some(l) = self.live_mut() else { return };
             let text = l.model.prompt.take();
             if !typed.is_empty() {
@@ -377,6 +413,7 @@ impl Workbench {
                 cx.notify();
             });
         }
+        self.session_words_back(cx);
         let Some(l) = self.live_mut() else { return };
         let in_input = input.read(cx).focus.is_focused(window);
         let in_path = path_input.read(cx).focus.is_focused(window);
@@ -507,6 +544,9 @@ impl Workbench {
     }
 
     pub(crate) fn on_key(&mut self, e: &KeyDownEvent, window: &mut Window, cx: &mut Context<Self>) {
+        if self.later_edit_focused(window, cx) {
+            return;
+        }
         if let Some(modal) = self.modal() {
             return self.modal_key(modal, e, window, cx);
         }
@@ -531,8 +571,7 @@ impl Workbench {
                 if !self.pans() {
                     return;
                 }
-                self.glide = None;
-                self.camera_auto = false;
+                self.hand_takes_camera();
                 let (w, h) = crate::canvas::paint::size_f(window.viewport_size());
                 let c = chrome::canvas_rect(w, h);
                 self.key_pan.nudge(
@@ -560,14 +599,16 @@ impl Workbench {
         {
             cx.stop_propagation();
             l.sync_guard();
-            if e.is_held || l.guard_blocks() {
+            let blocked = e.is_held || l.guard_blocks();
+            if blocked {
                 l.model.status = JUST_CAME.into();
-                l.restart_guard();
                 l.dirty = true;
-                return cx.notify();
             }
-            if self.card_ready(window, cx) {
+            if !blocked && self.card_ready(window, cx) {
                 self.start_perm_reply(None, window, cx);
+            } else if let Some(l) = self.live_mut() {
+                l.swallow(&key);
+                cx.notify();
             }
             return;
         }
@@ -603,12 +644,7 @@ impl Workbench {
         if self.on_canvas() && matches!(key.as_str(), "enter" | "i") {
             cx.stop_propagation();
         }
-        if !self.model_key(&key, e.is_held, window, cx)
-            && let Some(l) = self.live_mut()
-        {
-            l.restart_guard();
-            cx.notify();
-        }
+        self.model_key(&key, e.is_held, window, cx);
     }
 
     fn modal_key(
@@ -657,6 +693,57 @@ impl Workbench {
             let calls = l.model.add_folder(path);
             l.send_all(calls);
         });
+    }
+
+    pub(crate) fn copies_hit(
+        &mut self,
+        win: WinId,
+        hit: CopiesHit,
+        window: &mut Window,
+        cx: &mut Context<Self>,
+    ) {
+        let line = self.live_ref().map_or(win, |l| l.line_in(win));
+        match hit {
+            CopiesHit::Pill => {
+                self.ui_action(UiAction::Toggle(Menu::Copies, line), window, cx);
+                if self.controls.open == Some((Menu::Copies, line)) {
+                    self.send_from_model(cx, |m| m.copies_request().into_iter().collect());
+                }
+            }
+            CopiesHit::Dismiss => self.ui_action(UiAction::Close, window, cx),
+            CopiesHit::Changes(path) => {
+                self.ui_action(UiAction::Close, window, cx);
+                self.open_copy(win, &path, cx);
+            }
+        }
+    }
+
+    pub(super) fn shows_copies(&self, line: WinId) -> bool {
+        let win = self.live_ref().map_or(line, |l| l.win_of_line(line));
+        let window = self.scene.windows.iter().find(|w| w.id == win);
+        window.filter(|w| !w.folded).is_some_and(|w| match &w.body {
+            Body::Thread {
+                composer: Composer::Full { copies, .. },
+                ..
+            } => copies.is_some(),
+            _ => false,
+        })
+    }
+
+    pub(crate) fn go_to_worker(&mut self, chat: NodeId, cx: &mut Context<Self>) {
+        let win = chat as WinId;
+        if let Some(l) = self.live_mut()
+            && l.ui.reveal(&l.docks, chat)
+        {
+            l.model.status.clear();
+        }
+        match self.scene.windows.iter().any(|w| w.id == win) {
+            true => self.go_to_window(win, cx),
+            false => {
+                self.send_from_model(cx, |m| m.go_to_worker(chat));
+                self.view_goes_to(win);
+            }
+        }
     }
 
     pub(crate) fn repo_hit(
@@ -774,7 +861,7 @@ impl Workbench {
             return false;
         }
         self.key_pan.cancel();
-        self.close_link(cx);
+        self.close_words(cx);
         let d = e.delta.pixel_delta(px(20.));
         let at = point(f32::from(e.position.x), f32::from(e.position.y));
         let next = crate::canvas::camera::wheel_zoom(self.camera.zoom, f32::from(d.y));
@@ -790,7 +877,7 @@ impl Workbench {
             return true;
         }
         self.key_pan.cancel();
-        self.close_link(cx);
+        self.close_words(cx);
         let at = point(f32::from(e.position.x), f32::from(e.position.y));
         let next = crate::canvas::camera::pinch_zoom(self.camera.zoom, e.delta);
         self.set_zoom(next, at, cx);

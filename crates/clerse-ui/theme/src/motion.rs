@@ -22,6 +22,7 @@ use gpui::{
 
 use crate::icons::Icon;
 
+pub(crate) const IDLES_FOR: Duration = Duration::from_secs(15);
 pub const RISE: f32 = 4.;
 pub const BUMP_RISE: f32 = 12.;
 pub const WORD_UP_EM: f32 = 0.4;
@@ -63,13 +64,36 @@ pub fn wait_leave(ms: f32) -> (f32, f32) {
     (1. - WAIT_LEAVE_FADE.at(ms), 1. - WAIT_LEAVE_FOLD.at(ms))
 }
 
+const CHAT_GONE_BY: f32 = 0.45;
+const CHAT_COMES_FROM: f32 = 0.3;
+
+pub fn chat_leaves(t: f32) -> f32 {
+    1. - (t / CHAT_GONE_BY).clamp(0., 1.)
+}
+
+pub fn chat_comes(t: f32) -> f32 {
+    ((t - CHAT_COMES_FROM) / (1. - CHAT_COMES_FROM)).clamp(0., 1.)
+}
+
 pub const STREAM_LIFE_MS: u64 = 700;
 
 pub fn count_bump(t: f32) -> f32 {
+    up_and_back(ease_slide, t)
+}
+
+pub fn talk_bump(ms: f64) -> f32 {
+    let t = (ms / TALK_BUMP_MS as f64) as f32;
+    if disabled() || t >= 1. {
+        return 0.;
+    }
+    up_and_back(ease_lift, t)
+}
+
+fn up_and_back(ease: Ease, t: f32) -> f32 {
     if t < 0.4 {
-        ease_slide(t / 0.4)
+        ease(t / 0.4)
     } else {
-        1. - ease_slide((t - 0.4) / 0.6)
+        1. - ease((t - 0.4) / 0.6)
     }
 }
 
@@ -107,6 +131,17 @@ pub const OUTLINE_SHRINKS: Motion = Motion {
     delay_ms: 0,
     ease: ease_out_quint,
 };
+pub const REMOTE_GROWS: Motion = Motion {
+    ms: 220,
+    delay_ms: 0,
+    ease: ease_lift,
+};
+pub const REMOTE_WORDS: Motion = Motion {
+    ms: 200,
+    delay_ms: 0,
+    ease: ease_out,
+};
+pub const LINK_COPIED_MS: u64 = 1600;
 pub const MAKE_ROOM: Motion = Motion {
     ms: 200,
     delay_ms: 0,
@@ -117,10 +152,74 @@ pub const COMMAND_PAGE: Motion = Motion {
     delay_ms: 0,
     ease: ease_out_quint,
 };
+pub const HINT_SWAP: Motion = Motion {
+    ms: 220,
+    delay_ms: 0,
+    ease: ease_lift,
+};
+pub const SWITCH: Motion = Motion {
+    ms: 180,
+    delay_ms: 0,
+    ease: ease_quick,
+};
+pub const TALK_OPENS: Motion = Motion {
+    ms: 240,
+    delay_ms: 0,
+    ease: ease_lift,
+};
+pub const TALK_FOLDS: Motion = Motion {
+    ms: 220,
+    delay_ms: 0,
+    ease: ease_in_out,
+};
+pub const TALK_SLIDES: Motion = TALK_OPENS;
+pub const TALK_CARET: Motion = Motion {
+    ms: 200,
+    delay_ms: 0,
+    ease: ease_quick,
+};
+pub const TALK_WORDS: Motion = Motion {
+    ms: 150,
+    delay_ms: 0,
+    ease: ease_css,
+};
+pub const TALK_HOVER: Motion = Motion {
+    ms: 160,
+    delay_ms: 0,
+    ease: ease_css,
+};
+pub const TALK_COMES: Motion = REMOTE_WORDS;
+pub const TALK_STAYS_MS: u64 = 900;
+pub const TALK_BUMP_MS: u64 = 380;
+pub const TALK_LINE_COMES: Motion = Motion {
+    ms: 220,
+    delay_ms: 0,
+    ease: ease_out,
+};
+pub const TALK_ROOM: Motion = TALK_LINE_COMES;
+pub const VIEWS_STAY_MS: u64 = 2500;
+
+pub fn views_fade(comes: bool) -> Motion {
+    let (ms, ease): (u64, Ease) = match (disabled(), comes) {
+        (true, _) => (150, linear),
+        (false, true) => (200, ease_soft),
+        (false, false) => (700, ease_soft),
+    };
+    Motion {
+        ms,
+        delay_ms: 0,
+        ease,
+    }
+}
 pub const REFUSED_STAYS_MS: u64 = 6000;
 pub const CAMERA_REVEAL_MS: u64 = 180;
 pub const CAMERA_FOLLOW_MS: u64 = 180;
 pub const CAMERA_FIT_MS: u64 = 260;
+const CURSOR_BLINK_MS: f64 = 1100.;
+
+pub fn cursor_shows(ms: f64) -> bool {
+    disabled() || ms.rem_euclid(CURSOR_BLINK_MS) < CURSOR_BLINK_MS / 2.
+}
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub enum Entry {

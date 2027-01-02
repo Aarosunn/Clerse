@@ -3,9 +3,10 @@ use crate::chat::live::answer_touches;
 use crate::chat::shells::tests::shell;
 use crate::derive::{Scope, WORK, Work, assert_whole, derive_changed};
 use clerse_protocol::{
-    Agent, AgentStatus, AllowRule, Aside, CanvasChats, ChatInbox, ChatRepos, Compaction, EndReason,
-    EventMsg, FolderAnswered, FolderChoice, Node, NodeStatus, PermissionMode, PermissionOutcome,
-    PlanTask, ShellStatus, TaskStatus, ToolCall, ToolKind,
+    Agent, AgentStatus, AllowRule, Aside, CanvasChats, ChatInbox, ChatMessage, ChatRemoteControl,
+    ChatRepos, Compaction, EndReason, EventMsg, FolderAnswered, FolderChoice, MessageState, Node,
+    NodeStatus, Pause, PermissionMode, PermissionOutcome, PlanTask, ProjectCopies, RemoteControl,
+    ShellStatus, TaskStatus, ToolCall, ToolKind, Writer, WrittenBy,
 };
 use proptest::prelude::*;
 
@@ -31,6 +32,14 @@ pub(super) fn work(wb: &Entity<Workbench>, cx: &mut VisualTestContext, ev: Event
     incoming(wb, cx, Incoming::msg(ServerMsg::event(ev)));
     draw(cx);
     WORK.take()
+}
+
+fn by_chat(chat: NodeId) -> WrittenBy {
+    WrittenBy {
+        writer: Writer::Chat,
+        chat: Some(chat),
+        reply: None,
+    }
 }
 
 fn delta(node_id: i64, text: &str) -> Event {
@@ -213,7 +222,7 @@ fn linked_view(id: i64, (node_id, tool): (NodeId, &str), chat: NodeId) -> Event 
 const CHATS: i64 = 4;
 const AGENT: i64 = 10;
 const INNER: i64 = 900;
-const KINDS: usize = 38;
+const KINDS: usize = 41;
 const HEIR: i64 = 9_999;
 
 fn chats() -> Live {
@@ -293,6 +302,18 @@ fn event(l: &Live, kind: usize, (c, i, k): (i64, i64, i64), now: i64, new: i64) 
         counts_from: None,
         ..permission(&format!("r{}", k % 3), 1)
     };
+    let waits = |id| ChatMessage {
+        id,
+        node_id: c * 100 + 1,
+        by: by_chat((c + id) % CHATS * 100 + 1),
+        state: MessageState::Waiting,
+        text: format!("Part {i}"),
+        attachments: vec![],
+        goes_along: false,
+        created_at: now,
+        sent_as: None,
+        schedule_id: None,
+    };
     let from_json = |v: serde_json::Value| serde_json::from_value::<Event>(v).unwrap();
     match kind {
         0 => {
@@ -305,6 +326,7 @@ fn event(l: &Live, kind: usize, (c, i, k): (i64, i64, i64), now: i64, new: i64) 
             };
             n.content.agent_id = (k == 4).then_some(AGENT);
             n.content.text = words;
+            n.content.written_by = (k == 3).then(|| by_chat((c + 1) % CHATS * 100 + 1));
             n.account_id = 1 + k % 3;
             n.created_at = now - k * 700;
             if n.role == Role::Assistant && k < 7 {
@@ -476,6 +498,7 @@ fn event(l: &Live, kind: usize, (c, i, k): (i64, i64, i64), now: i64, new: i64) 
             a.chat_id = c % 2 * 100 + 1;
             a.tool_call_id = call;
             a.asks_folder = k == 9;
+            (a.account_id, a.quiet_since) = (Some(k), (k % 2 == 1).then_some(now));
             a.started_at = now - k * 20_000;
             if k > 6 {
                 (a.status, a.ended_at) = (AgentStatus::Done, Some(now));
@@ -489,6 +512,7 @@ fn event(l: &Live, kind: usize, (c, i, k): (i64, i64, i64), now: i64, new: i64) 
             );
             let from = if k == 3 { INNER } else { id };
             (s.chat_id, s.parent_node_id, s.tool_call_id) = (c * 100 + 1, from, call);
+            s.quiet_since = (k % 2 == 1).then_some(now);
             Event::ShellUpdated { shell: s }
         }
         30 => Event::ContextFill {
@@ -507,6 +531,12 @@ fn event(l: &Live, kind: usize, (c, i, k): (i64, i64, i64), now: i64, new: i64) 
                 ..Default::default()
             },
         },
+        38 => Event::CopiesUpdated(ProjectCopies {
+            project_id: 1,
+            read_at: now,
+            copies: vec![],
+        }),
+        37 => Event::SchedulesUpdated { schedules: vec![] },
         36 => Event::ChatWiped {
             wipe_id: 1,
             project_id: 1,
@@ -515,6 +545,15 @@ fn event(l: &Live, kind: usize, (c, i, k): (i64, i64, i64), now: i64, new: i64) 
             undone: k % 2 == 0,
             chats: vec![HEIR],
             canvases: vec![1],
+        },
+        39 => Event::ChatRemoteControlUpdated {
+            chat: ChatRemoteControl {
+                node_id: c * 100 + 1,
+                remote_control: match k % 2 {
+                    0 => RemoteControl::Off,
+                    _ => RemoteControl::Connecting,
+                },
+            },
         },
         35 => Event::ChatReposUpdated {
             chat: ChatRepos {
@@ -526,11 +565,11 @@ fn event(l: &Live, kind: usize, (c, i, k): (i64, i64, i64), now: i64, new: i64) 
             inbox: ChatInbox {
                 node_id: c * 100 + 1,
                 project_id: 1,
-                receives: true,
-                paused: None,
+                receives: k % 2 == 0,
+                paused: (k > 6).then_some(Pause::Row),
                 error: None,
-                in_row: 0,
-                waiting: vec![],
+                in_row: k as u32,
+                waiting: (0..k % 4).map(waits).collect(),
             },
         },
         33 => Event::CanvasChatsUpdated {

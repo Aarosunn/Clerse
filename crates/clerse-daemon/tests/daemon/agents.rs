@@ -2,8 +2,9 @@
 //! ordinary nodes, beside the reply that started it. The lines are shaped as in the recordings of
 //! `--forward-subagent-text` (CLI 2.1.354); an agent of an agent is in no recording.
 
+use crate::folder::add_hook;
 use crate::harness::*;
-use crate::spawned::{agents, chat_of};
+use crate::spawned::{HOLD, Mcp, agents, calls, chat, chat_of, ended, spawn_line};
 use clerse_protocol::{
     Agent, AgentStatus, EndReason, ErrorCode, Event, Node, NodeStatus, PermissionOutcome, Role,
     ToolKind,
@@ -286,6 +287,10 @@ async fn an_agents_chat_takes_no_orders() {
 
     for (method, params) in [
         ("chat.set_mode", json!({"node_id": run, "mode": "bypass"})),
+        (
+            "chat.remote_control",
+            json!({"node_id": run, "enabled": true}),
+        ),
         ("turn.send", json!({"node_id": run, "prompt": "and now?"})),
         ("turn.resend", json!({"node_id": task})),
         ("turn.resend", json!({"node_id": task, "prompt": "again"})),
@@ -503,7 +508,7 @@ async fn an_agent_in_the_background_keeps_its_process_and_is_stopped_with_it() {
     c.call("daemon.stop", json!({})).await;
 }
 
-fn background_agent() -> String {
+pub(crate) fn background_agent() -> String {
     let started = recorded("agent_background")
         .into_iter()
         .find(|l| l.contains(r#""subtype":"task_started""#));
@@ -688,4 +693,46 @@ async fn a_yes_that_an_agent_after_its_turn_never_got_is_not_stored_as_one() {
     let tool = (run.content.tools.iter()).find(|t| t.id == "toolu_late");
     let outcome = tool.unwrap().permission.as_ref().unwrap().outcome;
     assert_eq!(outcome, PermissionOutcome::Cancelled);
+}
+
+#[tokio::test]
+async fn a_stop_at_an_agents_own_message_ends_that_agent_alone() {
+    for asks_folder in [false, true] {
+        let task = |name: &str| json!({"name": name, "task": "t"});
+        let lines = [
+            init_line(),
+            spawn_line("c0", task("one")),
+            spawn_line("c1", task("two")),
+        ];
+        let env = chat(&lines, HOLD).await;
+        let mut c = env.client().await;
+        let (_, root) = c.setup(&env.proj()).await;
+        let reply = calls(&mut c, root, "go", 2).await;
+        if asks_folder {
+            add_hook(&env.proj());
+        }
+        let mut mcp = Mcp::start(&env.argv(0)).await;
+        let one = mcp.spawn(&task("one")).await.unwrap();
+        let two = mcp.spawn(&task("two")).await.unwrap();
+        let listed = agents(&mut c, root).await;
+        assert_eq!(listed[0].asks_folder, asks_folder);
+        let stop = json!({"node_id": listed[0].child_node_id.unwrap()});
+
+        c.call("turn.cancel", stop.clone()).await;
+        assert_eq!(ended(&mut c, one).await.status, AgentStatus::Stopped);
+        c.call("turn.cancel", stop).await;
+
+        let now = agents(&mut c, root).await;
+        let status: Vec<_> = now.iter().map(|a| (a.id, a.status)).collect();
+        assert_eq!(
+            status,
+            [(one, AgentStatus::Stopped), (two, AgentStatus::Running)]
+        );
+        let work = c.call("daemon.version", json!({})).await;
+        assert_eq!((&work["turns"], &work["agents"]), (&json!(1), &json!(1)));
+        let said = mcp.call("agent_result", json!({"agents": [one]})).await;
+        assert_eq!(said.unwrap()["agents"][0]["status"], "stopped");
+        c.call("turn.cancel", json!({"node_id": reply})).await;
+        assert_eq!(ended(&mut c, two).await.status, AgentStatus::Stopped);
+    }
 }

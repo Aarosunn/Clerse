@@ -1,7 +1,10 @@
 use super::*;
+use crate::canvas::layout::{FLOW_X, FLOW_Y};
 use crate::canvas::section;
 use crate::state::side_windows::SideKey;
 use clerse_protocol::SectionLayout;
+
+pub(crate) const NOW_A_CHAT: &str = "it is a chat of its own now";
 
 pub(crate) const ADD_VIEWS_WINDOW: &str = "add a Views window";
 const DESCRIBING: &str = "description: Enter saves, Esc cancels";
@@ -25,6 +28,17 @@ impl Model {
             self.undo.push(s, Entry::new(label, undo, redo.clone()));
         }
         redo
+    }
+
+    pub(crate) fn push_view_step(
+        &mut self,
+        view: &clerse_protocol::View,
+        label: &str,
+        undo: Vec<Call>,
+        redo: Vec<Call>,
+    ) {
+        let entry = Entry::new(label, undo, redo);
+        (self.undo).push_doing(Surface::Canvas(view.project_id), entry, &[]);
     }
 
     pub fn act_local(&mut self, label: &str, l: crate::undo::Local) {
@@ -79,18 +93,37 @@ impl Model {
     fn undo_step(&mut self, back: bool) -> Vec<Call> {
         let unsettled = |s| {
             let cards = matches!(s, Surface::Canvas(_)) && !self.cards_again.is_empty();
-            cards || self.undo.unsettled(s)
+            let wipe = matches!(s, Surface::Canvas(_)) && self.wipe_unsettled();
+            cards || wipe || self.wipe_name_is_unread(s, back) || self.undo.unsettled(s)
         };
         if self.connected && self.surface().is_some_and(unsettled) {
             self.status = "still loading".into();
+            self.ask_for_missing_wipes();
             return std::mem::take(&mut self.lists_failed);
         }
         let next = (self.surface()).and_then(|s| self.undo.next(s, back));
-        let calls = next.map(|e| if back { &e.undo } else { &e.redo }.clone());
-        if self.connected && self.asks_about_shells(&calls.unwrap_or_default(), back) {
+        let calls = next.map_or(vec![], |e| if back { &e.undo } else { &e.redo }.clone());
+        if let Some(e) = next.filter(|_| calls.iter().any(|c| self.takes_a_chat_for_a_branch(c))) {
+            let (id, word) = (e.id(), if back { "undo" } else { "redo" });
+            self.status = format!("cannot {word} \"{}\": {NOW_A_CHAT}", e.label);
+            self.undo.drop_entry(id);
+            return vec![];
+        }
+        if self.connected && self.asks_about_shells(&calls, back) {
             return vec![];
         }
         self.step_now(back)
+    }
+
+    pub(super) fn takes_a_chat_for_a_branch(&self, call: &Call) -> bool {
+        let (Call::NodeDelete { node_id } | Call::BranchDock { node_id, .. }) = call else {
+            return false;
+        };
+        self.heads_chat(*node_id)
+    }
+
+    pub(crate) fn says_now_a_chat(&self) -> bool {
+        self.status.ends_with(NOW_A_CHAT)
     }
 
     pub(super) fn step_now(&mut self, back: bool) -> Vec<Call> {
@@ -112,6 +145,7 @@ impl Model {
             self.status = "not connected".into();
             return vec![];
         }
+        self.name_wipe_step(s, back);
         let e = if back {
             self.undo.undo(s)
         } else {
@@ -130,6 +164,9 @@ impl Model {
         };
         let mut e = e.clone();
         self.figure_undone(&e);
+        if back {
+            self.redo_keeps_windows_that_stand_now(&e);
+        }
         match back {
             true => self.onto_cards_now(&mut e.undo, &e.redo),
             false => self.onto_cards_now(&mut e.redo, &e.undo),
@@ -171,12 +208,21 @@ impl Model {
                 false => (None, local),
             };
             self.local_steps.extend(now);
+            let wipes = |c: &Call| matches!(c, Call::ChatWipe { .. });
+            if !back && calls.len() > 1 && calls.iter().all(wipes) {
+                return self.wipe_again(e.id(), &calls);
+            }
             self.undo.sent(e.id(), local, &calls);
+            self.step_goes_out(&calls);
         }
         let line = calls.iter().find_map(|c| match c {
-            Call::TurnRestore { node_id } => self.own_line(*node_id),
+            Call::TurnRestore { node_id } => Some(*node_id),
             _ => None,
         });
+        if let Some(node) = line {
+            self.goes_out(node, !self.is_of_a_chat(node));
+        }
+        let line = line.and_then(|n| self.own_line(n));
         if let Some(line) = line {
             self.select(Some(line.tip));
         }
@@ -343,7 +389,8 @@ impl Model {
             hidden: Some(hidden),
             display_text: None,
         };
-        let _ = self.act(
+        self.push_view_step(
+            view,
             "move a reply into a note View",
             vec![hidden(false), Call::ViewDelete { view_id: view.id }],
             vec![Call::ViewRestore { view_id: view.id }, hidden(true)],
@@ -363,7 +410,8 @@ impl Model {
         if !empty {
             return;
         }
-        let _ = self.act(
+        self.push_view_step(
+            view,
             &format!("new {}", item.title),
             vec![Call::ViewDelete { view_id: view.id }],
             vec![Call::ViewRestore { view_id: view.id }],
@@ -451,17 +499,21 @@ impl Model {
     }
 
     pub fn saved_layout(&self) -> Option<&CanvasLayout> {
-        self.layout.as_ref().filter(|_| !self.layout_old)
+        let settled = !self.layout_old && self.wipe_is_read();
+        self.layout.as_ref().filter(|_| settled)
     }
 
     /// A change that was refused because another window's came first goes on top of the answer, and
     /// is saved again (ADR 0018, two windows on one workspace). What this window changed by itself
     /// does not.
     pub(super) fn layout_answered(&mut self, value: Value) -> Vec<Call> {
-        let layout = match value.is_null() {
+        let mut layout = match value.is_null() {
             true => Some(CanvasLayout::default()),
             false => parse(value),
         };
+        if let Some(layout) = &mut layout {
+            self.with_new_numbers(layout);
+        }
         if layout.is_none() {
             self.notice("the saved canvas could not be read: changes to it are not saved".into());
         }
@@ -591,11 +643,28 @@ impl Model {
         !self.connected
     }
 
+    pub(crate) fn stored_corner(&self, root: NodeId) -> (f64, f64) {
+        let saved = self.layout.iter().flat_map(|l| &l.sections);
+        (saved.into_iter().find(|s| s.root == root))
+            .map_or((FLOW_X.into(), FLOW_Y.into()), |s| (s.x, s.y))
+    }
+
+    fn without_places(&self, sections: &[SectionLayout]) -> Vec<SectionLayout> {
+        let mut out = sections.to_vec();
+        if self.has_places() {
+            for s in &mut out {
+                (s.x, s.y) = self.stored_corner(s.root);
+            }
+        }
+        out
+    }
+
     fn arranged(
         &self,
         drawn: &[SectionLayout],
         new: &[SectionLayout],
     ) -> Option<(CanvasLayout, CanvasLayout)> {
+        let (drawn, new) = (self.without_places(drawn), &self.without_places(new)[..]);
         let saved = self.saved_layout()?;
         let unsaved: Vec<SectionLayout> = (drawn.iter())
             .filter(|d| new.iter().any(|n| n.root == d.root))
@@ -732,6 +801,7 @@ impl Model {
         if new.is_empty() {
             return vec![];
         }
+        let new = self.without_places(&new);
         let of = |l: &Option<CanvasLayout>, root| {
             let sections = l.iter().flat_map(|l| &l.sections);
             sections.into_iter().find(|s| s.root == root).cloned()
@@ -966,8 +1036,9 @@ impl Model {
     }
 
     pub(super) fn plan_calls(&self, wanted: impl Fn(NodeId) -> bool) -> Vec<Call> {
-        let sent = self.nodes.iter().filter(|n| n.status != NodeStatus::Draft);
-        let parents: BTreeSet<NodeId> = sent.filter_map(|n| n.parent_id).collect();
+        let goes_on = |n: &&Node| n.status != NodeStatus::Draft && !self.heads_branch(n);
+        let followed = self.nodes.iter().filter(goes_on);
+        let followed: BTreeSet<NodeId> = followed.filter_map(|n| n.parent_id).collect();
         let silent: Vec<_> = (self.accounts.iter())
             .filter(|a| a.driver != Driver::Claude && a.capabilities.plan)
             .map(|a| a.id)
@@ -975,7 +1046,7 @@ impl Model {
         self.nodes
             .iter()
             .filter(|n| wanted(n.id))
-            .filter(|n| !parents.contains(&n.id) || n.content.detached_from.is_some())
+            .filter(|n| !followed.contains(&n.id) || n.content.detached_from.is_some())
             .filter(|n| {
                 if n.content.detached_from.is_some() || silent.contains(&n.account_id) {
                     return true;
@@ -1010,6 +1081,7 @@ impl Model {
 
     pub(super) fn upsert_view(&mut self, v: clerse_protocol::View) {
         let v = self.with_ours(v);
+        self.card_seen(&v);
         if Some(v.project_id) != self.project {
             self.card_left_changed(v);
             return;
@@ -1024,11 +1096,10 @@ impl Model {
         }
     }
 
-    pub(super) fn drop_subtree(&mut self, id: NodeId) {
+    pub(super) fn subtree(&self, id: NodeId) -> BTreeSet<NodeId> {
         let Some(i) = self.index_of(id) else {
-            return;
+            return BTreeSet::new();
         };
-        let up = self.nodes[i].toward_chat();
         let mut gone: BTreeSet<NodeId> =
             (crate::derive::attempts_of(&self.nodes, id).into_iter()).collect();
         for n in &self.nodes[i..] {
@@ -1036,6 +1107,15 @@ impl Model {
                 gone.insert(n.id);
             }
         }
+        gone
+    }
+
+    pub(super) fn drop_subtree(&mut self, id: NodeId) {
+        let Some(i) = self.index_of(id) else {
+            return;
+        };
+        let up = self.nodes[i].toward_chat();
+        let gone = self.subtree(id);
         self.nodes.retain(|n| !gone.contains(&n.id));
         self.reorder();
         self.plans.retain(|k, _| !gone.contains(k));
@@ -1048,6 +1128,7 @@ impl Model {
     }
 
     pub(super) fn upsert_aside(&mut self, a: Aside) {
+        self.aside_seen(&a);
         match self.asides.iter_mut().find(|x| x.id == a.id) {
             Some(x) => *x = a,
             None => {
@@ -1081,7 +1162,23 @@ impl Model {
         self.keys_to_box = true;
         self.prompt.set(&current);
         self.desc_armed = Some(root);
-        self.status = DESCRIBING.into();
+        self.status.clear();
+    }
+
+    pub(crate) fn box_sign(&self) -> Option<&'static str> {
+        self.desc_armed.map(|_| DESCRIBING)
+    }
+
+    pub(crate) fn typing_brings_sign_back(&mut self) -> bool {
+        let covered = self.desc_armed.is_some()
+            && self.connected
+            && !self.status.is_empty()
+            && !self.status_is_error()
+            && self.selected.is_some_and(|at| self.says_under(at));
+        if covered {
+            self.status.clear();
+        }
+        covered
     }
 
     pub(crate) fn leave_description(&mut self) {
@@ -1089,9 +1186,6 @@ impl Model {
             return;
         }
         self.prompt.take();
-        if self.status == DESCRIBING {
-            self.status.clear();
-        }
         self.first_returned_to_box();
     }
 }

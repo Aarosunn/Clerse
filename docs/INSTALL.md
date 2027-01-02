@@ -16,7 +16,7 @@ Download it from [Releases](https://github.com/Aarosunn/Clerse/releases), then:
 sudo pacman -U ./clerse-0.2.3-1-x86_64.pkg.tar.zst    # install or update; paru -U works too
 ```
 
-It installs both programs to `/usr/bin`, a menu entry and an icon. To build the same package from a checkout (about 15 minutes):
+It installs both programs to `/usr/bin`, a menu entry and an icon. To build the same package from a checkout (about 15 minutes; it needs Zig or the ready library, [as below](#from-source)):
 
 ```sh
 cd dev/packaging && makepkg -f
@@ -24,7 +24,7 @@ cd dev/packaging && makepkg -f
 
 ## From source
 
-You need Rust stable and the development libraries of xkbcommon and xcb.
+You need Rust stable, the development libraries of xkbcommon and xcb, `curl`, `tar`, and Zig 0.17.x or the ready library of the terminal engine: [without Zig](DEVELOPING.md#without-zig).
 
 ```sh
 cargo build --release --bin clerse --bin clerse-daemon
@@ -53,7 +53,7 @@ If the daemon finds a `codex` or an `agy` when it starts, it appears in the mode
 
 - **Instructions.** Both read `AGENTS.md`, Antigravity `GEMINI.md` too. A project with only a `CLAUDE.md` gives them none, unless your own Codex settings name other files.
 - **Codex in Auto** writes in the project, `/tmp` and `$TMPDIR`, without network, and asks for more. Its web search is on and does not ask. Your own Codex rules and hooks can run things without a card.
-- **Antigravity** decides more by itself, so use it only in folders you trust. Before the first message Clerse asks about the files it reads there (`AGENTS.md`, `GEMINI.md`, `.agents/` and more). They cannot be left out: the choice is to start or not. It has no agents, side questions, images, `/compact`, Bypass or "always allow".
+- **Antigravity** decides more by itself, so use it only in folders you trust. Before the first message Clerse asks about the files it reads there (`AGENTS.md`, `GEMINI.md`, `.agents/` and more). They cannot be left out: the choice is to start or not. It has no side questions, images, `/compact`, Bypass or "always allow".
 - **Costs.** Both report no dollars, so the Cost page covers Claude only.
 
 ## A second Claude account

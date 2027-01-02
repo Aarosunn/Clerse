@@ -1,15 +1,15 @@
 use super::{Added, Opened, SessionEnd};
+use crate::App;
 use crate::data::store::{AccountRow, Along, FirstRepos, Starts, Store};
 use crate::features::clear::clear_window;
 use crate::features::describe::on_turn_completed;
-use crate::features::transcripts::cwd_key;
-use crate::{
-    App, SessionMessage, SessionMessages, SessionRead, SessionReply, SessionSaid,
-    read_session_messages,
+use crate::features::session_messages::{
+    SessionMessage, SessionMessages, SessionRead, SessionReply, SessionSaid, read_session_messages,
 };
+use crate::features::transcripts::cwd_key;
 use clerse_protocol::{
     Agent, Author, Driver, EndReason, FIRST_ACCOUNT, Node, NodeContent, NodeId, NodeStatus,
-    PermissionMode, ProjectId, Replayed, Role, ToolCall, ToolOutput,
+    PermissionMode, ProjectId, Replayed, Role, SessionNote, ToolCall, ToolOutput,
 };
 use serde_json::{Value, json};
 use std::io::Write;
@@ -142,9 +142,12 @@ impl Canvas {
     }
 
     fn open_as(&self, title: Option<&str>, messages: Vec<SessionMessage>) -> Opened {
-        let title = title.map(str::to_owned);
+        let read = SessionMessages {
+            name: title.map(str::to_owned),
+            ..told(vec![], messages)
+        };
         (self.store())
-            .open_session(self.project, FIRST_ACCOUNT, ID, title, messages)
+            .open_session(self.project, FIRST_ACCOUNT, ID, None, read)
             .unwrap()
     }
 
@@ -234,8 +237,11 @@ impl Canvas {
 
     fn all_rows(&self) -> Vec<String> {
         let mut rows = vec![];
-        for table in ["nodes", "attachments", "tool_outputs", "settings", "asides"] {
-            let db = self.store().db();
+        let db = self.store().db();
+        let tables = "SELECT name FROM sqlite_schema WHERE type = 'table'";
+        let mut tables = db.prepare(tables).unwrap();
+        let tables = tables.query_map([], |r| r.get::<_, String>(0)).unwrap();
+        for table in tables.map(Result::unwrap) {
             let mut stmt = db.prepare(&format!("SELECT * FROM {table}")).unwrap();
             let columns = stmt.column_count();
             let read = stmt.query_map([], |r| {
@@ -288,6 +294,7 @@ fn reply(row: usize, text: &str, calls: &[&str]) -> SessionMessage {
 
 fn told(grown: Vec<SessionMessage>, new: Vec<SessionMessage>) -> SessionMessages {
     SessionMessages {
+        name: None,
         grown,
         new,
         left: vec![],
@@ -300,6 +307,13 @@ fn said(message: &SessionMessage) -> &SessionReply {
     match &message.said {
         SessionSaid::Reply(reply) => reply,
         SessionSaid::Person { text, .. } => panic!("the person said {text:?}"),
+    }
+}
+
+fn stored(message: &SessionMessage) -> NodeContent {
+    NodeContent {
+        from_session_file: true,
+        ..said(message).content.clone()
     }
 }
 
@@ -334,7 +348,7 @@ fn opening_gives_messages_whole_outputs_a_picture_and_the_times_of_the_file() {
         config_dir: None,
     };
     let account = c.store().add_account(&second).unwrap();
-    let read = c.read(None).new;
+    let read = c.read(None);
     let opened = (c.store())
         .open_session(c.project, account, ID, None, read.clone())
         .unwrap();
@@ -362,8 +376,8 @@ fn opening_gives_messages_whole_outputs_a_picture_and_the_times_of_the_file() {
         parent = Some(*id);
     }
 
-    let answer = said(&read[1]);
-    assert_eq!(c.node(ids[1]).content, answer.content);
+    let answer = said(&read.new[1]);
+    assert_eq!(c.node(ids[1]).content, stored(&read.new[1]));
     assert_eq!(answer.whole_outputs["call"].text, long("all of it"));
     let whole = c.store().output(ids[1], "call").unwrap();
     assert_eq!(whole.as_ref(), answer.whole_outputs.get("call"));
@@ -527,7 +541,13 @@ fn a_session_of_a_branch_or_an_agent_is_in_the_window_that_shows_it() {
     c.in_session(reply, "agent", None);
     let opened = |c: &Canvas| {
         (c.store())
-            .open_session(c.project, FIRST_ACCOUNT, "agent", None, vec![])
+            .open_session(
+                c.project,
+                FIRST_ACCOUNT,
+                "agent",
+                None,
+                told(vec![], vec![]),
+            )
             .unwrap()
     };
     assert_eq!(opened(&c), Opened::Known(head));
@@ -594,10 +614,13 @@ fn every_message_has_one_reply_and_every_reply_a_message() {
     for reply in nodes.iter().filter(|n| n.role == Role::Assistant) {
         assert_eq!(reply.claude_session_id.as_deref(), Some(ID));
     }
-    assert_eq!(
-        (&nodes[3].content, &nodes[11].content),
-        (&stopped(), &stopped())
-    );
+    let without_an_answer = NodeContent {
+        from_session_file: true,
+        ..stopped()
+    };
+    for reply in [3, 11] {
+        assert_eq!(nodes[reply].content, without_an_answer);
+    }
     let woken = NodeContent {
         text: "Claude went on by itself".into(),
         woken: true,
@@ -812,12 +835,9 @@ fn a_late_answer_fills_the_empty_reply_and_then_grows_whole() {
 
     let half = c.runs("call", &long("first"));
     assert_eq!(c.catch_up(head), [empty]);
-    let stored = c.node(empty);
-    assert_eq!(&stored.content, &said(&c.read(None).new[3]).content);
-    assert_eq!(
-        (stored.status, stored.created_at),
-        (NodeStatus::Done, time(4))
-    );
+    let late = c.node(empty);
+    assert_eq!(late.content, stored(&c.read(None).new[3]));
+    assert_eq!((late.status, late.created_at), (NodeStatus::Done, time(4)));
     assert_eq!(c.end(empty).read_after, Some(half));
     let output = |call| c.store().output(empty, call).unwrap().map(|o| o.text);
     assert_eq!(output("call").unwrap(), long("first"));
@@ -836,7 +856,7 @@ fn a_late_answer_fills_the_empty_reply_and_then_grows_whole() {
     let whole = NodeContent {
         hidden: true,
         display_text: Some("as the user wrote it".into()),
-        ..said(&c.read(None).new[3]).content.clone()
+        ..stored(&c.read(None).new[3])
     };
     let grown = c.node(empty);
     assert_eq!(grown.content, whole);
@@ -851,6 +871,30 @@ fn a_late_answer_fills_the_empty_reply_and_then_grows_whole() {
     assert_eq!(output("later").unwrap(), long("second"));
     assert_eq!(c.line(head), ["> one", "1", "> two", "2", "> three", "3"]);
     assert_eq!(c.catch_up(head), NOTHING);
+}
+
+#[test]
+fn a_reply_that_says_unread_keeps_it_when_it_grows() {
+    let mut c = Canvas::new();
+    c.asks(TERMINAL, "one");
+    c.runs("call", "first");
+    let read = SessionMessages {
+        something_missing: true,
+        ..c.read(None)
+    };
+    let opened = (c.store()).open_session(c.project, FIRST_ACCOUNT, ID, None, read);
+    let Opened::New(head) = opened.unwrap() else {
+        panic!("new");
+    };
+    let reply = c.tip(head);
+    c.says(TERMINAL, "1");
+    assert_eq!(c.catch_up(head), [reply]);
+    let grown = NodeContent {
+        session_note: Some(SessionNote::Unread),
+        ..stored(&c.read(None).new[1])
+    };
+    assert_eq!(c.node(reply).content, grown);
+    assert_eq!(c.line(head), ["> one", "1"]);
 }
 
 #[test]
@@ -979,7 +1023,7 @@ fn only_the_reply_that_grew_is_changed() {
     let grown = same_time(reply(9, "text more", &["a", "b", "c"]));
     let first = c.store().window_line_ids(head).unwrap()[1];
     assert_eq!(grows(grown.clone()), [first]);
-    assert_eq!(c.node(first).content, said(&grown).content);
+    assert_eq!(c.node(first).content, stored(&grown));
     assert_eq!(c.store().resume_point(first).unwrap(), Some(uuid(9)));
     assert_eq!(grows(grown), NOTHING, "told a second time");
     assert_eq!(c.store().resume_point(ours).unwrap(), None);
@@ -1106,7 +1150,7 @@ fn an_error_in_the_middle_leaves_nothing_behind() {
     assert!(c.store().add_to_session(&end, read).is_err());
     assert_eq!(c.all_rows(), before);
     let other = "22222222-2222-4222-8222-222222222222";
-    let read = c.read(None).new;
+    let read = c.read(None);
     let opened = (c.store()).open_session(c.project, FIRST_ACCOUNT, other, None, read);
     assert!(opened.is_err());
     assert_eq!(c.all_rows(), before);
@@ -1131,4 +1175,30 @@ fn a_whole_output_with_an_edit_keeps_its_files() {
         panic!("{opened:?}");
     };
     assert_eq!(c.store().output(c.tip(head), "edit").unwrap(), Some(whole));
+}
+
+#[test]
+fn nothing_of_an_opened_session_is_left_when_its_chat_is_erased() {
+    let mut c = Canvas::new();
+    let source = json!({"type": "base64", "media_type": "image/png", "data": PICTURE});
+    let picture = json!({"type": "image", "source": source});
+    c.asks(
+        TERMINAL,
+        json!([{"type": "text", "text": "zanzibar"}, picture]),
+    );
+    c.runs("call", &long("zanzibar"));
+    c.says(TERMINAL, "zanzibar");
+    c.asks(TERMINAL, "zanzibar");
+    let Opened::New(head) = c.open_as(Some("zanzibar"), c.read(None).new) else {
+        panic!("new");
+    };
+    let words = [ID, PICTURE, "zanzibar"];
+    let left = || {
+        let rows = c.all_rows();
+        words.map(|word| rows.iter().filter(|row| row.contains(word)).count())
+    };
+    assert_eq!(left(), [2, 1, 4], "{:#?}", c.all_rows());
+    c.store().wipe(head, 1).unwrap().unwrap();
+    assert!(c.store().erase_chat(head).unwrap().is_some());
+    assert_eq!(left(), [0, 0, 0], "{:#?}", c.all_rows());
 }

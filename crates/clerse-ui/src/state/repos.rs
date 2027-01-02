@@ -26,6 +26,11 @@ impl Repos {
         }
     }
 
+    pub(super) fn paths(&self) -> impl Iterator<Item = &str> {
+        let lists = self.of_chats.iter().flat_map(IdMap::values);
+        lists.flatten().map(|repo| repo.path.as_str())
+    }
+
     fn known(&self, path: String) -> Repo {
         let mut known = self.of_chats.iter().flat_map(IdMap::values).flatten();
         let there = known.find(|r| r.path == path).is_none_or(|r| r.there);
@@ -138,6 +143,14 @@ impl Model {
         if self.repos.of_chats.is_some() && self.repos_of(chat).is_none() {
             let list = self.repos_request(chat);
             self.view_calls.extend(list);
+        }
+    }
+
+    pub(super) fn repos_as_of(&mut self, other: NodeId, chat_id: NodeId) {
+        let not_listed = self.repos_of(chat_id).is_none();
+        if let Some(repos) = self.repos_of(other).filter(|_| not_listed) {
+            let repos = repos.to_vec();
+            self.repos.changed(ChatRepos { chat_id, repos });
         }
     }
 

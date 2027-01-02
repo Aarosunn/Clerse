@@ -78,6 +78,10 @@ pub struct SectionHold {
 }
 
 impl SectionHold {
+    fn comes_back(&self) -> bool {
+        self.grip == Grip::Move && self.pressed.way.is_some()
+    }
+
     pub fn at(&self, d: (f32, f32), view: Rect) -> SectionLayout {
         let s = &self.pressed.layout;
         let by = (f64::from(d.0), f64::from(d.1));
@@ -343,7 +347,11 @@ impl Workbench {
                 HoldEnd::Ended
             }
             Some(Hold::Section(s)) if s.moved => {
-                self.end_section(*s);
+                if s.comes_back() {
+                    self.section_back(&s);
+                } else {
+                    self.end_section(*s);
+                }
                 HoldEnd::Moved
             }
             Some(Hold::Section(_)) => HoldEnd::Ended,
@@ -383,19 +391,29 @@ impl Workbench {
         if matches!(&hold, Hold::Section(s) if s.moved) {
             self.suppress_head_click = true;
         }
+        match hold {
+            Hold::Resize(r) => {
+                let now = self.now_ms();
+                self.motion.drop_lift(now);
+                if let Some(l) = self.live_mut() {
+                    l.ui.win_size.remove(&r.id);
+                    l.dirty = true;
+                }
+            }
+            Hold::Section(s) => self.section_back(&s),
+        }
+    }
+
+    fn section_back(&mut self, s: &SectionHold) {
         let now = self.now_ms();
         self.motion.drop_lift(now);
+        if s.moved && s.comes_back() {
+            (self.chat_glides_home, self.keep_camera) = (true, true);
+        }
         if let Some(l) = self.live_mut() {
-            match hold {
-                Hold::Resize(r) => {
-                    l.ui.win_size.remove(&r.id);
-                }
-                Hold::Section(s) => {
-                    l.ui.section_hold = None;
-                    if let Some(to) = s.slid {
-                        l.ui.slid.put_back(s.pressed.layout.root, to);
-                    }
-                }
+            l.ui.section_hold = None;
+            if let Some(to) = s.slid {
+                l.ui.slid.put_back(s.pressed.layout.root, to);
             }
             l.dirty = true;
         }
@@ -455,6 +473,7 @@ mod tests {
             open,
             views: vec![],
             flows: false,
+            way: None,
         }
     }
 

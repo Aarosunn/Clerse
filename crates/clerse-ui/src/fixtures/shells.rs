@@ -45,6 +45,7 @@ pub fn model() -> Model {
         ended_at: (status != ShellStatus::Running).then_some(now - (ago - ran) * 1_000),
         waited: false,
         told: status == ShellStatus::Failed,
+        quiet_since: None,
     };
     let shells = vec![
         shell(1, ShellStatus::Running, 124, 0),

@@ -1,8 +1,11 @@
 use super::*;
-use crate::data::store::{Along, NewMessage, Store};
-use crate::features::canvas_chats;
+use crate::data::store::{Along, Count, NewMessage, NewSchedule, Store};
+use crate::drivers::event::BackgroundLine;
+use crate::execution::pool::Pool;
+use crate::features::{canvas_chats, spawned::Spawned};
 use clerse_protocol::{
-    ChatInbox, MessageId, MessageState, NodeContent, Role, TurnOptions, Writer, WrittenBy,
+    Agent, ChatInbox, ItemState, MessageId, MessageState, NodeContent, Role, TurnOptions, When,
+    Writer, WrittenBy,
 };
 use proptest::prelude::*;
 
@@ -93,16 +96,32 @@ impl Chat {
         let new = NewMessage {
             head: self.head,
             by,
+            about: None,
             text: "words",
             goes_along,
             options: &TurnOptions::default(),
             attach: &[],
+            schedule: None,
         };
         let id = self.app.store.add_message(&new).unwrap();
         self.posted.push((id, writer, goes_along));
         if writer == Writer::Owner {
             self.opened();
         }
+    }
+
+    fn post_scheduled(&self) -> MessageId {
+        let when = When::Once { at: 1 };
+        let new = NewSchedule {
+            head: self.head,
+            text: "words",
+            when: &when,
+            zone: None,
+            next_at: 1,
+        };
+        let schedule = self.app.store.add_schedule(&new).unwrap().id;
+        let sent = self.app.store.send_schedule_now(schedule).unwrap();
+        sent.expect("it is there")
     }
 
     fn opened(&mut self) {
@@ -124,7 +143,7 @@ impl Chat {
             head: self.head,
             id,
             along: vec![],
-            counts: false,
+            counts: Count::Anew,
         };
         let may_go = inbox::may_go(&self.app, &taken).unwrap();
         assert!(!may_go, "what was taken before the stop");
@@ -145,7 +164,11 @@ impl Chat {
             Next::Take { id, along, counts } => {
                 assert!(!self.shut, "taken after a stop, a failure or a start");
                 self.check_order(&before, id);
-                self.in_row = if counts { self.in_row + 1 } else { 0 };
+                self.in_row = match counts {
+                    Count::OneMore => self.in_row + 1,
+                    Count::Anew => 0,
+                    Count::Stays => self.in_row,
+                };
                 assert!(self.in_row <= MOST);
                 self.sent.extend(std::iter::once(&id).chain(&along));
                 self.reply(
@@ -288,13 +311,51 @@ async fn a_reply_that_ended_badly_in_the_terminal_holds_no_message_back() {
             chat.free(ends);
             chat.post(Writer::Clerse, false);
             if in_the_terminal {
-                chat.app.store.set_resume_point(chat.tip, "a").unwrap();
+                let read_there = |reply: &mut Node| {
+                    reply.content.from_session_file = true;
+                    Ok::<(), ()>(())
+                };
+                chat.app.store.patch_node(chat.tip, read_there).unwrap();
             }
             let next = look(&chat.app, chat.head).unwrap();
             let goes = matches!(next, Next::Take { .. });
             assert_eq!(goes, in_the_terminal, "{ends:?}: {next:?}");
         }
     }
+}
+
+#[test]
+fn a_message_with_a_time_goes_first_and_leaves_the_count_as_it_is() {
+    let mut chat = Chat::new();
+    for _ in 0..MOST {
+        chat.post(Writer::Chat, false);
+        chat.free(Ends::Fine);
+    }
+    assert_eq!(chat.inbox().in_row, MOST);
+    let scheduled = chat.post_scheduled();
+    chat.posted.push((scheduled, Writer::Owner, false));
+    chat.free(Ends::Fine);
+    assert!(chat.sent.contains(&scheduled));
+    assert_eq!(chat.inbox().in_row, MOST);
+    chat.post(Writer::Chat, false);
+    let row = Next::Pause(Pause::Row, None);
+    assert_eq!(look(&chat.app, chat.head).unwrap(), row);
+    chat.post_scheduled();
+    assert_eq!(chat.inbox().paused, Some(Pause::Row), "it opens nothing");
+}
+
+#[test]
+fn in_an_archived_folder_a_message_with_a_time_waits_and_the_users_goes() {
+    let mut chat = Chat::new();
+    chat.post_scheduled();
+    let (store, project) = (&chat.app.store, chat.inbox().project_id);
+    let set = |state| store.update_project(project, None, Some(state), None, None);
+    set(ItemState::Archived).unwrap().unwrap();
+    assert_eq!(look(&chat.app, chat.head).unwrap(), Next::Nothing);
+    chat.post(Writer::Owner, false);
+    let users = chat.posted[0].0;
+    let next = look(&chat.app, chat.head).unwrap();
+    assert!(matches!(next, Next::Take { id, .. } if id == users));
 }
 
 #[test]
@@ -312,4 +373,169 @@ fn nothing_is_sent_or_held_in_a_wiped_chat() {
         failed(&chat.app, chat.head, &refused).unwrap();
         assert_eq!(chat.inbox(), before, "{ends:?}");
     }
+}
+
+#[test]
+fn the_notes_of_clerse_that_wait_go_in_one_reply_and_count_once() {
+    let (owner, chat, clerse) = (Writer::Owner, Writer::Chat, Writer::Clerse);
+    for (waits, id, along) in [
+        (vec![clerse, chat, clerse, clerse], 1, vec![3, 4]),
+        (vec![chat, clerse, clerse], 1, vec![]),
+        (vec![clerse, clerse, owner], 3, vec![]),
+        (vec![clerse], 1, vec![]),
+    ] {
+        let waits: Vec<_> = (1..)
+            .zip(waits)
+            .map(|(id, writer)| Waits {
+                id,
+                writer,
+                goes_along: false,
+                is_of_command: false,
+                is_scheduled: false,
+            })
+            .collect();
+        let from_the_user = waits[id as usize - 1].writer == owner;
+        let taken = Next::Take {
+            id,
+            along,
+            counts: match from_the_user {
+                true => Count::Anew,
+                false => Count::OneMore,
+            },
+        };
+        let next_after = |in_row| next(None, in_row, &waits, LastReply::Fine, MOST);
+        assert_eq!(next_after(MOST - 1), taken, "{waits:?}");
+        let at_the_most = match from_the_user {
+            true => taken,
+            false => Next::Pause(Pause::Row, None),
+        };
+        assert_eq!(next_after(MOST), at_the_most, "{waits:?}");
+    }
+}
+
+#[tokio::test]
+async fn a_note_whose_result_is_collected_on_its_way_is_not_sent() {
+    for collected in [0, 1] {
+        let mut chat = Chat::new();
+        chat.post(Writer::Owner, false);
+        chat.free(Ends::Fine);
+        let (store, project) = (&chat.app.store, chat.inbox().project_id);
+        let mut helpers = vec![];
+        for call in ["a", "b"] {
+            let helper = Agent {
+                account_id: Some(1),
+                ..Agent::started(project, chat.tip, call, 1)
+            };
+            let none = NodeContent::default;
+            let (helper, _, mut reply) = store.insert_agent(&helper, none(), none()).unwrap();
+            reply.status = NodeStatus::Done;
+            Spawned::new(helper.clone(), false).follow(&chat.app, &reply, "/p".as_ref());
+            helpers.push(helper);
+        }
+        let taken = match look(&chat.app, chat.head).unwrap() {
+            Next::Take { id, along, counts } => Taken {
+                head: chat.head,
+                id,
+                along,
+                counts,
+            },
+            other => panic!("{other:?}"),
+        };
+        let notes = [taken.id, taken.along[0]];
+        assert_eq!(taken.along.len(), 1);
+        assert!(inbox::may_go(&chat.app, &taken).unwrap());
+        store.give(&[&helpers[collected]], chat.tip).unwrap();
+        assert!(!inbox::may_go(&chat.app, &taken).unwrap());
+
+        let next = look(&chat.app, chat.head).unwrap();
+        let left = notes[1 - collected];
+        assert!(
+            matches!(next, Next::Take { id, .. } if id == left),
+            "{next:?}"
+        );
+        let kept = store.message(notes[collected]).unwrap().unwrap().0;
+        assert_eq!(kept.state, MessageState::Removed);
+    }
+}
+
+#[test]
+fn a_note_about_a_command_goes_with_no_other() {
+    let note = |id, is_of_command| Waits {
+        id,
+        writer: Writer::Clerse,
+        goes_along: false,
+        is_of_command,
+        is_scheduled: false,
+    };
+    for (waits, along) in [
+        (vec![note(1, false), note(2, true), note(3, false)], vec![3]),
+        (vec![note(1, true), note(2, true), note(3, false)], vec![3]),
+    ] {
+        let taken = Next::Take {
+            id: 1,
+            along,
+            counts: Count::OneMore,
+        };
+        assert_eq!(next(None, 0, &waits, LastReply::Fine, MOST), taken);
+    }
+}
+
+#[tokio::test(start_paused = true)]
+async fn the_users_message_right_after_a_reply_goes_before_the_notes_of_clerse() {
+    let mut chat = Chat::new();
+    chat.post(Writer::Clerse, false);
+    let (app, head) = (chat.app.clone(), chat.head);
+    let goes = || matches!(look(&app, head).unwrap(), Next::Take { .. });
+    assert!(goes(), "no reply has just ended");
+    drop(app.claim_turn(Some(head), 1).unwrap());
+    tokio::time::advance(USER_FIRST / 2).await;
+    assert!(!goes(), "the user may be sending");
+
+    drop(app.claim_turn(Some(head), 1).unwrap());
+    tokio::time::advance(USER_FIRST / 2).await;
+    assert!(!goes(), "anew after each reply");
+    chat.post(Writer::Owner, false);
+    let users = chat.posted[1].0;
+    let next = look(&app, head).unwrap();
+    assert!(matches!(next, Next::Take { id, .. } if id == users));
+    chat.delete(1);
+    tokio::time::advance(USER_FIRST / 2).await;
+    assert!(goes());
+}
+
+#[tokio::test]
+async fn a_note_about_a_command_waits_while_the_cli_may_tell_it_itself() {
+    let chat = Chat::new();
+    let (app, head) = (chat.app.clone(), chat.head);
+    let mut running = crate::features::shells::Running::new(&app, 1);
+    let task = "b1".to_owned();
+    let shell = Some(("toolu_b1".to_owned(), "Wait".to_owned()));
+    let begun = BackgroundLine::Started {
+        task: task.clone(),
+        shell,
+    };
+    running.on_line(begun, head, &[], true);
+    let ended = BackgroundLine::Ended {
+        task,
+        status: clerse_protocol::ShellStatus::Done,
+        exit_code: Some(0),
+        output: None,
+    };
+    running.on_line(ended, head, &[], true);
+    let goes = || matches!(look(&app, head).unwrap(), Next::Take { .. });
+    assert!(goes());
+
+    let changed = app.inbox_changed.notified();
+    let settling = Pool::settling(&app, head);
+    assert!(!goes(), "its reply settles");
+    drop(settling);
+    changed.await;
+    assert!(goes());
+
+    let project = chat.inbox().project_id;
+    let none = NodeContent::default();
+    let other = (app.store).insert_node(project, None, Role::User, NodeStatus::Done, none);
+    let elsewhere = Pool::settling(&app, other.unwrap().id);
+    assert!(goes(), "that is another chat");
+    drop(elsewhere);
 }

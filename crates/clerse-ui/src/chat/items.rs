@@ -9,33 +9,54 @@ use gpui::{AnyElement, App, IntoElement, MouseButton, SharedString, Window, div,
 use super::live::TurnTime;
 use super::slash::{SuggestBody, SuggestView};
 use crate::app::ui_state::{ComposerView, Hit, Menu, Row};
-use crate::canvas::scene::{Dot, Item, RowTime, ToolGroup, ToolRow, WinId};
+use crate::canvas::scene::{Dot, Item, OpenCommand, RowTime, Told, ToolGroup, ToolRow, WinId};
 use crate::derive::rows_shown;
-use crate::state::side_windows::SideKind;
+use crate::state::Stoppable;
 
-#[derive(Clone, Copy, Debug, PartialEq)]
+#[derive(Clone, Debug, PartialEq)]
+pub struct CommandPart {
+    pub command: SharedString,
+    pub named: SharedString,
+}
+
+#[derive(Clone, Debug, PartialEq)]
 pub enum ToolClick {
     Group(usize),
     Open(usize),
+    Command(usize),
+    Heredoc(usize, usize),
+    Part(CommandPart),
     Minimise,
     Restore,
     Plan,
     DismissPlan,
     Window(WinId),
+    Chat(clerse_protocol::NodeId),
     PinPlan,
     Retry,
     TellShell(clerse_protocol::ShellId),
     StopShell(clerse_protocol::ShellId),
+    StopHelper(clerse_protocol::AgentId),
     StopAgents(clerse_protocol::NodeId),
 }
 
 pub const MINIMISE_TIP: &str = "Minimise to a wrench";
 pub const UNFOLD_TIP: &str = "Show the full line";
-pub const SHELL_TIP: &str = "Open its output";
+pub const OUTPUT_TIP: &str = "Open its output";
 pub const RETRY_TIP: &str = "Ask the same message again";
 pub const TURN_TIME_TIP: &str = "How long this turn took";
 
 pub type ToolHandler = Rc<dyn Fn(ToolClick, &mut Window, &mut App)>;
+
+pub(super) fn press_part(command: SharedString, on: ToolHandler) -> ui::PressPart {
+    Rc::new(move |part, w, cx| {
+        let part = CommandPart {
+            command: command.clone(),
+            named: part.named.clone(),
+        };
+        on(ToolClick::Part(part), w, cx);
+    })
+}
 
 fn tool_mark(s: crate::canvas::scene::ToolState) -> ui::ToolMark {
     use crate::canvas::scene::ToolState as S;
@@ -87,7 +108,7 @@ pub fn tool_view(
             .id(SharedString::from(id))
             .cursor_pointer()
             .hover(move |s| s.bg(color(agent.grey(CHAT_RAISED))))
-            .on_click(move |_, w, cx| on(click, w, cx))
+            .on_click(move |_, w, cx| on(click.clone(), w, cx))
             .when_some(tip, |d, tip| d.tooltip(ui::text_tip(tip)))
             .into_any_element()
     };
@@ -112,6 +133,52 @@ pub fn tool_view(
                 .into_any_element(),
         )
     };
+    let steps = |index: usize, open: &OpenCommand| {
+        let k = size / TOOL_ROW_TYPE;
+        let key = format!("{key}-{index}");
+        let lines = (open.lines.iter().enumerate()).map(|(n, line)| match line {
+            ui::CommandLine::Step {
+                text,
+                inks,
+                parts,
+                risk,
+                ..
+            } => {
+                let pressable = on.clone().map(|on| ui::PressableParts {
+                    id: format!("tool-step-{key}-{n}"),
+                    parts: parts.clone(),
+                    on_press: press_part(open.command.clone(), on),
+                });
+                ui::command_step(k, text, inks, *risk, pressable).into_any_element()
+            }
+            ui::CommandLine::CantTell => ui::command_cant_tell(k).into_any_element(),
+            ui::CommandLine::Heredoc { text, lines, risk } => {
+                let is_open = open.unfolded.contains(&n);
+                let id = format!("tool-heredoc-{key}-{n}");
+                let sel = id.clone();
+                let fold = ui::heredoc_fold(k, *lines, is_open, agent)
+                    .id(SharedString::from(id))
+                    .debug_selector(move || sel)
+                    .when_some(on.clone(), |d, on| {
+                        d.on_click(move |_, w, cx| on(ToolClick::Heredoc(index, n), w, cx))
+                    });
+                let text = is_open.then(|| {
+                    let sel = format!("tool-heredoc-text-{key}-{n}");
+                    ui::heredoc_text(k, text).debug_selector(move || sel)
+                });
+                let head = ui::heredoc_head(k, fold, *risk);
+                (div().flex().flex_col().child(head).children(text)).into_any_element()
+            }
+        });
+        let output = on.clone().filter(|_| can_open).map(|on| {
+            ui::output_button(k, format!("tool-output-{key}"), agent)
+                .tooltip(ui::text_tip(OUTPUT_TIP))
+                .on_click(move |_, w, cx| on(ToolClick::Open(index), w, cx))
+                .into_any_element()
+        });
+        let sel = format!("tool-steps-{key}");
+        ui::command_steps(k, agent, lines, output).debug_selector(move || sel)
+    };
     let one = |r: &ToolRow, wrench: Option<u32>| {
         let row = ui::tool_row_warned(
             (size, agent),
@@ -121,17 +188,29 @@ pub fn tool_view(
                 rest: &r.target,
                 counts: "",
                 note: &r.note(),
+                command: r.command.as_ref().map(|c| ui::CommandHead {
+                    says: &c.says,
+                    risk: c.risk,
+                    is_open: c.open.is_some(),
+                }),
             },
             dash(format!("tool-min-{key}-{}", r.index), r.over()),
             tool_mark(r.state),
             also(r),
         );
-        line(
-            row,
-            format!("tool-{key}-{}", r.index),
-            (r.opens && can_open).then_some(ToolClick::Open(r.index)),
-            (r.background == Some(SideKind::Shells)).then_some(SHELL_TIP),
-        )
+        let click = match &r.command {
+            Some(_) => Some(ToolClick::Command(r.index)),
+            None => (r.opens && can_open).then_some(ToolClick::Open(r.index)),
+        };
+        let head = line(row, format!("tool-{key}-{}", r.index), click, None);
+        let Some(open) = r.command.as_ref().and_then(|c| c.open.as_ref()) else {
+            return head;
+        };
+        div()
+            .w_full()
+            .child(head)
+            .child(steps(r.index, open))
+            .into_any_element()
     };
     match it {
         Item::Tool(r) if r.verb == "You chose:" => ui::text(size, TEXT_SECONDARY)
@@ -149,6 +228,7 @@ pub fn tool_view(
                     rest: &r.target,
                     counts: "",
                     note: "",
+                    command: None,
                 },
                 None,
                 tool_mark(r.state),
@@ -156,6 +236,25 @@ pub fn tool_view(
             )
             .debug_selector(|| "reply-changed".to_string())
             .into_any_element()
+        }
+        Item::SameFile(same) => {
+            let words = same.words();
+            let by = same.by.as_ref().map(|(chat, name)| {
+                let (chat, on) = (*chat, on.clone());
+                let go = on.map(|on| -> ui::GoHandler {
+                    Rc::new(move |w, cx| on(ToolClick::Chat(chat), w, cx))
+                });
+                (name.clone(), go)
+            });
+            let line = ui::SameFileLine {
+                file: same.file.clone().into(),
+                more: same.more(),
+                branch: same.branch.clone().into(),
+                by,
+            };
+            ui::same_file_line(size / TOOL_ROW_TYPE, key, line)
+                .debug_selector(|| format!("same-file: {words}"))
+                .into_any_element()
         }
         Item::ToolGroup(g) => {
             let mark = g.warn.as_ref().map(|tip| {
@@ -177,6 +276,7 @@ pub fn tool_view(
                     rest: &g.rest,
                     counts,
                     note: &note,
+                    command: None,
                 },
                 dash(format!("tools-min-{key}"), !g.state.busy()),
                 tool_mark(g.state),
@@ -227,6 +327,26 @@ pub fn tool_view(
         }
         Item::Woken(text) => {
             ui::shell_news(size / TOOL_ROW_TYPE, text.clone(), div()).into_any_element()
+        }
+        Item::Note(told) => ui::news_of(size / TOOL_ROW_TYPE, words_of(told), None)
+            .debug_selector(|| format!("note: {told}"))
+            .into_any_element(),
+        Item::Silent { what, told } => {
+            let (name, click) = match *what {
+                Stoppable::Agent(id) => ("agent", ToolClick::StopHelper(id)),
+                Stoppable::Shell(id) => ("shell", ToolClick::StopShell(id)),
+            };
+            let (Stoppable::Agent(id) | Stoppable::Shell(id)) = *what;
+            let stop = on.map(|on| {
+                let sel = format!("silent-stop-{name}-{id}");
+                ui::quiet_button(sel, "Stop", SHELL_TELL, agent)
+                    .mr(u(-8.))
+                    .on_click(move |_, w, cx| on(click.clone(), w, cx))
+                    .into_any_element()
+            });
+            ui::news_of(size / TOOL_ROW_TYPE, words_of(told), stop)
+                .debug_selector(|| format!("silent: {told}"))
+                .into_any_element()
         }
         Item::Repos { words, .. } => {
             let named = format!("repos-{key}: {words}");
@@ -301,6 +421,14 @@ pub fn tool_view(
                 .into_any_element()
         }
         _ => div().into_any_element(),
+    }
+}
+
+fn words_of(told: &Told) -> ui::NewsOf {
+    ui::NewsOf {
+        lead: told.lead,
+        name: told.name.clone().into(),
+        says: told.says,
     }
 }
 
@@ -406,7 +534,7 @@ pub fn wrenches(
                 (Some(on), Some(click)) => w
                     .cursor_pointer()
                     .tooltip(ui::text_tip(format!("{label} \u{b7} click to open")))
-                    .on_click(move |_, w, cx| on(click, w, cx))
+                    .on_click(move |_, w, cx| on(click.clone(), w, cx))
                     .into_any_element(),
                 _ => w.tooltip(ui::text_tip(label)).into_any_element(),
             }
@@ -474,7 +602,7 @@ pub fn perm_preview(
     agent: ui::AgentLook,
     on_more: Rc<impl Fn(&mut Window, &mut App) + 'static>,
 ) -> Option<AnyElement> {
-    if p.files.is_empty() && p.details.is_empty() {
+    if p.files.is_empty() && p.details.is_empty() && p.opening.is_none() {
         return None;
     }
     let details = p.details.iter().map(|d| d.clone().into()).collect();
@@ -503,7 +631,7 @@ pub fn perm_preview(
         let counts = (f.added + f.removed > 0).then_some((f.added, f.removed));
         ui::perm_file(f.path.clone(), f.change, counts, diff)
     });
-    Some(ui::perm_facts(details, files.collect()).into_any_element())
+    Some(ui::perm_facts(p.opening.clone(), details, files.collect()).into_any_element())
 }
 
 struct AskRows {
@@ -579,6 +707,8 @@ pub fn hit(h: ComposerHit) -> Option<Hit> {
         | ComposerHit::QueueEdit
         | ComposerHit::QueueClear
         | ComposerHit::Chip(_)
+        | ComposerHit::OpenChip(_)
+        | ComposerHit::PressChips
         | ComposerHit::Suggest(_)
         | ComposerHit::BranchHere
         | ComposerHit::SendAnyway
@@ -630,7 +760,8 @@ pub fn full_composer(
         ),
         Some((Menu::Context, ..)) => c.menu(ui::ComposerMenu::Context, vec![], None),
         Some((Menu::Folders, ..)) => c.menu(ui::ComposerMenu::Folders, vec![], None),
-        Some((Menu::Model, ..)) | None => c,
+        Some((Menu::Copies, ..)) => c.menu(ui::ComposerMenu::Copies, vec![], None),
+        Some((Menu::Model | Menu::Later, ..)) | None => c,
     }
 }
 
@@ -683,7 +814,9 @@ fn suggest_list(
 fn popover_row(r: &Row) -> ui::PopoverRow {
     let mut p = ui::popover_row(r.label)
         .selected(r.selected)
-        .disabled(r.disabled);
+        .disabled(r.disabled)
+        .apart(r.apart)
+        .switched(r.switched);
     if let Some(h) = r.hint {
         p = p.right(h);
     }
@@ -804,6 +937,7 @@ mod turn_time_tests {
         let row = |time, state, index| ToolRow {
             verb: "Read".into(),
             target: "a.rs".into(),
+            file: None,
             stat: None,
             time,
             state,
@@ -811,6 +945,7 @@ mod turn_time_tests {
             opens: true,
             also: None,
             background: None,
+            command: None,
         };
         let one = |time, state| Item::Tool(row(time, state, 0));
         assert_eq!(
@@ -854,6 +989,7 @@ mod turn_time_tests {
         let row = |verb: &str, stat: &str, time, state| ToolRow {
             verb: verb.into(),
             target: "a.rs".into(),
+            file: None,
             stat: Some(stat.into()),
             time: Some(time),
             state,
@@ -861,6 +997,7 @@ mod turn_time_tests {
             opens: true,
             also: None,
             background: None,
+            command: None,
         };
         let edit = |time, state| row("Edit", "+2 \u{2212}1", time, state);
         assert_eq!(edit(says("running 3s"), T::Running).note(), "running 3s");

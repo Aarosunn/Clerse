@@ -1,10 +1,10 @@
-use super::message::WHO_WROTE_IT;
+use super::message::{NOTE_OF_CLERSE, WHO_WROTE_IT};
 use super::{DENY_NOTE, Place, Plan, not_hidden, one_time_notes, root_of, went_on};
 use crate::data::store::{Along, NewAttachment, NewBranch, Step};
 use crate::errors::{bad_request, internal, not_found};
 use crate::features::attachments::{input_of, new_attachment};
 use crate::features::plan::PlanNote;
-use crate::features::{clear, inbox, mode, reports, saved_prompts};
+use crate::features::{clear, inbox, mode, reports, saved_prompts, shells};
 use crate::{App, TurnSlot};
 use clerse_protocol::{
     AgentId, AttachmentId, AttachmentInput, AttachmentKind, AttachmentRef, Event, Node,
@@ -85,6 +85,14 @@ pub(super) fn store(
             with.note(name, text.clone());
         }
     }
+    let waiting = match place.head {
+        Some(head) if plan.takes_attachments => inbox::notes_along(app, head, line)?,
+        _ => vec![],
+    };
+    let (notes, texts): (Vec<_>, Vec<_>) = waiting.into_iter().unzip();
+    for text in texts {
+        with.note(NOTE_OF_CLERSE, text);
+    }
     for (view_id, a) in std::mem::take(&mut plan.linked) {
         with.add(new_attachment(a, Some(view_id)));
     }
@@ -102,6 +110,7 @@ pub(super) fn store(
         attach: &with.new,
         sent: plan.saved.map(|read| read.id),
         taken: plan.taken.as_ref(),
+        notes: &notes,
         uses_up: plan.uses_up(),
         ends_bypass: bypass_end.as_ref().map(|end| end.head),
     };
@@ -131,9 +140,17 @@ pub(super) fn store(
         },
     );
     if let Some(taken) = &plan.taken {
+        if let Some(shell) = plan.shell {
+            shells::announce(app, shell, app.store.shell(shell));
+        }
         inbox::announce(app, taken.head)?;
-    } else if plan.shell.is_none() && plan.by.is_none() {
-        inbox::owner_spoke(app, mode::window_head(&app.store, user.id)?);
+    } else {
+        if plan.shell.is_none() && plan.by.is_none() {
+            inbox::owner_spoke(app, mode::window_head(&app.store, user.id)?);
+        }
+        if let Some(head) = place.head.filter(|_| !notes.is_empty()) {
+            inbox::notes_changed(app, head);
+        }
     }
     if let Some((window, left)) = saved_left {
         saved_prompts::announce(app, project, window, left);

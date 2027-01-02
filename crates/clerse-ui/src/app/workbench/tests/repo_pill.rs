@@ -3,6 +3,7 @@ use crate::state::tests::project;
 use clerse_protocol::{ChatRepos, Repo};
 use clerse_theme::motion::desktop_asks;
 
+mod asked;
 mod lines;
 mod missing;
 

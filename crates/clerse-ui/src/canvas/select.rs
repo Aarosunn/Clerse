@@ -47,7 +47,7 @@ pub fn select_window(scene: &mut Scene, id: WinId, saved: &mut HashMap<WinId, Co
         placeholder: "Reply, or press / for commands".into(),
         mode: "normal",
         context_tokens: String::new(),
-        agents: 0,
+        agents: Default::default(),
         context_fill: 0.,
         context_base: None,
         model_id: None,
@@ -55,6 +55,7 @@ pub fn select_window(scene: &mut Scene, id: WinId, saved: &mut HashMap<WinId, Co
         model: String::new(),
         effort: String::new(),
         repos: None,
+        copies: None,
     });
     if scene.crumb.len() >= 3 {
         scene.crumb[1].text = title;

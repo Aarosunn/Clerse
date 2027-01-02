@@ -2,7 +2,7 @@ use super::*;
 use crate::control::permissions;
 use crate::data::store::{Starts, now_ms};
 use crate::drivers::event::{AgentLine, ToolEnd, ToolStart};
-use crate::drivers::event::{Ask, TurnEnd};
+use crate::drivers::event::{Ask, FromPhone, TurnEnd};
 use crate::drivers::event::{AskId, BackgroundLine, SubagentToolUseLine};
 use crate::drivers::script;
 use crate::drivers::{Folders, Purpose};
@@ -11,6 +11,7 @@ use crate::features::accounts::Cli;
 use crate::features::agent_tools;
 use crate::features::chat::{ChatPatch, update_chat};
 use crate::features::folder::Folder;
+use crate::features::quiet::{self, tests::move_clock};
 use clerse_protocol::{Allow, Decision, Driver, NodeContent, Role, ShellStatus, ToolStop};
 use clerse_protocol::{Author, ItemState};
 use clerse_protocol::{PermissionOutcome, ToolKind};
@@ -93,6 +94,7 @@ fn new_turn() -> (tempfile::TempDir, Arc<App>, Turn) {
         spawned: None,
         changes: None,
         found: None,
+        worked_in: Default::default(),
         app: app.clone(),
         project_id: proj.id,
         chat_root: root.id,
@@ -273,7 +275,7 @@ async fn subagent_can_use_tool_is_not_parked_in_early_and_settle_clears_early() 
 
 fn prompt() -> Prompt {
     Prompt {
-        text: "hi".into(),
+        text: PromptText::own("hi"),
         attachments: vec![],
     }
 }
@@ -290,6 +292,48 @@ fn completed(context_follows: bool) -> DriverEvent {
         context_follows,
         unsent: false,
     })
+}
+
+fn from_phone(text: &str) -> Woke {
+    Woke::Phone(FromPhone {
+        ids: vec!["p".into()],
+        session: None,
+        text: Some(text.into()),
+        files: vec![],
+    })
+}
+
+#[tokio::test]
+async fn a_message_from_the_phone_that_comes_with_ours_stands_quoted_before_its_answer() {
+    for before_we_took_it in [true, false] {
+        let (_dir, app, mut turn) = new_turn();
+        let (session, script) = script::session(1);
+        let mut live = parked(&turn, session);
+        match before_we_took_it {
+            true => live.woken = Some(from_phone("Hi\nthere")),
+            false => (script
+                .says
+                .send(DriverEvent::Woken(from_phone("Hi\nthere"))))
+            .unwrap(),
+        }
+        for said in [
+            DriverEvent::TextStart,
+            DriverEvent::Text("To the phone".into()),
+            DriverEvent::BlockEnd,
+            DriverEvent::OwnTurn { cost: None },
+            DriverEvent::TextStart,
+            DriverEvent::Text("To us".into()),
+            DriverEvent::BlockEnd,
+            completed(false),
+        ] {
+            script.says.send(said).unwrap();
+        }
+        turn.run_once(Some(live), &Origin::New, &prompt()).await;
+        let text = "> From your phone:\n> Hi\n> there\n\nTo the phone\n\nTo us";
+        let stored = app.store.get_node(turn.node.id).unwrap().unwrap();
+        assert_eq!(stored.content.text, text);
+        assert_eq!(stored.status, NodeStatus::Done);
+    }
 }
 
 fn bash_ask() -> DriverEvent {
@@ -312,7 +356,7 @@ fn bash_ask() -> DriverEvent {
 
 fn parked(turn: &Turn, session: script::ScriptSession) -> Live {
     Live {
-        session: AnySession::Script(session),
+        session: AnySession::Script(Box::new(session)),
         running: Running::new(&turn.app, turn.project_id),
         agents: TurnAgents::new(1, 1),
         asks: Asks::new(&turn.app),
@@ -384,40 +428,69 @@ async fn only_the_bridge_answers_an_ask_and_its_outcome_is_on_the_node_first() {
 
 #[tokio::test]
 async fn a_yes_that_was_not_said_is_corrected_after_the_turn_too() {
-    let (_dir, app, mut turn) = new_turn();
-    let bash = bash_ask();
-    let DriverEvent::Ask(Ask { id: ask, .. }) = bash else {
-        unreachable!()
-    };
-    let (session, script) = asking_with(bash);
-    let node_id = turn.node.id;
-    let outcome = || {
-        let node = app.store.get_node(node_id).unwrap().unwrap();
-        (node.content.tools.first()?.permission.as_ref()).map(|p| p.outcome)
-    };
-    let user = async {
-        while app.perms.pending().is_empty() {
+    let (not_said, by_phone) = (PermissionOutcome::Denied, PermissionOutcome::Unknown);
+    for corrected in [not_said, by_phone] {
+        let (_dir, app, mut turn) = new_turn();
+        let bash = bash_ask();
+        let DriverEvent::Ask(Ask { id: ask, .. }) = bash else {
+            unreachable!()
+        };
+        let (session, script) = asking_with(bash);
+        let node_id = turn.node.id;
+        let outcome = || {
+            let node = app.store.get_node(node_id).unwrap().unwrap();
+            (node.content.tools.first()?.permission.as_ref()).map(|p| p.outcome)
+        };
+        let user = async {
+            let id = open_request(&app).await;
+            permissions::respond(&app, &id, Decision::Allow, None, None).unwrap();
+            while outcome() != Some(PermissionOutcome::Allowed) {
+                tokio::time::sleep(Duration::from_millis(1)).await;
+            }
+            script.says.send(completed(false)).unwrap();
+        };
+        let (idle, prompt) = (parked(&turn, session), prompt());
+        tokio::join!(turn.run_once(Some(idle), &Origin::New, &prompt), user);
+        assert_eq!(app.live.list().len(), 1);
+        let (told_no, why) = (true, "why".into());
+        let late = match corrected {
+            PermissionOutcome::Unknown => DriverEvent::PhoneAnswered(ask),
+            _ => DriverEvent::YesNotSaid { ask, told_no, why },
+        };
+        script.says.send(late).unwrap();
+        while outcome() != Some(corrected) {
             tokio::time::sleep(Duration::from_millis(1)).await;
         }
-        let id = app.perms.pending()[0].request_id.clone();
-        permissions::respond(&app, &id, Decision::Allow, None, None).unwrap();
-        while outcome() != Some(PermissionOutcome::Allowed) {
-            tokio::time::sleep(Duration::from_millis(1)).await;
-        }
-        script.says.send(completed(false)).unwrap();
-    };
-    let (idle, prompt) = (parked(&turn, session), prompt());
-    tokio::join!(turn.run_once(Some(idle), &Origin::New, &prompt), user);
-    assert_eq!(app.live.list().len(), 1);
-    let (told_no, why) = (true, "why".into());
-    let late = DriverEvent::YesNotSaid { ask, told_no, why };
-    script.says.send(late).unwrap();
-    while outcome() != Some(PermissionOutcome::Denied) {
-        tokio::time::sleep(Duration::from_millis(1)).await;
+        let decided = permissions::decided_in_log(&app);
+        assert_eq!(decided.len(), 1);
+        assert_eq!(decided[0].1, corrected);
     }
-    let decided = permissions::decided_in_log(&app);
-    assert_eq!(decided.len(), 1);
-    assert_eq!(decided[0].1, PermissionOutcome::Denied);
+}
+
+#[tokio::test]
+async fn an_answer_on_the_phone_counts_in_the_turn_and_when_its_process_is_killed() {
+    for is_killed in [false, true] {
+        let (_dir, app, mut turn) = new_turn();
+        let bash = bash_ask();
+        let DriverEvent::Ask(Ask { id: ask, .. }) = bash else {
+            unreachable!()
+        };
+        turn.handle(bash_call());
+        turn.handle(bash);
+        if is_killed {
+            let (session, script) = script::session(1);
+            let mut session = AnySession::Script(Box::new(session));
+            script.says.send(DriverEvent::PhoneAnswered(ask)).unwrap();
+            session.kill();
+            turn.settle_permissions("turn cancelled");
+            turn.ended(&mut session).await;
+        } else {
+            turn.handle(DriverEvent::PhoneAnswered(ask));
+        }
+        assert_eq!(app.perms.pending(), []);
+        let permission = turn.node.content.tools[0].permission.as_ref();
+        assert_eq!(permission.unwrap().outcome, PermissionOutcome::Unknown);
+    }
 }
 
 fn deny_and_stop(app: &App) {
@@ -508,7 +581,7 @@ async fn deny_and_stop_needs_no_window_to_stop_its_own_turn() {
     turn.cancel = slot.cancel.clone();
     turn.slot = Some(slot);
     let (session, _script) = script::session(1);
-    assert!(turn.stops_at_deadline(&AnySession::Script(session)));
+    assert!(turn.stops_at_deadline(&AnySession::Script(Box::new(session))));
     assert!(stop_pending(&turn.cancel));
 }
 
@@ -582,6 +655,61 @@ async fn a_question_keeps_the_answers_that_its_cli_heard() {
     });
     let node = app.store.get_node(turn.node.id).unwrap().unwrap();
     assert_eq!(node.content.tools[0].input, asked);
+}
+
+#[tokio::test]
+async fn answers_given_and_taken_back_are_told_at_once_in_an_agents_chat_too() {
+    let asked = serde_json::json!({"questions": [{"question": "Which DB?"}]});
+    for of_agent in [false, true] {
+        let (_dir, app, mut turn) = new_turn();
+        let (id, name) = ("t1".to_string(), "question".to_string());
+        let (kind, input) = (ToolKind::Question, asked.clone());
+        turn.handle(match of_agent {
+            false => DriverEvent::ToolStart(ToolStart {
+                id,
+                name,
+                kind,
+                input,
+            }),
+            true => DriverEvent::Agent(AgentLine::ToolUse(Box::new(SubagentToolUseLine {
+                parent_tool_use_id: "a1".into(),
+                tool_use_id: id,
+                name,
+                kind,
+                input,
+                model: None,
+                agent_id: None,
+                subagent_type: None,
+                task_description: None,
+            }))),
+        });
+        let DriverEvent::Ask(ask) = bash_ask() else {
+            unreachable!()
+        };
+        turn.handle(DriverEvent::Ask(Ask {
+            kind: ToolKind::Question,
+            input: asked.clone(),
+            ..ask
+        }));
+        let mut events = app.events.subscribe();
+        for answers in [Some(serde_json::json!({"Which DB?": "SQLite"})), None] {
+            turn.apply_permission(PermUpdate {
+                tool_use_id: "t1".into(),
+                outcome: PermissionOutcome::Allowed,
+                resolved_at: now_ms(),
+                message: None,
+                answers: answers.clone(),
+            });
+            let mut told = vec![];
+            while let Ok((_, msg)) = events.try_recv() {
+                if let Event::NodeUpdated { node } = &msg.event {
+                    let now = node.content.tools[0].input.get("answers").cloned();
+                    told.push((msg.from_agent.is_some(), now));
+                }
+            }
+            assert_eq!(told, [(of_agent, answers)]);
+        }
+    }
 }
 
 #[tokio::test]
@@ -809,7 +937,9 @@ async fn a_message_after_a_stop_goes_as_text_when_its_session_went_on_elsewhere(
         after,
         total_anew: true,
     };
-    turn.retry = Some(Retry::Text(Told::just("all that was said, and: go on")));
+    turn.retry = Some(Retry::Text(Told::just(PromptText::own(
+        "all that was said, and: go on",
+    ))));
     turn.run(planned, prompt()).await;
     let argv = std::fs::read_to_string(started).unwrap();
     assert!(!argv.contains("--resume"), "{argv}");
@@ -1080,7 +1210,7 @@ async fn a_new_session_hears_the_history_when_the_one_of_a_stopped_reply_is_gone
     pool::park(&app, whose, parked(&turn, session));
     turn.reuse = Some(Reuse {
         tip: 7,
-        stopped: Some("go on".into()),
+        stopped: Some(PromptText::own("go on")),
     });
     let id = turn.node.id;
     let replayed = Some(clerse_protocol::Replayed {
@@ -1089,7 +1219,7 @@ async fn a_new_session_hears_the_history_when_the_one_of_a_stopped_reply_is_gone
     });
     turn.node.content.replayed = replayed.clone();
     let prompt = Prompt {
-        text: "all that was said, and: go on".into(),
+        text: PromptText::own("all that was said, and: go on"),
         attachments: vec![],
     };
     turn.run(Origin::New, prompt).await;
@@ -1346,7 +1476,7 @@ async fn however_a_turn_ends_after_a_stop_it_was_stopped_unless_the_reply_was_co
     ] {
         let (_dir, _app, mut turn) = new_turn();
         turn.retry = Some(Retry::Text(Told {
-            text: "again".into(),
+            text: PromptText::own("again"),
             replayed: None,
         }));
         let (session, script) = script::session(1);
@@ -1828,6 +1958,65 @@ fn run_by_an_agent(app: &App, turn: &mut Turn) {
     turn.spawned = Some(Spawned::new(agent, false));
 }
 
+#[tokio::test(start_paused = true)]
+async fn a_helper_that_waits_for_the_users_yes_is_not_silent() {
+    let (_dir, app, mut turn) = new_turn();
+    tokio::spawn(quiet::run(app.clone()));
+    let head = turn.chat_root;
+    run_by_an_agent(&app, &mut turn);
+    let reply = turn.node.id;
+    turn.spawned.as_mut().unwrap().begins(&app, reply);
+    let (session, script) = script::session(1);
+    let waits = || app.store.waiting_notes(head).unwrap().len();
+    let minutes = |minutes: u64| move_clock(Duration::from_secs(minutes * 60));
+    let since = || crate::features::agents::list(&app, head).unwrap()[0].quiet_since;
+    let cli = async {
+        minutes(4).await;
+        script.says.send(bash_call()).unwrap();
+        minutes(4).await;
+        assert_eq!(waits(), 0, "what its CLI says is a sign");
+        script.says.send(bash_ask()).unwrap();
+        minutes(24).await;
+        assert_eq!((waits(), since()), (0, None), "the card is open");
+        let ask = open_request(&app).await;
+        permissions::respond(&app, &ask, Decision::Allow, None, None).unwrap();
+        minutes(4).await;
+        assert_eq!(waits(), 0, "the time begins with the answer");
+        minutes(2).await;
+        assert_eq!(waits(), 1);
+        minutes(15).await;
+        assert!(since().is_some());
+        script.says.send(completed(false)).unwrap();
+    };
+    let (idle, prompt) = (parked(&turn, session), prompt());
+    tokio::join!(turn.run_once(Some(idle), &Origin::New, &prompt), cli);
+    assert_eq!((turn.node.status, since()), (NodeStatus::Done, None));
+}
+
+#[tokio::test(start_paused = true)]
+async fn a_helper_whose_cli_never_says_a_word_is_silent_from_its_start() {
+    let (dir, app, mut turn) = new_turn();
+    let head = turn.chat_root;
+    run_by_an_agent(&app, &mut turn);
+    let bin = dir.path().join("claude.sh");
+    install_cli(&bin, &dir.path().join("started"));
+    let mut script = std::fs::read_to_string(&bin).unwrap();
+    script.push_str("exec sleep 600\n");
+    std::fs::write(&bin, script).unwrap();
+    turn.setup.cli.bin = bin;
+    tokio::spawn(quiet::run(app.clone()));
+    let prompt = prompt();
+    let noted = async {
+        while app.store.waiting_notes(head).unwrap().is_empty() {
+            move_clock(Duration::from_secs(60)).await;
+        }
+    };
+    tokio::select! {
+        () = turn.run_turn(Origin::New, prompt) => panic!("{:?}", turn.node.content.error),
+        () = noted => {}
+    }
+}
+
 #[tokio::test]
 async fn an_answer_that_lacks_the_report_of_one_agent_says_so_though_another_reported() {
     for (untold, end) in [
@@ -1905,7 +2094,7 @@ fn an_image_does_not_go_again_to_a_cli_that_takes_none() {
     let image = link("image", "shot", image);
     let note = link("note", "plan", serde_json::json!({"text": "try x"}));
     let mut prompt = Prompt {
-        text: "go".into(),
+        text: PromptText::own("go"),
         attachments: vec![],
     };
     let (along, left_out) = turn.link_again(&mut prompt).unwrap();

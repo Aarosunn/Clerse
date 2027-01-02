@@ -1,14 +1,19 @@
 use std::collections::HashMap;
+use std::rc::Rc;
 use std::sync::Arc;
 
 use clerse_protocol::{AttachmentId, AttachmentKind, AttachmentRef, Call};
 use clerse_theme::Icon;
-use clerse_theme::components as ui;
+use clerse_theme::components::{self as ui, PanelText, TextPanel};
 use gpui::prelude::*;
-use gpui::{App, Context, Entity, EntityId, EventEmitter, RenderImage, Task, WeakEntity, Window};
+use gpui::{
+    AnyElement, App, Context, Entity, EntityId, EventEmitter, RenderImage, ScrollHandle,
+    Subscription, Task, WeakEntity, Window,
+};
 
 use super::attach;
 use super::thumbs::AT_ONCE;
+use super::window::ThreadWindow;
 use crate::app::workbench::{Source, Workbench};
 use crate::state::Fetched;
 
@@ -19,6 +24,7 @@ pub(crate) struct SentPictures {
 }
 
 struct Sent {
+    kind: AttachmentKind,
     holds: Vec<WeakEntity<Hold>>,
     state: State,
 }
@@ -29,15 +35,29 @@ enum State {
     Here(String),
     Making(Task<()>),
     Made(Arc<RenderImage>),
+    Text(PanelText),
+    Gone,
     Broken,
+}
+
+impl Sent {
+    fn redraw(&self, cx: &mut App) {
+        for h in &self.holds {
+            h.update(cx, |_, cx| cx.notify()).ok();
+        }
+    }
 }
 
 struct Hold;
 
 impl Hold {
-    fn new(id: AttachmentId, pictures: &Entity<SentPictures>, cx: &mut Context<Self>) -> Self {
+    fn new(
+        (id, kind): (AttachmentId, AttachmentKind),
+        pictures: &Entity<SentPictures>,
+        cx: &mut Context<Self>,
+    ) -> Self {
         let (me, key) = (cx.weak_entity(), cx.entity_id());
-        pictures.update(cx, |p, cx| p.hold(id, me, cx));
+        pictures.update(cx, |p, cx| p.hold((id, kind), me, cx));
         let pictures = pictures.downgrade();
         cx.on_release(move |_, cx| {
             pictures.update(cx, |p, cx| p.let_go(id, key, cx)).ok();
@@ -62,10 +82,34 @@ impl SentPictures {
         (made, self.sizes.get(&id).copied())
     }
 
-    fn hold(&mut self, id: AttachmentId, by: WeakEntity<Hold>, cx: &mut Context<Self>) {
+    fn text(&self, id: AttachmentId) -> PanelText {
+        PanelText::Says(match self.list.get(&id).map(|s| &s.state) {
+            Some(State::Text(text)) => return text.clone(),
+            Some(State::Gone) => "This text is no longer there".into(),
+            Some(State::Broken) => "This text could not be loaded".into(),
+            _ => "Loading\u{2026}".into(),
+        })
+    }
+
+    fn try_again(&mut self, id: AttachmentId, cx: &mut Context<Self>) {
+        if let Some(sent) = self.list.get_mut(&id)
+            && matches!(sent.state, State::Broken)
+        {
+            sent.state = State::Wanted;
+            cx.emit(Wanted);
+        }
+    }
+
+    fn hold(
+        &mut self,
+        (id, kind): (AttachmentId, AttachmentKind),
+        by: WeakEntity<Hold>,
+        cx: &mut Context<Self>,
+    ) {
         let sent = self.list.entry(id).or_insert_with(|| {
             cx.emit(Wanted);
             Sent {
+                kind,
                 holds: vec![],
                 state: State::Wanted,
             }
@@ -102,10 +146,15 @@ impl SentPictures {
             && matches!(sent.state, State::Asked)
         {
             sent.state = match got {
-                Fetched::Data(data) => State::Here(data),
+                Fetched::Data(data) if sent.kind == AttachmentKind::Image => State::Here(data),
+                Fetched::Data(data) => State::Text(attach::panel_text(&data)),
+                Fetched::Gone => State::Gone,
                 Fetched::Refused => State::Broken,
                 Fetched::Lost => State::Wanted,
             };
+            if sent.kind != AttachmentKind::Image {
+                sent.redraw(cx);
+            }
             self.make_next(cx);
         }
     }
@@ -141,9 +190,7 @@ impl SentPictures {
             if let State::Making(done) = std::mem::replace(&mut sent.state, state) {
                 done.detach();
             }
-            for h in &sent.holds {
-                h.update(cx, |_, cx| cx.notify()).ok();
-            }
+            sent.redraw(cx);
         }
         self.make_next(cx);
     }
@@ -182,25 +229,70 @@ impl Workbench {
         let pictures = crate::fixtures::sent_pictures();
         self.pictures.update(cx, |p, cx| {
             for (id, data) in pictures {
-                let (holds, state) = (vec![], State::Here(data));
-                p.list.insert(id, Sent { holds, state });
+                let sent = Sent {
+                    kind: AttachmentKind::Image,
+                    holds: vec![],
+                    state: State::Here(data),
+                };
+                p.list.insert(id, sent);
             }
             p.make_next(cx);
         });
     }
 }
 
+#[derive(Default)]
+pub(crate) struct SentTexts {
+    open: Option<(AttachmentId, ScrollHandle)>,
+    held: HashMap<AttachmentId, (Entity<Hold>, Subscription)>,
+}
+
+impl SentTexts {
+    pub(super) fn click(
+        &mut self,
+        id: AttachmentId,
+        pictures: &Entity<SentPictures>,
+        cx: &mut Context<ThreadWindow>,
+    ) {
+        let was = self.open.take();
+        if was.is_some_and(|(open, _)| open == id) {
+            return;
+        }
+        self.open = Some((id, ScrollHandle::new()));
+        self.held.entry(id).or_insert_with(|| {
+            let hold = cx.new(|cx| Hold::new((id, AttachmentKind::File), pictures, cx));
+            let redraws = cx.observe(&hold, |t, _, cx| {
+                t.keep_place();
+                cx.notify();
+            });
+            (hold, redraws)
+        });
+        pictures.update(cx, |p, cx| p.try_again(id, cx));
+    }
+}
+
+pub(super) type OnSentText = Rc<dyn Fn(AttachmentId, &mut Window, &mut App)>;
+
 pub(super) fn sent_files(
     files: &[AttachmentRef],
     pictures: Option<&Entity<SentPictures>>,
+    (texts, on_text): (Option<&SentTexts>, OnSentText),
     agent: ui::AgentLook,
     drawn: bool,
-) -> impl IntoElement {
-    ui::sent_files(files.iter().map(|f| {
-        let name = f.name.clone().into();
+    words: Option<AnyElement>,
+) -> gpui::Div {
+    let open = texts.and_then(|t| t.open.clone());
+    let open = open.zip(pictures).map(|((id, scroll), pictures)| SentText {
+        id,
+        scroll,
+        pictures: pictures.clone(),
+        agent,
+    });
+    let chips = files.iter().map(|f| {
+        let (id, name) = (f.id, f.name.clone().into());
         match (f.kind, pictures) {
             (AttachmentKind::Image, Some(p)) => SentPicture {
-                id: f.id,
+                id,
                 name,
                 pictures: p.clone(),
                 agent,
@@ -210,9 +302,38 @@ pub(super) fn sent_files(
             (AttachmentKind::Image, None) => {
                 ui::sent_file(name, Icon::Image, agent).into_any_element()
             }
-            _ => ui::sent_file(name, Icon::File, agent).into_any_element(),
+            (_, None) => ui::sent_text(&name, agent).into_any_element(),
+            (_, Some(_)) => {
+                let on_text = on_text.clone();
+                ui::sent_text(&name, agent)
+                    .id(("sent-text", id as usize))
+                    .debug_selector(move || format!("sent-text-{id}"))
+                    .cursor_pointer()
+                    .on_click(move |_, w, cx| on_text(id, w, cx))
+                    .into_any_element()
+            }
         }
-    }))
+    });
+    let files = ui::sent_files(chips);
+    match (open, words) {
+        (Some(open), words) => ui::around_open_text(files, open, words),
+        (None, Some(words)) => gpui::div().child(files).child(words),
+        (None, None) => files.mb_0(),
+    }
+}
+
+#[derive(IntoElement)]
+struct SentText {
+    id: AttachmentId,
+    scroll: ScrollHandle,
+    pictures: Entity<SentPictures>,
+    agent: ui::AgentLook,
+}
+
+impl RenderOnce for SentText {
+    fn render(self, _: &mut Window, cx: &mut App) -> impl IntoElement {
+        TextPanel::new(self.pictures.read(cx).text(self.id), self.scroll).agent(self.agent)
+    }
 }
 
 #[derive(IntoElement)]
@@ -229,7 +350,7 @@ impl RenderOnce for SentPicture {
         let (id, pictures) = (self.id, &self.pictures);
         if self.drawn {
             window.use_keyed_state(("sent-picture", id as usize), cx, |_, cx| {
-                Hold::new(id, pictures, cx)
+                Hold::new((id, AttachmentKind::Image), pictures, cx)
             });
         }
         match pictures.read(cx).get(id) {
@@ -248,5 +369,13 @@ impl SentPictures {
 
     pub(crate) fn kept(&self) -> usize {
         self.list.len()
+    }
+}
+
+#[cfg(test)]
+impl ThreadWindow {
+    pub(crate) fn sent_text_shown(&self, cx: &App) -> Option<PanelText> {
+        let (id, _) = self.sent_texts.values().find_map(|t| t.open.as_ref())?;
+        Some(self.pictures.as_ref()?.read(cx).text(*id))
     }
 }

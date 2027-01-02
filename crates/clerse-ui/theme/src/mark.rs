@@ -15,6 +15,7 @@ use std::time::{Duration, Instant};
 use crate::components::AgentLook;
 use crate::mark_data::{BODY, PANE, RING};
 use crate::mark_look::{BodyFill, LastSliced};
+use crate::motion::IDLES_FOR;
 use crate::shapes::kept::Kept;
 
 pub type Pt = [f32; 2];
@@ -350,8 +351,6 @@ pub fn idle_pose(seconds: f32) -> MarkPose {
     let t = seconds.max(0.);
     posed(&frame(ONE_SPIN), t, eye_spin(t, EYE_PER), hover(t))
 }
-
-const IDLES_FOR: Duration = Duration::from_secs(15);
 
 #[derive(Clone, Copy, Debug, Default, PartialEq)]
 pub struct Idle {

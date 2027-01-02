@@ -82,6 +82,70 @@ pub fn top_bulge(body: Bounds<f32>, radius: f32, join: f32) -> Outline {
     }
 }
 
+#[derive(Clone, Copy, Debug, PartialEq)]
+pub struct CardSide {
+    pub right: f32,
+    pub top: f32,
+    pub bottom: f32,
+    pub radius: f32,
+}
+
+const POPOUT_OVERLAP: f32 = 1.;
+
+pub fn card_popout(card: CardSide, popout: Bounds<f32>, radius: f32, join: f32) -> Outline {
+    let (top, bottom) = (popout.top(), popout.bottom());
+    let right = popout.right();
+    let above = join_to_card(top - card.top, card.radius, join)
+        .map(|p| point(card.right + p.x, card.top + p.y));
+    let below = join_to_card(card.bottom - bottom, card.radius, join)
+        .map(|p| point(card.right + p.x, card.bottom - p.y));
+    let straight_from = above[0].y.max(card.top + card.radius);
+    let straight_to = below[0].y.min(card.bottom - card.radius);
+    let inside = card.right - POPOUT_OVERLAP;
+    let arc = |to, radius, sweep| Seg::Arc { to, radius, sweep };
+    Outline {
+        start: above[0],
+        segs: vec![
+            arc(above[1], join, false),
+            Seg::Line(above[2]),
+            arc(above[3], join, true),
+            Seg::Line(point(right - radius, top)),
+            arc(point(right, top + radius), radius, true),
+            Seg::Line(point(right, bottom - radius)),
+            arc(point(right - radius, bottom), radius, true),
+            Seg::Line(below[3]),
+            arc(below[2], join, true),
+            Seg::Line(below[1]),
+            arc(below[0], join, false),
+            Seg::Line(point(card.right, straight_to)),
+            Seg::Line(point(inside, straight_to)),
+            Seg::Line(point(inside, straight_from)),
+            Seg::Line(point(card.right, straight_from)),
+            Seg::Line(above[0]),
+        ],
+        closed: true,
+    }
+}
+
+fn join_to_card(below_corner: f32, card_radius: f32, join: f32) -> [P; 4] {
+    let reach = card_radius + join;
+    let over = (reach - below_corner).clamp(0., reach);
+    let along = (reach * reach - over * over).sqrt();
+    let level = below_corner.max(0.);
+    let center = point(along - card_radius, level - join);
+    let step = (-below_corner / 2.).clamp(0., join);
+    let side = (join * join - (join - step).powi(2)).sqrt();
+    [
+        point(
+            center.x - join * along / reach,
+            center.y + join * over / reach,
+        ),
+        point(center.x + side, level - step),
+        point(center.x + side, below_corner + step),
+        point(center.x + 2. * side, below_corner),
+    ]
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
@@ -123,6 +187,80 @@ mod tests {
         let tos: Vec<P> = o.segs.iter().map(Seg::to).collect();
         assert!(close(tos[0], 100., 86.));
         assert!(close(tos[6], 414., 100.));
+    }
+
+    const CARD: CardSide = CardSide {
+        right: 56.,
+        top: 100.,
+        bottom: 316.,
+        radius: 14.,
+    };
+
+    fn popout(top: f32) -> Outline {
+        let b = Bounds::new(point(CARD.right, top), size(188., 52.));
+        card_popout(CARD, b, 12., 11.)
+    }
+
+    fn whole(o: &Outline) -> bool {
+        let points = o.flatten();
+        o.to_path(None).is_some() && points.iter().all(|p| p.x.is_finite() && p.y.is_finite())
+    }
+
+    #[test]
+    fn a_popout_beside_the_straight_side_has_a_concave_corner_above_and_below() {
+        let o = popout(150.);
+        assert!(whole(&o));
+        assert!(close(o.start, 56., 139.), "{:?}", o.start);
+        assert!(close(o.segs[0].to(), 67., 150.), "{:?}", o.segs[0]);
+        assert!(close(o.segs[9].to(), 67., 202.), "{:?}", o.segs[9]);
+        assert!(close(o.segs[10].to(), 56., 213.), "{:?}", o.segs[10]);
+        let (lo, hi) = o.extent();
+        assert!(
+            close(lo, 55., 139.) && close(hi, 244., 213.),
+            "{lo:?} {hi:?}"
+        );
+    }
+
+    #[test]
+    fn a_popout_over_a_round_corner_starts_where_the_cards_edge_is_still_flat() {
+        for over in [0., 2., 5.] {
+            let o = popout(CARD.top - over);
+            assert!(whole(&o), "{over}");
+            assert!(close(o.start, 42., 100.), "{over}: {:?}", o.start);
+            let (lo, _) = o.extent();
+            assert!(close(lo, 42., 100. - over), "{over}: {lo:?}");
+            let o = popout(CARD.bottom + over - 52.);
+            assert!(
+                close(o.segs[10].to(), 42., 316.),
+                "{over}: {:?}",
+                o.segs[10]
+            );
+            let (lo, hi) = o.extent();
+            assert!((lo.x - 42.).abs() < 0.05, "{over}: {lo:?}");
+            assert!((hi.y - 316. - over).abs() < 0.05, "{over}: {hi:?}");
+        }
+    }
+
+    #[test]
+    fn a_popout_that_glides_over_a_round_corner_touches_it_all_the_way() {
+        let center = point(CARD.right - CARD.radius, CARD.top + CARD.radius);
+        for top in 101..125 {
+            let o = popout(top as f32);
+            let off = sub(o.start, center);
+            assert!(
+                (len(off) - CARD.radius).abs() < 0.01,
+                "{top}: {:?}",
+                o.start
+            );
+            assert!(whole(&o), "{top}");
+        }
+    }
+
+    #[test]
+    fn a_popout_far_past_its_card_still_has_a_shape() {
+        for top in [0., 50., 300., 400.] {
+            assert!(whole(&popout(top)), "{top}");
+        }
     }
 
     #[test]

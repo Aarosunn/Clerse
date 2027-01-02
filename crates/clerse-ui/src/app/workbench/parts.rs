@@ -7,7 +7,7 @@ use gpui::{
 };
 
 use super::{Workbench, chrome};
-use clerse_theme::components::Percent;
+use clerse_theme::components::{Percent, RailPopupAt};
 
 type Draw<S> = fn(&S, &WeakEntity<Workbench>, &mut Window, &mut App) -> AnyElement;
 
@@ -73,4 +73,5 @@ pub(crate) struct Parts {
     pub(crate) map_head: Slot<chrome::MapHeadShows>,
     pub(crate) sample: Slot<()>,
     pub(crate) percent: Percent,
+    pub(crate) rail_popup: RailPopupAt,
 }

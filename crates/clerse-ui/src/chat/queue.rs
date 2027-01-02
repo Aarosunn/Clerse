@@ -4,7 +4,7 @@ use clerse_protocol::{AttachmentInput, NodeId, NodeStatus, ProjectId};
 use serde::{Deserialize, Serialize};
 
 use crate::canvas::scene::WinId;
-use crate::chat::slash::CLEAR;
+use crate::chat::slash::{CLEAR, WIPE, WIPE_NOW};
 
 #[derive(Debug, Clone, Default, PartialEq, Serialize, Deserialize)]
 pub struct Message {
@@ -53,7 +53,7 @@ impl Message {
         match (text.is_empty(), typed.trim().is_empty()) {
             (true, _) => typed.into(),
             (_, true) => text.into(),
-            _ if text == CLEAR => typed.into(),
+            _ if [CLEAR, WIPE, WIPE_NOW].contains(&text) => typed.into(),
             _ => format!("{text}\n\n{typed}"),
         }
     }
@@ -197,6 +197,10 @@ impl Queue {
 
     pub fn clear(&mut self, win: WinId) -> Option<Held> {
         self.held.remove(&win)
+    }
+
+    pub(crate) fn forget(&mut self, gone: impl Fn(WinId, &Held) -> bool) {
+        self.held.retain(|win, held| !gone(*win, held));
     }
 
     pub fn put_back(&mut self, win: WinId, was: Held) -> bool {

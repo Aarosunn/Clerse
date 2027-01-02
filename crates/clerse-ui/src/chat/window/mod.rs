@@ -77,6 +77,7 @@ pub(crate) fn shows_enough(seen: f32, len: f32, room: f32, spare: f32) -> bool {
 #[derive(Clone, Debug, PartialEq)]
 pub enum WinEvent {
     Select(WinId),
+    Press(MouseButton, gpui::Point<gpui::Pixels>, gpui::Modifiers),
     Type(WinId),
     Row(WinId, RowId, RowHit),
     Park(WinId),
@@ -84,9 +85,12 @@ pub enum WinEvent {
     AboutEdit(WinId),
     AboutHand(WinId),
     Side(WinId, SideHit),
+    Remote(WinId),
+    RemoteEnd(WinId),
     Expand(WinId),
     Composer(ComposerHit),
     Repos(WinId, ui::FolderHit),
+    Copies(WinId, ui::CopiesHit),
     Decide(WinId, String, &'static str),
     AskMore(WinId, String),
     Folder(
@@ -101,6 +105,8 @@ pub enum WinEvent {
     Rename(WinId),
     Choose(WinId),
     Mode(WinId, PillClick),
+    Waits(clerse_protocol::NodeId, ui::WaitsHit),
+    Later(WinId, ui::LaterHit),
     Close(WinId),
     ProgressItem(WinId, usize),
     ProgressAdd(WinId),
@@ -117,6 +123,7 @@ pub enum WinEvent {
     TurnNote(WinId),
     ReplaceImage(WinId),
     FigureBtw(WinId),
+    AddCopy(WinId),
     DropFiles(WinId, Vec<std::path::PathBuf>),
     PermReplyBack(WinId),
     PermReplySend(WinId),
@@ -151,7 +158,7 @@ pub enum SideHit {
     Close,
     Owner,
     Fit,
-    Stop,
+    Stop(crate::state::side_windows::SideId),
 }
 
 struct StepSlot {
@@ -166,6 +173,7 @@ pub struct ReplyMeta {
     pub hidden: bool,
     pub edited: bool,
     pub showing_original: bool,
+    pub sent: Option<crate::app::later::LocalTime>,
 }
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
@@ -206,9 +214,15 @@ pub struct ThreadWindow {
     pub turn_times: Vec<TurnTime>,
     pub queue: Vec<String>,
     pub queue_stays: bool,
+    tray: waits::Tray,
+    missed: later::Missed,
+    pub(crate) talk: talk::Talk,
+    pub(crate) senders: HashMap<clerse_protocol::NodeId, crate::canvas::scene::Sender>,
     pub(crate) on_event: EventHandler,
     pub scroll: ScrollHandle,
     stops: ui::Stops,
+    file_lit: Option<f64>,
+    new_changes: Option<f64>,
     bars: bar::Bars,
     pub(crate) plan_open: bool,
     pub follow_tail: bool,
@@ -223,11 +237,13 @@ pub struct ThreadWindow {
     list: RefCell<list::ThreadList>,
     scroll_to: Cell<Option<usize>>,
     at_tail: Cell<bool>,
+    keeps_place: bool,
     picture: Option<picture::Shown>,
     file: Option<live_file::LiveFile>,
     note: Option<note::NoteSlot>,
     step_input: Option<StepSlot>,
     pub nodes: Vec<Option<clerse_protocol::NodeId>>,
+    pub lasting: Vec<Option<clerse_protocol::NodeId>>,
     rows: rows::RowList,
     settled: Option<HashSet<RowId>>,
     pub(super) dropping: bool,
@@ -251,11 +267,13 @@ pub struct ThreadWindow {
     pub can_close_chat: bool,
     pub(crate) lit_line: Option<usize>,
     pub(crate) pictures: Option<Entity<crate::chat::pictures::SentPictures>>,
+    pub(crate) sent_texts: HashMap<RowId, crate::chat::pictures::SentTexts>,
     pub modes: Option<crate::chat::mode::Modes>,
     pub branch_from: Option<String>,
     pub pulled: Option<usize>,
     drawn_at: Rc<RefCell<HashMap<RowId, Bounds<Pixels>>>>,
     cards_at: Rc<RefCell<HashMap<RowId, Bounds<Pixels>>>>,
+    covered: RefCell<Vec<cover::Cover>>,
     pub flash: Option<usize>,
     pub muted: bool,
     lit: Option<(f64, u64)>,
@@ -340,6 +358,16 @@ impl ThreadWindow {
         let slack = if up { px(0.) } else { self.follow_slack() };
         self.follow_tail = near_end(y, max, slack);
         self.card_first = false;
+        self.reads_up(up);
+    }
+    pub(crate) fn keep_place(&mut self) {
+        self.follow_tail = false;
+        self.card_first = false;
+        self.keeps_place = true;
+    }
+    pub(super) fn follow_if_at_end(&mut self) {
+        let (y, max) = (self.scroll.offset().y, self.scroll.max_offset().y);
+        self.follow_tail = near_end(y, max, px(0.));
     }
     pub(crate) fn first_card(&self) -> Option<usize> {
         let Body::Thread { items, .. } = &self.win.body else {
@@ -349,8 +377,21 @@ impl ThreadWindow {
         shown.then(|| items.iter().position(is_card)).flatten()
     }
     pub fn scroll_to_item(&mut self, i: usize) {
+        self.show_in_talk(i);
         self.follow_tail = false;
         self.scroll_to.set(Some(i));
+    }
+    pub(crate) fn show_card(&mut self, i: usize) {
+        self.leave_place();
+        self.follow_tail = false;
+        self.scroll_to.set(Some(i));
+    }
+    pub(crate) fn show_one_of(&mut self, rows: Vec<usize>) {
+        if self.in_views() {
+            self.show_if_drawn(rows);
+        } else if let Some(i) = rows.first() {
+            self.scroll_to_item(*i);
+        }
     }
     pub(super) fn ensure_step_input(&mut self, window: &mut Window, cx: &mut Context<Self>) {
         if !matches!(self.win.body, Body::Progress { .. }) || self.step_input.is_some() {
@@ -408,6 +449,7 @@ impl ThreadWindow {
         let scroll = ScrollHandle::new();
         ThreadWindow {
             nodes: vec![],
+            lasting: vec![],
             figures: Default::default(),
             draws_figures: true,
             formula_clicks: Default::default(),
@@ -429,6 +471,7 @@ impl ThreadWindow {
             copied_seq: 0,
             me: None,
             pictures: None,
+            sent_texts: HashMap::new(),
             expanded: None,
             carried: false,
             tile: false,
@@ -443,8 +486,14 @@ impl ThreadWindow {
             turn_times: vec![],
             queue: vec![],
             queue_stays: false,
+            tray: Default::default(),
+            missed: Default::default(),
+            talk: Default::default(),
+            senders: Default::default(),
             on_event,
             stops: ui::Stops::new(&scroll),
+            file_lit: None,
+            new_changes: None,
             scroll,
             bars: Default::default(),
             plan_open: false,
@@ -460,6 +509,7 @@ impl ThreadWindow {
             list: Default::default(),
             scroll_to: Cell::new(None),
             at_tail: Cell::new(false),
+            keeps_place: false,
             picture: None,
             file: None,
             note: None,
@@ -489,6 +539,7 @@ impl ThreadWindow {
             pulled: None,
             drawn_at: Default::default(),
             cards_at: Default::default(),
+            covered: Default::default(),
             flash: None,
             muted: false,
             lit: None,
@@ -511,7 +562,7 @@ impl ThreadWindow {
 
     pub(crate) fn card_shows(&self, row: RowId) -> Option<Bounds<Pixels>> {
         let card = *self.cards_at.borrow().get(&row)?;
-        let body = self.scroll.bounds();
+        let body = self.in_sight(row);
         let seen = card.intersect(&body);
         let [len, seen_len, room] =
             [card, seen, body].map(|b: Bounds<Pixels>| f32::from(b.size.height));
@@ -578,8 +629,21 @@ impl ThreadWindow {
     }
 
     #[cfg(test)]
+    pub(crate) fn card_in_list(&self, i: usize) -> Option<(f32, f32)> {
+        let card = *self.cards_at.borrow().get(&self.row(i))?;
+        let top = f32::from(card.top() - self.scroll.bounds().top());
+        Some((top, card.size.height.into()))
+    }
+
+    #[cfg(test)]
     pub(crate) fn first_row_is(&self, h: f32) {
         self.list.borrow_mut().first_row_is(h, self.rows.ids()[0]);
+    }
+
+    #[cfg(test)]
+    pub(crate) fn formula_handlers(&self) -> Vec<(RowId, ui::OnFormula)> {
+        let clicks = self.formula_clicks.borrow();
+        clicks.iter().map(|(k, on)| (*k, on.clone())).collect()
     }
 
     #[cfg(test)]
@@ -729,14 +793,19 @@ fn is_card(i: &Item) -> bool {
     )
 }
 
-fn asked(b: &Body) -> Vec<(&str, &str, &[String])> {
+fn asked(b: &Body) -> Vec<(&str, &str, Option<&ui::PermOpening>, &[String])> {
     let Body::Thread { items, .. } = b else {
         return vec![];
     };
     let texts = items.iter().filter_map(|i| match i {
-        Item::Permission(p) => Some((&p.title[..], &p.command[..], &p.details[..])),
-        Item::Question { question, .. } => Some((&question[..], "", &[][..])),
-        Item::Folder { card: f, .. } => Some((&f.question[..], "", &[][..])),
+        Item::Permission(p) => Some((
+            &p.title[..],
+            &p.command[..],
+            p.opening.as_ref(),
+            &p.details[..],
+        )),
+        Item::Question { question, .. } => Some((&question[..], "", None, &[][..])),
+        Item::Folder { card: f, .. } => Some((&f.question[..], &f.path[..], None, &[][..])),
         _ => None,
     });
     texts.collect()
@@ -819,15 +888,21 @@ fn text_rows(it: &Item, chars_per_line: usize) -> usize {
             lines.sum::<usize>().max(1) + usize::from(!files.is_empty())
         }
         Item::Assistant { blocks, .. } => text_len(blocks) / chars_per_line + 1,
-        Item::Tool(_)
-        | Item::ToolGroup(_)
+        Item::Tool(r) => {
+            let open = r.command.as_ref().and_then(|c| c.open.as_ref());
+            1 + open.map_or(0, |open| open.lines.len())
+        }
+        Item::ToolGroup(_)
         | Item::Changed(_)
+        | Item::SameFile(_)
         | Item::ToolsFolded(_)
         | Item::Plan(_)
         | Item::PlanNote { .. }
         | Item::Stopped(_)
         | Item::Quiet(_)
         | Item::Woken(_)
+        | Item::Note(_)
+        | Item::Silent { .. }
         | Item::NowOn(_)
         | Item::Repos { .. }
         | Item::Compacted(_)
@@ -858,10 +933,13 @@ mod bar;
 mod blocks;
 mod body;
 mod card;
+mod copy_card;
+mod cover;
 mod draw;
 mod heights;
 mod hold;
 mod in_sight;
+mod later;
 mod list;
 mod live_file;
 mod message;
@@ -870,12 +948,18 @@ mod page_rows;
 mod picture;
 mod rows;
 mod side;
+mod talk;
+mod waits;
 pub(crate) use rows::row_ids;
 pub use rows::{RowId, RowKind};
 
 pub use about::{ABOUT_CONTEXT, about_field};
 pub use actions::{HoverPart, message_field};
 pub use draw::PillClick;
+pub use later::Later;
+pub use talk::AgentTalk;
+pub(crate) use talk::KeptTalk;
+pub use waits::{Waits, WaitsFrom};
 
 #[cfg(test)]
 mod formula_tests;

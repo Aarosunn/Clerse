@@ -3,17 +3,144 @@ use super::{
     to_json,
 };
 use clerse_protocol::{
-    ChatInbox, ChatMessage, MessageId, MessageState, NodeId, Pause, TurnOptions, Writer, WrittenBy,
+    AgentId, ChatInbox, ChatMessage, MessageId, MessageState, NodeId, Pause, Schedule, ScheduleId,
+    ShellId, TurnOptions, Writer, WrittenBy,
 };
 use rusqlite::{Connection, OptionalExtension, Row, params};
+use std::time::Duration;
+
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub(crate) enum About {
+    HelperDone(AgentId),
+    CommandDone(ShellId),
+    Quiet(Runs, Silence),
+    SameFolder(NodeId, String),
+}
+
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Hash)]
+pub(crate) enum Runs {
+    Helper(AgentId),
+    Command(ShellId),
+}
+
+#[derive(Debug, Clone, Copy, PartialEq, Eq, PartialOrd, Ord)]
+pub(crate) enum Silence {
+    FiveMinutes,
+    FifteenMinutes,
+}
+
+impl Silence {
+    pub(crate) const ALL: [Self; 2] = [Self::FiveMinutes, Self::FifteenMinutes];
+
+    pub(crate) fn minutes(self) -> u64 {
+        match self {
+            Self::FiveMinutes => 5,
+            Self::FifteenMinutes => 15,
+        }
+    }
+
+    pub(crate) fn time(self) -> Duration {
+        Duration::from_secs(self.minutes() * 60)
+    }
+}
+
+impl About {
+    fn key(&self) -> String {
+        match *self {
+            Self::HelperDone(helper) => format!("helper:{helper}:done"),
+            Self::CommandDone(shell) => format!("shell:{shell}:done"),
+            Self::Quiet(Runs::Helper(id), silence) => {
+                format!("helper:{id}:quiet:{}", silence.time().as_secs())
+            }
+            Self::Quiet(Runs::Command(id), silence) => {
+                format!("shell:{id}:quiet:{}", silence.time().as_secs())
+            }
+            Self::SameFolder(other, ref folder) => format!("folder:{other}:{folder}"),
+        }
+    }
+
+    fn of(key: &str) -> Option<Self> {
+        let id = key.split(':').nth(1)?;
+        let Ok(id) = id.parse() else {
+            return None;
+        };
+        if let Some(folder) = key.strip_prefix(&format!("folder:{id}:")) {
+            return Some(Self::SameFolder(id, folder.to_owned()));
+        }
+        let quiet = |runs| Silence::ALL.map(|silence| Self::Quiet(runs, silence));
+        [Self::HelperDone(id), Self::CommandDone(id)]
+            .into_iter()
+            .chain(quiet(Runs::Helper(id)))
+            .chain(quiet(Runs::Command(id)))
+            .find(|about| about.key() == key)
+    }
+
+    pub(crate) fn goes_along(&self) -> bool {
+        matches!(
+            self,
+            Self::Quiet(Runs::Command(_), _) | Self::SameFolder(..)
+        )
+    }
+}
 
 pub(crate) struct NewMessage<'a> {
     pub head: NodeId,
     pub by: WrittenBy,
+    pub about: Option<About>,
     pub text: &'a str,
     pub goes_along: bool,
     pub options: &'a TurnOptions,
     pub attach: &'a [NewAttachment],
+    pub schedule: Option<ScheduleId>,
+}
+
+static NO_PICKS: TurnOptions = TurnOptions {
+    account_id: None,
+    model: None,
+    effort: None,
+};
+
+impl<'a> NewMessage<'a> {
+    pub(crate) fn note(head: NodeId, about: About, text: &'a str) -> Self {
+        Self {
+            head,
+            by: WrittenBy {
+                writer: Writer::Clerse,
+                chat: None,
+                reply: None,
+            },
+            goes_along: about.goes_along(),
+            about: Some(about),
+            text,
+            options: &NO_PICKS,
+            attach: &[],
+            schedule: None,
+        }
+    }
+
+    pub(crate) fn of_schedule(schedule: &'a Schedule) -> Self {
+        Self {
+            head: schedule.node_id,
+            by: WrittenBy {
+                writer: Writer::Owner,
+                chat: None,
+                reply: None,
+            },
+            about: None,
+            text: &schedule.text,
+            goes_along: false,
+            options: &NO_PICKS,
+            attach: &[],
+            schedule: Some(schedule.id),
+        }
+    }
+}
+
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub(crate) enum Count {
+    Anew,
+    OneMore,
+    Stays,
 }
 
 #[derive(Debug, Clone, PartialEq, Eq)]
@@ -21,12 +148,12 @@ pub(crate) struct Taken {
     pub head: NodeId,
     pub id: MessageId,
     pub along: Vec<MessageId>,
-    pub counts: bool,
+    pub counts: Count,
 }
 
 const MESSAGE: &str =
     "SELECT id, window_head, writer, from_chat, from_reply, state, text, goes_along,
-                              created_at, node_id FROM messages";
+                              created_at, node_id, schedule_id FROM messages";
 
 impl Store {
     pub(crate) fn chat_inbox(&self, head: NodeId) -> DbResult<ChatInbox> {
@@ -71,44 +198,21 @@ impl Store {
         )))
     }
 
+    pub(crate) fn waiting_notes(&self, head: NodeId) -> DbResult<Vec<(MessageId, About)>> {
+        let db = self.db();
+        let mut notes = db.prepare_cached(
+            "SELECT id, about FROM messages
+             WHERE window_head = ?1 AND state = 'waiting' AND about IS NOT NULL ORDER BY id",
+        )?;
+        let notes = notes.query_map([head], |r| Ok((r.get(0)?, r.get::<_, String>(1)?)))?;
+        let known = |(id, key): (MessageId, String)| Some((id, About::of(&key)?));
+        (notes.filter_map(|note| note.map(known).transpose())).collect()
+    }
+
     pub(crate) fn add_message(&self, new: &NewMessage) -> DbResult<MessageId> {
         let mut db = self.db();
         let tx = db.transaction()?;
-        let options = to_json(new.options);
-        tx.execute(
-            "INSERT INTO messages (window_head, writer, from_chat, from_reply, options_json, text,
-                                   goes_along, created_at, changed_at)
-             VALUES (?1, ?2, ?3, ?4, ?5, ?6, ?7, ?8, ?8)",
-            params![
-                new.head,
-                enum_str(&new.by.writer),
-                new.by.chat,
-                new.by.reply,
-                options,
-                new.text,
-                new.goes_along,
-                now_ms()
-            ],
-        )?;
-        let id = tx.last_insert_rowid();
-        let project = tx.query_row(
-            "SELECT project_id FROM nodes WHERE id = ?1",
-            [new.head],
-            |r| r.get(0),
-        )?;
-        for stored in attachments::insert_on(&tx, project, new.attach)? {
-            tx.execute(
-                "INSERT INTO message_attachments (attachment_id, message_id) VALUES (?1, ?2)",
-                [stored.id, id],
-            )?;
-        }
-        if let (Writer::Chat, Some(writer)) = (new.by.writer, new.by.chat) {
-            tx.execute(
-                "INSERT INTO inboxes (window_head, in_row) VALUES (?1, 1)
-                 ON CONFLICT (window_head) DO UPDATE SET in_row = in_row + 1",
-                [writer],
-            )?;
-        }
+        let id = add_message_on(&tx, new)?;
         tx.commit()?;
         self.to_disk.notify_one();
         Ok(id)
@@ -148,6 +252,14 @@ impl Store {
             [head],
         )?;
         Ok(paused > 0)
+    }
+
+    pub(crate) fn remove_quiet_notes(&self) -> DbResult<usize> {
+        self.db().execute(
+            "UPDATE messages SET state = 'removed', changed_at = ?1
+             WHERE state = 'waiting' AND about GLOB '*:quiet:*'",
+            [now_ms()],
+        )
     }
 
     pub(crate) fn pause_waiting_inboxes(&self) -> DbResult<usize> {
@@ -193,24 +305,92 @@ impl Store {
     }
 }
 
-pub(super) fn take_on(db: &Connection, taken: &Taken, sent_as: NodeId) -> DbResult<()> {
-    for id in std::iter::once(&taken.id).chain(&taken.along) {
-        let left = db.execute(
-            "UPDATE messages SET state = 'sent', node_id = ?2, changed_at = ?3
-             WHERE id = ?1 AND state = 'waiting'",
-            params![id, sent_as, now_ms()],
-        )?;
-        if left != 1 {
-            return Err(rusqlite::Error::StatementChangedRows(left));
-        }
-        drop_attachments_on(db, *id)?;
+pub(super) fn add_message_on(db: &Connection, new: &NewMessage) -> DbResult<MessageId> {
+    let about = new.about.as_ref().map(About::key);
+    let added = db.execute(
+        "INSERT INTO messages (window_head, writer, from_chat, from_reply, about, options_json,
+                               text, goes_along, created_at, changed_at, schedule_id)
+         VALUES (?1, ?2, ?3, ?4, ?5, ?6, ?7, ?8, ?9, ?9, ?10)
+         ON CONFLICT (window_head, about) WHERE about IS NOT NULL DO NOTHING",
+        params![
+            new.head,
+            enum_str(&new.by.writer),
+            new.by.chat,
+            new.by.reply,
+            about,
+            to_json(new.options),
+            new.text,
+            new.goes_along,
+            now_ms(),
+            new.schedule
+        ],
+    )?;
+    if added == 0 {
+        let same = "SELECT id FROM messages WHERE window_head = ?1 AND about = ?2";
+        return db.query_row(same, params![new.head, about], |r| r.get(0));
     }
+    let id = db.last_insert_rowid();
+    let project = db.query_row(
+        "SELECT project_id FROM nodes WHERE id = ?1",
+        [new.head],
+        |r| r.get(0),
+    )?;
+    for stored in attachments::insert_on(db, project, new.attach)? {
+        db.execute(
+            "INSERT INTO message_attachments (attachment_id, message_id) VALUES (?1, ?2)",
+            [stored.id, id],
+        )?;
+    }
+    if let (Writer::Chat, Some(writer)) = (new.by.writer, new.by.chat) {
+        db.execute(
+            "INSERT INTO inboxes (window_head, in_row) VALUES (?1, 1)
+             ON CONFLICT (window_head) DO UPDATE SET in_row = in_row + 1",
+            [writer],
+        )?;
+    }
+    Ok(id)
+}
+
+pub(super) fn pass_over_on(db: &Connection, head: NodeId, reply: NodeId) -> DbResult<()> {
     db.execute(
-        "INSERT INTO inboxes (window_head, in_row) VALUES (?1, ?2)
-         ON CONFLICT (window_head) DO UPDATE SET in_row = CASE WHEN ?2 THEN in_row + 1 ELSE 0 END",
-        params![taken.head, taken.counts],
+        "INSERT INTO inboxes (window_head, opened_after) VALUES (?1, ?2)
+         ON CONFLICT (window_head) DO UPDATE SET opened_after = ?2, paused = NULL, error = NULL
+         WHERE paused IS NULL OR paused = 'failed'",
+        [head, reply],
     )?;
     Ok(())
+}
+
+pub(super) fn take_on(db: &Connection, taken: &Taken, sent_as: NodeId) -> DbResult<()> {
+    send_on(db, taken.id, sent_as)?;
+    for &id in &taken.along {
+        send_on(db, id, sent_as)?;
+    }
+    let set = match taken.counts {
+        Count::Stays => return Ok(()),
+        Count::Anew => {
+            "INSERT INTO inboxes (window_head) VALUES (?1)
+             ON CONFLICT (window_head) DO UPDATE SET in_row = 0"
+        }
+        Count::OneMore => {
+            "INSERT INTO inboxes (window_head, in_row) VALUES (?1, 1)
+             ON CONFLICT (window_head) DO UPDATE SET in_row = in_row + 1"
+        }
+    };
+    db.execute(set, [taken.head])?;
+    Ok(())
+}
+
+pub(super) fn send_on(db: &Connection, id: MessageId, sent_as: NodeId) -> DbResult<()> {
+    let left = db.execute(
+        "UPDATE messages SET state = 'sent', node_id = ?2, changed_at = ?3
+         WHERE id = ?1 AND state = 'waiting'",
+        params![id, sent_as, now_ms()],
+    )?;
+    if left != 1 {
+        return Err(rusqlite::Error::StatementChangedRows(left));
+    }
+    drop_attachments_on(db, id)
 }
 
 fn drop_attachments_on(db: &Connection, id: MessageId) -> DbResult<()> {
@@ -278,6 +458,7 @@ fn from_row(r: &Row) -> DbResult<ChatMessage> {
         goes_along: r.get(7)?,
         created_at: r.get(8)?,
         sent_as: r.get(9)?,
+        schedule_id: r.get(10)?,
     })
 }
 

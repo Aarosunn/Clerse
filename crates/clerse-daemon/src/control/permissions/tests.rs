@@ -99,6 +99,7 @@ fn bash_ask(request_id: &str, mode: PermissionMode) -> Ask {
         input: json!({"command": "ls"}),
         files: vec![],
         details: vec![],
+        opens: None,
         description: None,
         decision_reason: None,
         ask_rule: None,
@@ -640,4 +641,128 @@ async fn an_ask_that_nobody_answers_is_never_approved() {
         "{outcomes:?}"
     );
     assert_eq!(app.store.allow_rules().unwrap(), []);
+}
+
+fn last_told(app: &App) -> (PermissionOutcome, String) {
+    let row = app.store.logged("permission_resolved").unwrap().remove(0);
+    match serde_json::from_str(&row).unwrap() {
+        Event::PermissionResolved {
+            allowed: false,
+            outcome: Some(outcome),
+            reason,
+            ..
+        } => (outcome, reason),
+        other => panic!("{other:?}"),
+    }
+}
+
+fn on_phone() -> (PermissionOutcome, String) {
+    (PermissionOutcome::Unknown, "answered on your phone".into())
+}
+
+fn outcome_of(update: Option<PermUpdate>) -> Option<PermissionOutcome> {
+    update.map(|update| update.outcome)
+}
+
+#[tokio::test]
+async fn an_answer_on_the_phone_takes_its_own_card_only_and_makes_no_rule() {
+    let (_dir, app, pid, _root, asst) = test_app();
+    let (mut asks, mut others) = (Asks::new(&app), Asks::new(&app));
+    let (ask, other) = (
+        bash_ask("r", PermissionMode::Auto),
+        bash_ask("other", PermissionMode::Auto),
+    );
+    let (id, other_id) = (ask.id, other.id);
+    asks.ask(pid, asst, ask);
+    others.ask(pid, asst, other);
+    assert_eq!(asks.phone_answered(other_id), None, "of another chat");
+    assert_eq!(asks.phone_answered(AskId::next()), None);
+    assert_eq!(app.perms.pending().len(), 2);
+
+    let (node, update) = asks.phone_answered(id).unwrap();
+    assert_eq!((node, update.tool_use_id.as_str()), (asst, "tu_r"));
+    assert_eq!(update.outcome, PermissionOutcome::Unknown);
+    assert_eq!(last_told(&app), on_phone());
+    let left = app.perms.pending();
+    assert_eq!(left.len(), 1);
+    assert_eq!(left[0].tool_use_id.as_deref(), Some("tu_other"));
+    assert!(asks.rx.try_recv().is_err(), "nothing to say to the CLI");
+    let late = respond(
+        &app,
+        &public_id(asst, id),
+        Decision::AllowAlways,
+        None,
+        None,
+    );
+    assert_eq!(late.unwrap_err().code, ErrorCode::NotFound);
+    assert_eq!(app.store.allow_rules().unwrap(), []);
+}
+
+#[tokio::test]
+async fn when_both_sides_answer_it_is_the_phones_and_only_the_users_always_makes_a_rule() {
+    type Ends = fn(&mut Asks) -> Option<PermUpdate>;
+    let ends: [Ends; 3] = [
+        |asks| {
+            let decided = asks.rx.try_recv().unwrap();
+            let decided = asks.unless_by_phone(decided);
+            assert!(decided.verdict.is_none() && decided.stop.is_none());
+            decided.update
+        },
+        |asks| {
+            asks.call_over("tu_r");
+            asks.turn_over("turn ended").pop()
+        },
+        |asks| {
+            *asks = Asks::new(&asks.app);
+            None
+        },
+    ];
+    for decision in [Decision::Allow, Decision::AllowAlways, Decision::Deny] {
+        for (i, end) in ends.iter().enumerate() {
+            let (_dir, app, pid, _root, asst) = test_app();
+            let mut asks = Asks::new(&app);
+            let ask = bash_ask("r", PermissionMode::Auto);
+            let id = ask.id;
+            asks.ask(pid, asst, ask);
+            respond(&app, &public_id(asst, id), decision, None, None).unwrap();
+            let (_, update) = asks.phone_answered(id).unwrap();
+            assert_eq!(update.outcome, PermissionOutcome::Unknown);
+            let update = end(&mut asks);
+            if i < 2 {
+                assert_eq!(outcome_of(update), Some(PermissionOutcome::Unknown));
+            }
+            assert_eq!(last_told(&app), on_phone(), "{decision:?}, {i}");
+            let rules = app.store.allow_rules().unwrap().len();
+            assert_eq!(rules, usize::from(decision == Decision::AllowAlways));
+        }
+    }
+}
+
+#[tokio::test]
+async fn a_yes_that_was_said_or_not_changes_nothing_after_the_phones_answer() {
+    let (_dir, app, pid, _root, asst) = test_app();
+    let mut asks = Asks::new(&app);
+    let ask = bash_ask("r", PermissionMode::Auto);
+    let id = ask.id;
+    asks.ask(pid, asst, ask);
+    respond(&app, &public_id(asst, id), Decision::Allow, None, None).unwrap();
+    let said = asks.decided().await;
+    assert!(said.verdict.is_some_and(|v| v.is_yes()));
+    let (_, update) = asks.phone_answered(id).unwrap();
+    assert_eq!(update.outcome, PermissionOutcome::Unknown);
+    assert_eq!(asks.yes_not_said(id, false, "the process ended"), None);
+    assert_eq!(last_told(&app), on_phone());
+}
+
+#[tokio::test]
+async fn an_answer_on_the_phone_leaves_a_call_that_was_asked_anew() {
+    let (_dir, app, pid, _root, asst) = test_app();
+    let mut asks = Asks::new(&app);
+    let first = bash_ask("r", PermissionMode::Auto);
+    let id = first.id;
+    asks.ask(pid, asst, first);
+    asks.ask(pid, asst, bash_ask("r", PermissionMode::Auto));
+    assert_eq!(asks.phone_answered(id), None);
+    assert_eq!(last_told(&app), on_phone());
+    assert_eq!(app.perms.pending().len(), 1, "the new one waits");
 }

@@ -46,6 +46,7 @@ fn save_rect(l: &mut Live, id: WinId, rect: Rect) {
         .find(|x| x.id == v)
         .and_then(|x| x.node_id)
         .map_or(0, |n| crate::btw::root_of(&l.model, n));
+    let rect = l.without_way(id, chat, rect);
     let calls = crate::viewer::place::put(&mut l.model, v, Some(rect), chat, "resize View");
     l.send_all(calls);
 }

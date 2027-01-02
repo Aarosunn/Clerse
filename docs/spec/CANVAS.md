@@ -1,6 +1,6 @@
 # Five chats on a canvas
 
-Design of 2026-12-27. The decision is ADR 0046; it builds on ADR 0043 (`MESSAGES.md`, "The canvas"). Nothing of this page is built yet; the table at the end says what is.
+Design of 2026-12-27. The decision is ADR 0046; it builds on ADR 0043 (`MESSAGES.md`, "The canvas"). The table at the end says what is built.
 
 **[C]** marks a choice by Claude. Everything else the owner decided on 2026-12-27.
 
@@ -18,7 +18,7 @@ Move between up to five chats, each perhaps in another repository, without looki
 - **A new chat** takes the middle and the lowest free number. The chat that was there goes to the free place.
 - **With five,** the one used longest ago leaves. Used means: sent in, or just opened. One that works, waits for the user or is pinned never leaves. If none can leave, one calm line says so and nothing else happens.
 - **A dot on a number:** the chat works, or it waits for the user.
-- **Hovering a number** shows its name and, small, its repository, in the popup of the Hub's collapsed sidebar.
+- **Hovering a number** shows its name and, small, its repository. They grow out of the card of the numbers, in its colour and as one piece with it.
 - **The map** (bottom right) shows the plus with its numbers and the view. A click goes there. "See all" zooms out until all five fit.
 - Mouse only. No keys.
 
@@ -34,7 +34,7 @@ So two windows agree on numbers and places, and each spreads the plus for its ow
 
 ## Data and protocol
 
-New migration (the next free number): `canvas_chats` gets `number INTEGER NULL` (1-5) and `place INTEGER NULL` (0 middle, 1 top, 2 right, 3 bottom, 4 left), each unique per canvas where it is not null. Both are null for a chat that is not on the canvas.
+Migration 0016: `canvas_chats` gets `number INTEGER NULL` (1-5) and `place INTEGER NULL` (0 middle, 1 top, 2 right, 3 bottom, 4 left), each unique per canvas where it is not null. Both are null for a chat that is not on the canvas.
 
 `CanvasChat` gets `number` and `place`. No new call and no new event: `canvas_chats_updated` carries the whole list already.
 
@@ -47,6 +47,7 @@ New migration (the next free number): `canvas_chats` gets `number INTEGER NULL` 
 | A chat opened by an agent (`open_chat`) | it comes to a free arm **[C]** |
 | A chat leaves, is archived or deleted | number and place are free. An empty middle stays empty until the next send **[C]** |
 | `/wipe` | the window stays, so the new empty chat in it keeps both. Undo gives them back to the old chat (ADR 0049) |
+| `/wipe` of another chat, whose window goes too (`keep_window` `false`) | the hidden chat keeps both until a standing chat takes one of the two. Undo brings it back there, else to a free place; on a full canvas it is off the canvas, in the list of chats (ADR 0049) |
 | Undo of a delete | the chat comes back if there is room, else it is off the canvas, in the list of chats. An undo is never refused **[C]** |
 | `/clear` | the chat keeps both. Branches cut loose are chats of their own now: each gets a place, or is off the canvas if there is none **[C]** |
 | First start after the upgrade | the five used last get places, in that order. Older ones leave the canvas and are in the list of chats **[C]**. ADR 0043 had said that nothing moves |
@@ -57,16 +58,31 @@ One function, `settle` (new, in `features/canvas_chats.rs`), makes numbers and p
 
 ## Where the places are [C]
 
-One pure function in the app: sizes of the sections and of the canvas area in, positions out.
+One pure function in the app, `stand_as_a_plus` in `canvas/layout.rs`: places, sizes of the sections and of the canvas area in, positions out. A chat that has no place yet, because it is newer than the list, gets a free one until the list comes. A wiped chat keeps its place: the app gives the number of the new chat to the list it has.
 
 - The **chat window** of the middle chat is centred on the origin, not its section. So opening a branch there moves nothing but the right neighbour.
-- Nothing of a neighbour is in sight, not even its outline, until the user is zoomed far out (the owner). So its near edge is where the view ends with the middle chat centred at zoom 0.5 **[C]**: half the view's width, or height, divided by 0.5, away from the origin. It is never closer than 80 to the chat beside it (`GAP` in `canvas/relax.rs`).
+- Nothing of a neighbour is in sight, not even its outline, until the user is zoomed far out (the owner). So its near edge is where the view ends with the middle chat centred at zoom 0.33 (the owner, 31 December): half the view's width, or height, divided by 0.33, away from the origin. Up and down it is 12 px on the screen more, because the app centres a chat between its bars and not in the view **[C]**. It is never closer than 80 to the chat beside it (`GAP` in `canvas/relax.rs`).
 - If two arms would touch, because one is very wide or tall, left and right move further out.
+- The loose cards of a chat count as part of it: no chat or card stands closer than 80 to those of another chat, and a neighbour's card is out of sight like the neighbour. The neighbour moves further out until that is so; the middle chat never moves. A card that lies clear of all others moves nobody **[C]**.
 - The stored `x`, `y` of a section stay as they were and are no longer read for its place. Cards that lie loose keep their distance to their chat: they are drawn at their stored place plus the way their chat was moved.
+- The app asks for the list of chats before it asks for the nodes and the layout, so no chat is drawn in a wrong place first. A canvas whose list has no place at all (the sample scenes) stands where its sections are stored.
+- When the window gets another size, the view keeps what is in its middle, as before, and the selected chat keeps its distance to that middle. The camera that follows from places and window size alone is not stored.
+- A saved camera belongs to a window size. If less than half of the selected chat that could be seen is in view after a start, the view brings that chat to the middle and keeps the zoom. Back from another workspace the stored view and its zoom stay when at least half of the chat is in view; with less, and a zoom closer than the one that fits the chat, the chat is fitted into the view. When a start or a return moves the view by itself, that is not stored either.
+- One change of places is the user's own: his send brings a chat from outside to the middle. The view that went along with it is stored at once, one time, so that it is the same after a start. When another window caused the change, nothing is stored. "Send now" of a set message counts as his send while it waits; once it is removed, or the chat's messages are held back, it counts no more.
 
-**The view holds on to the selected chat.** Whenever its place changes, for whatever reason, the view moves by the same way on the same clock: 360 ms, cubic, in and out (the owner: faster than the 680 ms of the entry; the number is **[C]**). A click on a number glides on this clock too. So a send looks still, and so does a swap that another window caused.
+**The view holds on to the selected chat.** Whenever its place changes, for whatever reason, the view moves by the same way on the same clock: 360 ms, cubic, in and out (the owner: faster than the 680 ms of the entry; the number is **[C]**). A click on a number glides on this clock too. So a send looks still, and so does a swap that another window caused. While the view is about to go to another chat, such as a new one, it holds on to none: the goal is that chat, also when its place changes before the next frame. A permission card that takes the view to another chat, one not whole in sight, brings it to the same place as a click on its number. A click that turns Focus on brings the selected chat back when less than half of it is in view.
 
 **Open, the owner decides later:** dragging a chat by its title. On 2026-12-05 the owner wanted it, and a plus has fixed places. Until then **[C]**: a chat still follows the hand with everything in its section, and glides back to its place when it is let go; nothing is stored. Resizing and the tiles inside stay.
+
+## Far out
+
+- On the map a chat is one mark with its number; its branches and cards are quiet tiles behind it. A click on a number is the same as one in the bar. A press that moves is a drag of the view, as everywhere on the map.
+- "See all" stands in the map's head, between its name and the minus **[C]**. It shows every chat with its title, with 20 px round them, in the middle of the canvas area. When a chat would stand under the open map, all of them move left, up or both, the shortest way, until 20 px lie between them and the map. Without that room the gap narrows first, and only then do the chats get smaller **[C]**. Only it may zoom out to 10 %; by hand 20 % stays the least, and from below that the hand can only zoom in. When not every chat can be clear of the map, at least the names are; when 10 % is too large for that too, all of them stand as far from the map as the edges allow **[C]**. What does not fit at 10 % is cut off evenly at the edges. It never shows chats larger than 30 %, so that the names are whole **[C]**.
+- While it is on, all chats stay in view: when the window gets another size, when the map is opened or folded, when a chat comes or leaves, and when another window swaps two. It ends when the user moves or zooms the view, or chooses or makes a chat, and when a permission request takes the view to another chat, as it does without "See all" **[C]**.
+- The second click brings back the chat that was selected, with the zoom and the part of it that was in view. A click on a large name keeps the zoom from before "See all", and so does one after a move by hand.
+- The large names fade in between 40 % and 30 % and the text of the chat fades out **[C]**. They are as large on the screen at every zoom. Only whole numbered chats have them. A press on one reaches nothing in the chat; the wheel over it still moves the view, and a dropped file goes to that chat.
+- A key answers no permission card whose text has begun to fade: the first press ends "See all" and goes to the chat, and only the next one answers.
+- "See all" and its view are not stored: a window opens where it was before **[C]**.
 
 ## Traps
 
@@ -93,4 +109,8 @@ One canvas per workspace; a chat with its branches and cards counts as one; help
 | Part | State |
 |---|---|
 | Which chats are on a canvas, pins, who leaves (ADR 0043) | built in the daemon; the app's part comes before anything here |
-| Everything else on this page | designed |
+| Numbers, places and `used_at` in the daemon, `max_canvas_chats` 1-5, the first start after the upgrade ("Data and protocol") | built |
+| Where the chats stand, the view that holds on to a chat, loose cards, a dragged chat that glides back ("Where the places are"), the clock of the swap | built |
+| Numbers in the bar, their dots, the way to a chat by its number | built |
+| The popup of a number | built |
+| The map with the numbers, "See all", the large names ("Far out") | built |

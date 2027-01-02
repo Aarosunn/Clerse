@@ -1,3 +1,4 @@
+use super::copies::whole_if_cut;
 use super::name_field::NAME_FIELD_PAD;
 use super::window::{HeadButtons, HeadLook, controls, ctl_box};
 use super::*;
@@ -24,6 +25,7 @@ pub(super) struct Does {
     pub edit: Option<ClickHandler>,
     pub mode: Option<RingHandler>,
     pub chips: Vec<RingHandler>,
+    pub remote: Option<(RingHandler, RingHandler)>,
 }
 
 #[derive(Clone)]
@@ -107,6 +109,8 @@ fn look(card: bool, full: bool, clay: bool) -> HeadLook {
     }
 }
 
+const COPY_NAME_CHARS: usize = 46;
+
 #[derive(Clone, PartialEq)]
 pub(super) struct Head {
     pub id: Option<ElementId>,
@@ -127,6 +131,7 @@ pub(super) struct Head {
     pub cut_from: Option<(SharedString, SharedString)>,
     pub label_opacity: f32,
     pub acts: Acts,
+    pub names_copy: bool,
 }
 
 impl Head {
@@ -208,7 +213,10 @@ impl Head {
                 .overflow_hidden()
                 .whitespace_nowrap()
                 .text_ellipsis()
-                .child(self.title.clone())
+                .child(match self.names_copy {
+                    true => cut_middle(&self.title, COPY_NAME_CHARS),
+                    false => self.title.clone(),
+                })
         } else {
             title_text(tsize, &self.title)
         };
@@ -246,6 +254,17 @@ impl Head {
                 label.debug_selector(move || sel).into_any_element()
             }
         };
+        let whole = whole_if_cut(&self.title, COPY_NAME_CHARS).filter(|_| self.names_copy);
+        let title = match whole {
+            Some(whole) => div()
+                .id("whole-name")
+                .min_w_0()
+                .flex()
+                .tooltip(text_tip(whole))
+                .child(title)
+                .into_any_element(),
+            None => title,
+        };
         let age = (!card && self.pill.is_none())
             .then(|| self.meta.clone())
             .flatten();
@@ -275,8 +294,8 @@ impl Head {
                             d
                         })
                         .child(m.clone());
-                    let tip = format!("Opened from {m}");
-                    owner.id("card-owner").tooltip(text_tip(tip))
+                    let tip = (!self.names_copy).then(|| format!("Opened from {m}"));
+                    (owner.id("card-owner")).when_some(tip, |d, tip| d.tooltip(text_tip(tip)))
                 }))
         } else if editing {
             tab.child(title)
@@ -378,6 +397,7 @@ pub(super) struct Buttons {
     pub full: bool,
     pub clay: bool,
     pub chips: Vec<SideChip>,
+    pub remote: Option<(RemoteChip, f32)>,
     pub pill: Option<ModePill>,
     pub owner: Option<SharedString>,
     pub shows: Option<TextShown>,
@@ -413,6 +433,11 @@ impl Buttons {
         let chips = self.chips.iter().enumerate().map(|(i, c)| {
             let act = self.acts.ring(move |a| a.chips.get(i).cloned());
             side_chip(c.clone(), self.shown.agent, act)
+        });
+        let remote = self.remote.as_ref().map(|(chip, width)| {
+            let see = self.acts.ring(|a| a.remote.as_ref().map(|r| r.0.clone()));
+            let end = self.acts.ring(|a| a.remote.as_ref().map(|r| r.1.clone()));
+            remote_chip(chip, *width, self.shown.agent, see, end)
         });
         let pill = self.pill.clone().map(|p| {
             mode_pill(
@@ -455,6 +480,7 @@ impl Buttons {
         });
         let link_first = link.take_if(|_| self.tiled_view);
         let lead: Vec<AnyElement> = chips
+            .chain(remote)
             .chain(pill)
             .chain(owner)
             .chain(edit)

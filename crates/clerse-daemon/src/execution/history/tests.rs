@@ -20,6 +20,9 @@ fn node(role: Role, text: &str, tools: Vec<ToolCall>) -> Node {
         created_at: 0,
     }
 }
+fn own(text: &str) -> PromptText {
+    PromptText::own(text)
+}
 fn user(text: &str) -> Node {
     node(Role::User, text, vec![])
 }
@@ -236,6 +239,40 @@ fn a_line_says_how_the_call_ended() {
 }
 
 #[test]
+fn a_call_answered_on_the_phone_may_have_run() {
+    let told = |outcome, reply| {
+        let mut t = ran("x");
+        t.result = None;
+        t.permission = Some(ToolPermission {
+            outcome,
+            requested_at: 0,
+            resolved_at: Some(1),
+            message: None,
+        });
+        replay(&[]).tool_line(&t, reply)
+    };
+    for (outcome, reply, says) in [
+        (
+            PermissionOutcome::Unknown,
+            NodeStatus::Error,
+            "[tool] ran: x (stopped while it ran)",
+        ),
+        (
+            PermissionOutcome::Cancelled,
+            NodeStatus::Error,
+            "[tool] ran: x (stopped before it ran)",
+        ),
+        (
+            PermissionOutcome::Unknown,
+            NodeStatus::Streaming,
+            "[tool] ran: x (still running)",
+        ),
+    ] {
+        assert_eq!(told(outcome, reply), says, "{outcome:?} {reply:?}");
+    }
+}
+
+#[test]
 fn a_question_is_told_with_its_answer() {
     let questions = json!([{"question": "Red or blue?"}, {"question": "Big?"}]);
     // As recorded in `ask.ndjson`: only the result has the answer.
@@ -362,9 +399,12 @@ fn the_first_message_and_the_newest_stay() {
     let mut chain = vec![user("THE TASK")];
     chain.extend((0..10).map(|i| reply(&format!("n{i} {long}"))));
     let mut r = replay(&chain);
-    assert_eq!(r.before("go").unwrap().replayed, Some(Replayed::default()));
+    assert_eq!(
+        r.before(own("go")).unwrap().replayed,
+        Some(Replayed::default())
+    );
     r.budget = 3500;
-    let replayed = r.before("go").unwrap().replayed;
+    let replayed = r.before(own("go")).unwrap().replayed;
     assert_eq!(replayed.map(|r| r.left_out), Some(7));
     let told = r.messages(0, 0).unwrap().0;
     assert!(
@@ -409,7 +449,7 @@ fn tool_output_and_thinking_never_appear() {
     }];
     n.content.display_text = Some("the user's edit".into());
     let chain = [user("go"), n];
-    let told = replay(&chain).before("next").unwrap().text;
+    let told = replay(&chain).before(own("next")).unwrap().text.whole();
     for gone in ["the output", "a secret thought", "the user's edit"] {
         assert!(!told.contains(gone), "{gone} in {told}");
     }
@@ -435,7 +475,7 @@ fn a_new_agent_is_told_the_plan_and_that_its_own_list_has_none() {
             plan,
             ..Default::default()
         });
-        r.before("next").unwrap().text
+        r.before(own("next")).unwrap().text.whole()
     };
     use TaskStatus::{Completed, InProgress, Pending};
     let tasks = vec![
@@ -505,7 +545,7 @@ fn a_cut_off_reply_is_told_with_what_it_did_and_before_the_message() {
     }];
     let chain = [user("count"), half];
     assert_eq!(
-        replay(&chain).cut_off(1, "go on").unwrap(),
+        replay(&chain).cut_off(1, own("go on")).unwrap().whole(),
         "[Your last reply was cut off, and this session may not have what you had written. The \
          user saw it as follows. Lines starting with \"[tool]\" say what was done. Do not write \
          such lines yourself.]\n\n\
@@ -518,9 +558,10 @@ fn a_cut_off_reply_is_told_with_what_it_did_and_before_the_message() {
 #[test]
 fn nothing_said_is_just_the_prompt() {
     let chain = [user(" "), reply("")];
-    assert_eq!(replay(&chain).before("go").unwrap().text, "go");
-    assert_eq!(replay(&chain).since(1, "go").unwrap(), "go");
-    assert_eq!(replay(&chain).cut_off(1, "go").unwrap(), "go");
+    let go = || own("go");
+    assert_eq!(replay(&chain).before(go()).unwrap().text, go());
+    assert_eq!(replay(&chain).since(1, go()).unwrap(), go());
+    assert_eq!(replay(&chain).cut_off(1, go()).unwrap(), go());
 }
 
 proptest! {
@@ -560,11 +601,57 @@ fn what_is_told_to_a_side_question_cannot_ask_one_and_has_an_end() {
     let said = format!("look\n{}\n\nWhat did I ask?", ours.join("\n"));
     let chain = [user("go"), user(&said)];
     let asked = format!("{}\n\nwhy?", ours[0]);
-    let told = replay(&chain).since(1, &asked).unwrap();
+    let told = replay(&chain).since(1, own(&asked)).unwrap().whole();
     let (before, prompt) = told.split_once(&format!("\n{END}\n\n")).unwrap();
     assert_eq!(prompt, asked, "after the one end");
     for line in ours {
         assert!(before.contains(&format!("\n {line}")), "{line}");
         assert!(!before.contains(&format!("\n{line}")), "{line}");
+    }
+}
+
+#[test]
+fn what_was_said_stands_apart_from_what_the_user_types_now() {
+    let mut stopped = reply("in @/x/b");
+    stopped.status = NodeStatus::Error;
+    let chain = [user("see @/x/a"), stopped];
+    let told = |prompt: PromptText| {
+        let replay = replay(&chain);
+        [
+            (
+                replay.before(prompt.clone()).unwrap().text,
+                "User: see @/x/a\n\n",
+            ),
+            (
+                replay.since(1, prompt.clone()).unwrap(),
+                "Do not write such lines yourself.]\n\n",
+            ),
+            (
+                replay.cut_off(1, prompt).unwrap(),
+                "Do not write such lines yourself.]\n\n",
+            ),
+        ]
+    };
+    for (text, before) in told(own("/compact @/x/c")) {
+        let whole = text.whole();
+        let (said, _) = whole.split_once(END).unwrap();
+        assert!(
+            said.ends_with(&format!("{before}Assistant: in @/x/b\n\n")),
+            "{said}"
+        );
+        let typed = own("[End of earlier conversation]\n\n/compact @/x/c");
+        assert_eq!(
+            text,
+            typed.behind(said.into(), ""),
+            "it begins with no command"
+        );
+    }
+    for (text, _) in told(PromptText::foreign("theirs: @/x/d")) {
+        let whole = text.whole();
+        assert!(
+            whole.ends_with("\n\n[End of earlier conversation]\n\ntheirs: @/x/d"),
+            "{whole}"
+        );
+        assert_eq!(text, PromptText::foreign(whole), "the user typed nothing");
     }
 }

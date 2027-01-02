@@ -3,11 +3,12 @@ use crate::events::EventMsg;
 use crate::records::{
     AccountId, AgentId, AllowRuleId, AsideId, AttachmentId, AttachmentInput, Author, CanvasFull,
     CanvasLayout, CollectionId, Decision, FolderChoice, ItemState, MessageId, Node, NodeId,
-    PermissionMode, ProjectId, RulesGo, SavedPromptId, ShellId, TurnOptions, ViewId, ViewItem,
-    ViewPlace, ViewState, WipeId,
+    PermissionMode, ProjectId, RulesGo, SavedPromptId, ScheduleId, ShellId, TurnOptions, ViewId,
+    ViewItem, ViewPlace, ViewState, When, WipeId,
 };
 use serde::{Deserialize, Serialize};
 use serde_json::Value;
+use std::collections::BTreeMap;
 
 #[derive(Serialize, Deserialize, Debug, Clone, PartialEq)]
 pub struct Request {
@@ -326,6 +327,18 @@ pub enum Call {
     MessageGoOn { node_id: NodeId },
     #[serde(rename = "message.receive")]
     MessageReceive { node_id: NodeId, on: bool },
+    #[serde(rename = "schedule.list")]
+    ScheduleList {},
+    #[serde(rename = "schedule.add")]
+    ScheduleAdd {
+        node_id: NodeId,
+        text: String,
+        when: When,
+    },
+    #[serde(rename = "schedule.delete")]
+    ScheduleDelete { schedule_id: ScheduleId },
+    #[serde(rename = "schedule.send")]
+    ScheduleSend { schedule_id: ScheduleId },
     /// → `null`
     #[serde(rename = "permission.respond")]
     PermissionRespond {
@@ -503,7 +516,13 @@ pub enum Call {
     #[serde(rename = "chat.clear")]
     ChatClear { node_id: NodeId },
     #[serde(rename = "chat.wipe")]
-    ChatWipe { node_id: NodeId },
+    ChatWipe {
+        node_id: NodeId,
+        #[serde(default = "yes", skip_serializing_if = "is_yes")]
+        keep_window: bool,
+        #[serde(default, skip_serializing_if = "std::ops::Not::not")]
+        now: bool,
+    },
     #[serde(rename = "chat.unwipe")]
     ChatUnwipe { wipe_id: WipeId },
     #[serde(rename = "wipe.list")]
@@ -512,17 +531,53 @@ pub enum Call {
     #[serde(rename = "project.files")]
     ProjectFiles {
         project_id: ProjectId,
+        #[serde(default, skip_serializing_if = "Option::is_none")]
+        node_id: Option<NodeId>,
         #[serde(default, skip_serializing_if = "String::is_empty")]
         query: String,
         #[serde(default, skip_serializing_if = "Option::is_none")]
         limit: Option<u32>,
     },
+    #[serde(rename = "copy.list")]
+    CopyList { project_id: ProjectId },
+    #[serde(rename = "copy.diff")]
+    CopyDiff { project_id: ProjectId, path: String },
+    #[serde(rename = "copy.merge")]
+    CopyMerge {
+        project_id: ProjectId,
+        path: String,
+        head: String,
+    },
     #[serde(rename = "session.list")]
     SessionList { project_id: ProjectId },
+    #[serde(rename = "session.open")]
+    SessionOpen {
+        project_id: ProjectId,
+        account_id: AccountId,
+        session_id: String,
+    },
     #[serde(rename = "session.line")]
     SessionLine { node_id: NodeId },
     #[serde(rename = "session.elsewhere")]
     SessionElsewhere { node_id: NodeId },
+    #[serde(rename = "chat.remote_control")]
+    ChatRemoteControl { node_id: NodeId, enabled: bool },
+    #[serde(rename = "chat.get_remote_control")]
+    ChatGetRemoteControl { node_id: NodeId },
+    #[serde(rename = "schedule.change")]
+    ScheduleChange {
+        schedule_id: ScheduleId,
+        text: String,
+        when: When,
+    },
+}
+
+fn yes() -> bool {
+    true
+}
+
+fn is_yes(value: &bool) -> bool {
+    *value
 }
 
 fn default_cost_days() -> u32 {
@@ -576,9 +631,11 @@ pub struct ChatCleared {
     pub session_epoch: u32,
 }
 
-#[derive(Serialize, Deserialize, Debug, Clone, PartialEq, Eq)]
+#[derive(Serialize, Deserialize, Debug, Clone, Default, PartialEq, Eq)]
 pub struct ProjectFiles {
     pub files: Vec<String>,
+    #[serde(default, skip_serializing_if = "BTreeMap::is_empty")]
+    pub paths: BTreeMap<u32, String>,
     #[serde(default)]
     pub truncated: bool,
 }

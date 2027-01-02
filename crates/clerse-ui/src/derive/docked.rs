@@ -46,7 +46,8 @@ fn place(nodes: &[Node], map: &Threads, at_of: &Places, head: &Node) -> Option<D
         let shown = map.stand_in.get(&m).copied().unwrap_or(m);
         let on = map.groups.origin(m);
         let &(ti, at) = at_of.get(&shown)?;
-        (map.groups.origin(shown) == on).then_some((ti, at, on))
+        let drawn = written(&nodes[map.list[ti].nodes[at]]);
+        (drawn && map.groups.origin(shown) == on).then_some((ti, at, on))
     });
     if let Some((ti, at, on)) = made_at {
         return dock(ti, at, on, true);
@@ -244,6 +245,21 @@ mod tests {
         assert!(!seven.replaces);
         let five = dock_of(&d, 5);
         assert_eq!((five.on, five.cut, five.replaces), (1, 2, false));
+    }
+
+    #[test]
+    fn a_branch_made_at_a_note_of_clerse_sits_at_the_message_above() {
+        let mut n = at_message();
+        n[2].content.written_by = Some(clerse_protocol::WrittenBy {
+            writer: clerse_protocol::Writer::Clerse,
+            chat: None,
+            reply: None,
+        });
+        let five = dock_of(&docked(&n).1, 5);
+        assert_eq!((five.owner, five.on, five.cut), (1, 1, 2));
+        assert!(!five.replaces);
+        let d = derive(&live(&n), &UiState::default(), 0);
+        assert_eq!(counters(thread_items(&d, 1), 0), [(1, 3)]);
     }
 
     #[test]
@@ -448,5 +464,69 @@ mod tests {
         assert_eq!(said(&ui), text("text 3"), "the message it was made at");
         ui.unsent.insert(5, "another way".into());
         assert_eq!(said(&ui), text("another way"));
+    }
+
+    fn only_a_picture(n: &mut Node) -> clerse_protocol::AttachmentRef {
+        let picture = clerse_protocol::AttachmentRef {
+            id: 70 + n.id,
+            kind: clerse_protocol::AttachmentKind::Image,
+            name: "Image 1".into(),
+            media_type: Some("image/png".into()),
+            size: 8,
+            view_id: None,
+        };
+        n.content.text.clear();
+        n.content.attachments = vec![picture.clone()];
+        picture
+    }
+
+    #[test]
+    fn a_message_of_only_a_picture_is_shown_with_it() {
+        let mut n = nodes(false);
+        n.truncate(4);
+        let picture = only_a_picture(&mut n[2]);
+        let d = derive(&live(&n), &UiState::default(), 0);
+        assert_eq!(shown(&d), [1, 2, 3, 4]);
+        let Item::User {
+            blocks,
+            files,
+            unsent,
+            ..
+        } = &thread_items(&d, 1)[2]
+        else {
+            panic!("a message")
+        };
+        assert_eq!(
+            (blocks.len(), &files[..], *unsent),
+            (0, &[picture][..], false)
+        );
+        n[2].content.attachments.clear();
+        let d = derive(&live(&n), &UiState::default(), 0);
+        assert_eq!(shown(&d), [1, 2, 4], "nothing in it");
+    }
+
+    #[test]
+    fn a_picked_branch_that_starts_with_only_a_picture_is_a_sent_message() {
+        let mut n = at_message();
+        let picture = only_a_picture(&mut n[4]);
+        let mut ui = UiState::default();
+        ui.dock_pick.insert(3, 5);
+        for files in [vec![picture], vec![]] {
+            n[4].content.attachments.clone_from(&files);
+            let d = derive(&live(&n), &ui, 0);
+            assert_eq!(shown(&d), [1, 2, 5, 6]);
+            let items = thread_items(&d, 1);
+            assert_eq!(counters(items, 2), [(2, 3)]);
+            let Item::User {
+                blocks,
+                files: drawn,
+                unsent,
+                ..
+            } = &items[2]
+            else {
+                panic!("a message")
+            };
+            assert_eq!((blocks.len(), drawn, *unsent), (0, &files, false));
+        }
     }
 }

@@ -5,16 +5,20 @@ use serde_json::Value;
 mod canvas;
 mod canvas_chats;
 mod chat_inbox;
+mod copies;
 mod permissions;
 mod repos;
+mod schedules;
 mod tools;
 mod usage;
 pub use canvas::*;
 pub use canvas_chats::*;
 pub use chat_inbox::*;
+pub use copies::*;
 use permissions::some_mode;
 pub use permissions::*;
 pub use repos::*;
+pub use schedules::*;
 pub use tools::*;
 pub use usage::*;
 
@@ -42,7 +46,7 @@ pub type WipeId = i64;
 
 /// Raised with every change that a client or daemon of the other side would get wrong, not for an
 /// addition. 1 was v0.1.0, which had no `daemon.version`.
-pub const PROTOCOL: u32 = 4;
+pub const PROTOCOL: u32 = 5;
 
 #[derive(Serialize, Deserialize, Debug, Clone, PartialEq, Eq)]
 pub struct DaemonVersion {
@@ -77,6 +81,11 @@ pub struct Session {
     pub messages: u32,
 }
 
+#[derive(Serialize, Deserialize, Debug, Clone, Copy, PartialEq, Eq)]
+pub struct SessionOpened {
+    pub chat_id: NodeId,
+}
+
 #[derive(Serialize, Deserialize, Debug, Clone, PartialEq, Eq)]
 pub struct SessionLine {
     pub line: String,
@@ -87,10 +96,39 @@ pub struct SessionElsewhere {
     pub open: bool,
 }
 
-#[derive(Serialize, Deserialize, Debug, Clone, Copy, PartialEq, Eq)]
+#[derive(Serialize, Deserialize, Debug, Clone, PartialEq, Eq)]
 pub struct Wiped {
     pub wipe_id: WipeId,
     pub heir_id: NodeId,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub erased: Option<ErasedNow>,
+}
+
+#[derive(Serialize, Deserialize, Debug, Clone, PartialEq, Eq)]
+pub struct ErasedNow {
+    pub log_emptied: bool,
+    pub old_words_gone: bool,
+    pub sessions_trashed: u32,
+    pub sessions_left: u32,
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    pub stays: Vec<SessionStays>,
+}
+
+#[derive(Serialize, Deserialize, Debug, Clone, Copy, PartialEq, Eq)]
+pub struct SessionStays {
+    pub why: WhyStays,
+    pub tried_again: bool,
+}
+
+#[derive(Serialize, Deserialize, Debug, Clone, Copy, PartialEq, Eq, PartialOrd, Ord)]
+#[serde(rename_all = "snake_case")]
+pub enum WhyStays {
+    Needed,
+    TrashOnOtherDisk,
+    InUse,
+    OtherCli,
+    #[serde(other)]
+    Other,
 }
 
 #[derive(Serialize, Deserialize, Debug, Clone, PartialEq, Eq)]
@@ -121,6 +159,43 @@ impl Work {
     pub fn any(&self) -> bool {
         *self != Self::default()
     }
+}
+
+#[derive(Serialize, Deserialize, Debug, Clone, PartialEq, Eq, Default)]
+#[serde(tag = "state", rename_all = "snake_case")]
+pub enum RemoteControl {
+    #[default]
+    Off,
+    Connecting,
+    Connected {
+        url: String,
+    },
+    Lost {
+        reason: String,
+        #[serde(default)]
+        for_good: bool,
+    },
+    Failed {
+        reason: String,
+    },
+    #[serde(other)]
+    Unknown,
+}
+
+impl RemoteControl {
+    pub fn is_on(&self) -> bool {
+        match self {
+            Self::Connecting | Self::Connected { .. } => true,
+            Self::Lost { for_good, .. } => !for_good,
+            Self::Off | Self::Failed { .. } | Self::Unknown => false,
+        }
+    }
+}
+
+#[derive(Serialize, Deserialize, Debug, Clone, PartialEq, Eq)]
+pub struct ChatRemoteControl {
+    pub node_id: NodeId,
+    pub remote_control: RemoteControl,
 }
 
 /// The owner's text is never replaced by the agent's.
@@ -422,6 +497,8 @@ pub struct NodeContent {
     /// Assistant node: its session had nothing of the chat, so what was said before went along as text.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub replayed: Option<Replayed>,
+    #[serde(default, skip_serializing_if = "std::ops::Not::not")]
+    pub from_session_file: bool,
     /// User node. Refs, never the bytes (`attachment.get`).
     #[serde(default, skip_serializing_if = "Vec::is_empty")]
     pub attachments: Vec<AttachmentRef>,
@@ -503,6 +580,9 @@ pub enum AttachmentKind {
     #[serde(other)]
     Unknown,
 }
+
+pub const NOTE_OF_CLERSE: &str = "A note from Clerse";
+pub const SPAWN_ROW: &str = "Start an agent";
 
 /// What a client sends with `turn.send`. `data` is standard padded base64 for `image`, UTF-8 text
 /// for every other kind. The client reads the bytes itself; the daemon never opens a user path.
@@ -893,6 +973,8 @@ pub struct Agent {
     pub started_at: i64,
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub ended_at: Option<i64>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub quiet_since: Option<i64>,
 }
 
 impl Agent {
@@ -926,6 +1008,7 @@ impl Agent {
             answer: None,
             started_at,
             ended_at: None,
+            quiet_since: None,
         }
     }
 }
@@ -969,9 +1052,11 @@ pub struct Shell {
     #[serde(default, skip_serializing_if = "std::ops::Not::not")]
     pub waited: bool,
     /// The CLI has its result, or gets it when the running turn ends. Else one that ended by itself waits
-    /// for the user's word.
+    /// for Clerse's note about it, or for the user's click.
     #[serde(default, skip_serializing_if = "std::ops::Not::not")]
     pub told: bool,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub quiet_since: Option<i64>,
 }
 
 #[derive(Serialize, Deserialize, Debug, Clone, PartialEq, Eq)]

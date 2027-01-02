@@ -119,7 +119,7 @@ impl Workbench {
         if self.figure_is_asked_for(node, &grab.block) {
             return;
         }
-        let Some(from) = self.shown_part(win, grab.bounds, cx) else {
+        let Some(from) = self.shown_part(win, item, grab.bounds, cx) else {
             return;
         };
         let whole = self.drawn_camera().world_rect(grab.bounds);
@@ -203,12 +203,19 @@ impl Workbench {
     pub(super) fn message_rect(&self, win: WinId, item: usize, cx: &Context<Self>) -> Option<Rect> {
         let row = *self.rows_of(win).get(item)?;
         let b = self.windows.get(&win)?.read(cx).message_bounds(row)?;
-        self.shown_part(win, b, cx)
+        self.shown_part(win, item, b, cx)
     }
 
-    fn shown_part(&self, win: WinId, b: gpui::Bounds<Pixels>, cx: &Context<Self>) -> Option<Rect> {
+    fn shown_part(
+        &self,
+        win: WinId,
+        item: usize,
+        b: gpui::Bounds<Pixels>,
+        cx: &Context<Self>,
+    ) -> Option<Rect> {
         let cam = self.drawn_camera();
-        let list = self.windows.get(&win)?.read(cx).scroll.bounds();
+        let row = *self.rows_of(win).get(item)?;
+        let list = self.windows.get(&win)?.read(cx).in_sight(row);
         Some(cut_to(cam.world_rect(b), cam.world_rect(list)))
     }
 
@@ -304,6 +311,10 @@ impl Workbench {
         }
         mini.pictures = Some(self.pictures.clone());
         mini.draws_figures = self.draws_figures();
+        mini.talk.how = self.agent_talk();
+        mini.talk.line = self.live_ref().map_or(p.win, |l| l.line_in(p.win));
+        mini.talk.in_the_middle = self.in_the_middle(p.win);
+        mini.talk.kept = self.kept_talk.clone();
         Some(mini)
     }
 

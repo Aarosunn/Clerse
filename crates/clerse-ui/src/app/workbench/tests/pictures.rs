@@ -277,3 +277,32 @@ fn drop_here_goes_when_the_file_leaves_the_app(cx: &mut TestAppContext) {
     cx.run_until_parked();
     assert!(cx.debug_bounds("chat-drop-overlay").is_none());
 }
+
+#[gpui::test]
+fn copying_a_message_of_only_a_picture_leaves_the_clipboard(cx: &mut TestAppContext) {
+    let mut asks = with_picture(node(1, None, Role::User), 7);
+    asks.content.text.clear();
+    let (wb, cx) = open_with(vec![asks, node(2, Some(1), Role::Assistant)], cx);
+    assert!(cx.debug_bounds("sent-picture-7").is_some());
+    cx.write_to_clipboard(gpui::ClipboardItem::new_string("mine".into()));
+    wb.update(cx, |t, cx| t.copy_message(1, 0, cx));
+    let kept = cx.read_from_clipboard().and_then(|c| c.text());
+    assert_eq!(kept.as_deref(), Some("mine"));
+    let says = wb.read_with(cx, |t, _| t.live_ref().unwrap().model.status.clone());
+    assert_eq!(says, "this message has no text to copy");
+}
+
+#[gpui::test]
+fn a_bubble_of_only_a_picture_has_the_same_room_above_and_below(cx: &mut TestAppContext) {
+    let mut asks = with_picture(node(1, None, Role::User), 7);
+    asks.content.text.clear();
+    let (_wb, cx) = open_with(vec![asks, node(2, Some(1), Role::Assistant)], cx);
+    let picture = cx.debug_bounds("sent-picture-7").unwrap();
+    let bubble = cx.debug_bounds("msg-1-0").unwrap();
+    let (above, below) = (
+        picture.top() - bubble.top(),
+        bubble.bottom() - picture.bottom(),
+    );
+    assert!(above > px(0.));
+    assert!((above - below).abs() < px(1.), "{above:?} {below:?}");
+}

@@ -1,5 +1,5 @@
 use super::*;
-use crate::state::IdMap;
+use crate::state::{IdMap, Stoppable};
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq, Hash)]
 pub struct RowId {
@@ -19,6 +19,9 @@ pub enum RowKind {
     Question = 5,
     Other = 6,
     Repos = 7,
+    Helper = 8,
+    Command = 9,
+    SameFile = 10,
 }
 
 impl RowId {
@@ -38,6 +41,8 @@ pub(super) fn element_id(row: RowId) -> gpui::ElementId {
     gpui::ElementId::NamedInteger("msg".into(), name)
 }
 
+const NO_MESSAGE: i64 = 0;
+
 pub(crate) fn row_ids(items: &[Item], nodes: &[Option<clerse_protocol::NodeId>]) -> Vec<RowId> {
     let mut seen: IdMap<(i64, RowKind), usize> = IdMap::default();
     items
@@ -50,13 +55,23 @@ pub(crate) fn row_ids(items: &[Item], nodes: &[Option<clerse_protocol::NodeId>])
             if let Item::Repos { since, change, .. } = it {
                 return RowId::new(*since, RowKind::Repos, *change as usize);
             }
-            let node = nodes.get(i).copied().flatten().unwrap_or(-(i as i64) - 1);
+            if let Item::Silent { what, .. } = it {
+                return match *what {
+                    Stoppable::Agent(id) => RowId::new(id, RowKind::Helper, 0),
+                    Stoppable::Shell(id) => RowId::new(id, RowKind::Command, 0),
+                };
+            }
+            let node = nodes.get(i).copied().flatten().unwrap_or(match it {
+                Item::Permission(_) | Item::Folder { .. } => NO_MESSAGE,
+                _ => -(i as i64) - 1,
+            });
             let kind = match it {
                 Item::User { .. } => RowKind::User,
                 Item::Assistant { .. } => RowKind::Reply,
                 Item::Tool(_) | Item::ToolGroup(_) | Item::ToolsFolded(_) => RowKind::Tools,
                 Item::Permission(_) => RowKind::Permission,
                 Item::Question { .. } => RowKind::Question,
+                Item::SameFile(_) => RowKind::SameFile,
                 _ => RowKind::Other,
             };
             let n = seen.entry((node, kind)).or_default();
@@ -69,6 +84,7 @@ pub(crate) fn row_ids(items: &[Item], nodes: &[Option<clerse_protocol::NodeId>])
 #[derive(Clone, Copy)]
 pub(super) struct Beside<'a> {
     pub nodes: &'a [Option<clerse_protocol::NodeId>],
+    pub lasting: &'a [Option<clerse_protocol::NodeId>],
     pub metas: &'a [ReplyMeta],
     pub times: &'a [TurnTime],
 }
@@ -76,6 +92,7 @@ pub(super) struct Beside<'a> {
 struct Source {
     win: Rc<Win>,
     nodes: Vec<Option<clerse_protocol::NodeId>>,
+    lasting: Vec<Option<clerse_protocol::NodeId>>,
     metas: Vec<ReplyMeta>,
     times: Vec<TurnTime>,
 }
@@ -84,6 +101,7 @@ impl Source {
     fn beside(&self) -> Beside<'_> {
         Beside {
             nodes: &self.nodes,
+            lasting: &self.lasting,
             metas: &self.metas,
             times: &self.times,
         }
@@ -92,6 +110,7 @@ impl Source {
     fn is(&self, win: &Rc<Win>, b: Beside) -> bool {
         Rc::ptr_eq(&self.win, win)
             && self.nodes == b.nodes
+            && self.lasting == b.lasting
             && self.metas == b.metas
             && self.times == b.times
     }
@@ -130,6 +149,7 @@ pub(super) fn items_of(win: &Win) -> &[Item] {
 #[derive(Default)]
 pub(super) struct RowList {
     ids: Vec<RowId>,
+    lasting: Vec<RowId>,
     versions: Vec<u64>,
     source: Option<Source>,
     newest: u64,
@@ -167,10 +187,12 @@ impl RowList {
             .collect();
         self.newest = newest;
         self.ids = ids;
+        self.lasting = row_ids(items, b.lasting);
         self.versions = versions;
         self.source = Some(Source {
             win: win.clone(),
             nodes: b.nodes.to_vec(),
+            lasting: b.lasting.to_vec(),
             metas: b.metas.to_vec(),
             times: b.times.to_vec(),
         });
@@ -179,6 +201,10 @@ impl RowList {
 
     pub(super) fn ids(&self) -> &[RowId] {
         &self.ids
+    }
+
+    pub(super) fn lasting(&self) -> &[RowId] {
+        &self.lasting
     }
 
     pub(super) fn versions(&self) -> &[u64] {
@@ -209,6 +235,7 @@ mod tests {
 
     const NONE: Beside = Beside {
         nodes: &[],
+        lasting: &[],
         metas: &[],
         times: &[],
     };
@@ -245,6 +272,36 @@ mod tests {
         let window = [vec![Item::user(vec![])], both()].concat();
         let moved = row_ids(&window, &[Some(1), None, None]);
         assert_eq!(before[..], moved[1..]);
+    }
+
+    #[test]
+    fn a_card_of_no_message_keeps_its_id_when_rows_come_above_it() {
+        let folder = || Item::Folder {
+            card: std::sync::Arc::new(crate::canvas::scene::FolderCard {
+                driver: clerse_protocol::Driver::Claude,
+                path: "/w".into(),
+                title: "".into(),
+                shown_path: "".into(),
+                parts: vec![],
+                question: "".into(),
+                seen: "".into(),
+            }),
+            note: String::new(),
+            can_wait: false,
+        };
+        let cards = || {
+            vec![
+                folder(),
+                crate::fixtures::perm_card(),
+                crate::fixtures::perm_card(),
+            ]
+        };
+        let alone = row_ids(&cards(), &[None, None, None]);
+        assert_eq!(alone.iter().collect::<HashSet<_>>().len(), 3);
+        let grown = [vec![Item::user(vec![]), Item::Stopped(None)], cards()].concat();
+        let below = row_ids(&grown, &[Some(1), None, None, None, None]);
+        assert_eq!(alone[..], below[2..]);
+        assert_eq!(below.iter().collect::<HashSet<_>>().len(), 5);
     }
 
     #[test]

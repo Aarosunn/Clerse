@@ -1,5 +1,5 @@
 [workspace]
-members = ["crates/clerse-protocol", "crates/clerse-daemon", "crates/clerse-genui", "crates/clerse-math", "crates/clerse-ui", "dev/clerse-tape", "crates/clerse-ui/theme", "dev/genui"]
+members = ["crates/clerse-protocol", "crates/clerse-daemon", "crates/clerse-genui", "crates/clerse-math", "crates/clerse-shells", "crates/clerse-term", "crates/clerse-ui", "dev/clerse-tape", "crates/clerse-ui/theme", "dev/genui"]
 resolver = "3"
 # Vendored dependencies, not members (their own lints and tests stay out of the workspace checks).
 exclude = ["crates/vendor/blade-graphics", "crates/vendor/gpui", "crates/vendor/gpui-0.3", "crates/vendor/taffy"]
@@ -14,6 +14,7 @@ clerse-genui = { path = "crates/clerse-genui" }
 clerse-math = { path = "crates/clerse-math" }
 clerse-protocol = { path = "crates/clerse-protocol" }
 clerse-tape = { path = "dev/clerse-tape" }
+clerse-term = { path = "crates/clerse-term" }
 clerse-theme = { path = "crates/clerse-ui/theme" }
 gpui = "=0.3.0"
 gpui_platform = { version = "=0.3.0", default-features = false, features = ["wayland", "x11"] }
@@ -35,6 +36,8 @@ ratex-svg = { version = "=0.1.16", default-features = false, features = ["embed-
 ratex-types = "=0.1.16"
 # The version gpui draws icons with.
 resvg = { version = "0.49", default-features = false }
+# The QR code of a remote control's link (ADR 0051): MIT, 15 KB, no dependencies.
+qrcodegen = "1.8"
 
 [workspace.lints.rust]
 redundant_lifetimes = "warn"

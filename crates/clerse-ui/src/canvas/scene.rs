@@ -1,5 +1,8 @@
-use clerse_theme::components::AgentLook;
+use clerse_theme::components::{AgentLook, CommandLine, CommandSays, Risk};
+use std::collections::BTreeSet;
+use std::sync::Arc;
 
+use crate::state::Stoppable;
 use crate::state::side_windows::SideKind;
 
 pub type WinId = u64;
@@ -15,6 +18,7 @@ pub struct Scene {
     pub views_lit: bool,
     pub zoom_percent: u32,
     pub inbox: u32,
+    pub numbers: Vec<clerse_theme::components::RailChat>,
     pub minimap: bool,
     pub sample_data: bool,
     pub focus: bool,
@@ -30,6 +34,17 @@ impl Scene {
 
     pub fn is_expanded(&self) -> bool {
         self.expanded.is_some()
+    }
+
+    pub fn text_shown(&self, section: Option<SectionId>, zoom: f32) -> f32 {
+        let names = crate::canvas::camera::names_shown(zoom);
+        if names == 0. || self.is_expanded() {
+            return 1.;
+        }
+        let here = (self.sections.iter()).find(|s| Some(s.id) == section);
+        let chat = here.and_then(|s| s.tiled.as_ref()).map(|t| t.chat);
+        let named = self.numbers.iter().any(|n| Some(n.id) == chat);
+        if named { 1. - names } else { 1. }
     }
 
     pub fn map_ask(&self) -> crate::canvas::fit::MapAsk {
@@ -86,6 +101,14 @@ impl Rect {
     pub fn contains(&self, (x, y): (f32, f32)) -> bool {
         x >= self.x && x <= self.x + self.w && y >= self.y && y <= self.y + self.h
     }
+
+    pub fn moved(self, (dx, dy): (f32, f32)) -> Rect {
+        Rect {
+            x: self.x + dx,
+            y: self.y + dy,
+            ..self
+        }
+    }
 }
 
 #[derive(Debug, Clone, PartialEq)]
@@ -113,6 +136,7 @@ pub struct Win {
     pub body: Body,
     pub about: Option<About>,
     pub side: crate::chat::side::Side,
+    pub remote: Option<crate::chat::remote::Remote>,
     pub live_file: Option<std::path::PathBuf>,
 }
 
@@ -142,6 +166,7 @@ impl Win {
             body,
             about: None,
             side: Default::default(),
+            remote: None,
             live_file: None,
         }
     }
@@ -171,6 +196,7 @@ impl Win {
             body,
             about,
             side,
+            remote,
             live_file,
         } = self;
         *id == other.id
@@ -196,6 +222,7 @@ impl Win {
             && *body == other.body
             && *about == other.about
             && *side == other.side
+            && *remote == other.remote
             && *live_file == other.live_file
     }
 
@@ -422,6 +449,7 @@ pub enum Body {
         source: String,
         takes_btw: bool,
     },
+    Copy(super::changes::CopyChanges),
     Empty,
 }
 
@@ -504,6 +532,7 @@ pub enum Item {
         files: Vec<clerse_protocol::AttachmentRef>,
         attempts: Vec<clerse_theme::components::Attempts>,
         unsent: bool,
+        from: Option<ByChat>,
     },
     Assistant {
         blocks: Blocks,
@@ -515,6 +544,7 @@ pub enum Item {
     Tool(ToolRow),
     ToolGroup(ToolGroup),
     Changed(ChangedRow),
+    SameFile(SameFile),
     ToolsFolded(Vec<Item>),
     Plan(Vec<PlanStep>),
     PlanNote {
@@ -559,10 +589,30 @@ pub enum Item {
         text: String,
         stop: Option<(clerse_protocol::NodeId, usize)>,
     },
+    Note(Told),
+    Silent {
+        what: Stoppable,
+        told: Told,
+    },
     Output {
         n: u64,
         line: std::sync::Arc<str>,
     },
+}
+
+#[derive(Debug, Clone, PartialEq)]
+pub struct Told {
+    pub lead: Option<&'static str>,
+    pub name: String,
+    pub says: &'static str,
+}
+
+impl std::fmt::Display for Told {
+    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        let lead = self.lead.map(|lead| format!("{lead} "));
+        let says = format!("{}{} {}", lead.unwrap_or_default(), self.name, self.says);
+        f.write_str(says.trim_end())
+    }
 }
 
 #[derive(Debug, Clone, PartialEq, Default)]
@@ -617,6 +667,46 @@ impl Item {
             files: vec![],
             attempts: vec![],
             unsent: false,
+            from: None,
+        }
+    }
+}
+
+#[derive(Debug, Clone, Copy, PartialEq)]
+pub struct ByChat {
+    pub chat: Option<clerse_protocol::NodeId>,
+    pub in_auto: bool,
+}
+
+#[derive(Debug, Clone, PartialEq)]
+pub enum Sender {
+    Chat {
+        id: clerse_protocol::NodeId,
+        project: clerse_protocol::ProjectId,
+        name: String,
+        agent: clerse_theme::components::AgentLook,
+    },
+    Gone,
+    Unknown,
+}
+
+impl Sender {
+    pub fn agent(&self) -> Option<clerse_theme::components::AgentLook> {
+        match self {
+            Sender::Chat { agent, .. } => Some(*agent),
+            Sender::Gone | Sender::Unknown => None,
+        }
+    }
+
+    pub fn drawn(&self) -> clerse_theme::components::FromWho {
+        let (name, opens) = match self {
+            Sender::Chat { id, name, .. } => (name.as_str(), Some(*id)),
+            Sender::Gone => ("a chat that is gone", None),
+            Sender::Unknown => ("another chat", None),
+        };
+        clerse_theme::components::FromWho {
+            name: name.to_string().into(),
+            opens,
         }
     }
 }
@@ -669,6 +759,7 @@ pub enum RowTime {
 pub struct ToolRow {
     pub verb: String,
     pub target: String,
+    pub file: Option<String>,
     pub stat: Option<String>,
     pub time: Option<RowTime>,
     pub state: ToolState,
@@ -676,6 +767,27 @@ pub struct ToolRow {
     pub opens: bool,
     pub also: Option<AlsoEdited>,
     pub background: Option<SideKind>,
+    pub command: Option<CommandRow>,
+}
+
+#[derive(Debug, Clone, PartialEq)]
+pub struct CommandRow {
+    pub says: CommandSays,
+    pub risk: Option<Risk>,
+    pub open: Option<OpenCommand>,
+}
+
+#[derive(Debug, Clone, PartialEq)]
+pub struct OpenCommand {
+    pub command: gpui::SharedString,
+    pub lines: Arc<[CommandLine]>,
+    pub unfolded: BTreeSet<usize>,
+}
+
+#[derive(Debug, Clone, PartialEq)]
+pub struct AskedToRun {
+    pub command: gpui::SharedString,
+    pub shown: clerse_theme::components::AskedCommand,
 }
 
 impl ToolRow {
@@ -746,6 +858,8 @@ pub struct Attachment {
 pub struct FolderCard {
     pub driver: clerse_protocol::Driver,
     pub path: gpui::SharedString,
+    pub title: gpui::SharedString,
+    pub shown_path: gpui::SharedString,
     pub parts: Vec<FolderPart>,
     pub question: gpui::SharedString,
     pub seen: gpui::SharedString,
@@ -763,12 +877,14 @@ pub struct PermissionCard {
     pub question: usize,
     pub title: String,
     pub command: String,
+    pub asked: Option<AskedToRun>,
     pub active: bool,
-    pub whole: bool,
+    pub place: clerse_theme::components::CommandPlace,
     pub seconds_left: Option<u32>,
     pub options: Vec<PermOption>,
     pub files: std::sync::Arc<[AskFile]>,
     pub open: bool,
+    pub opening: Option<clerse_theme::components::PermOpening>,
     pub details: Vec<String>,
 }
 
@@ -788,6 +904,33 @@ impl PermissionCard {
 
     pub fn takes_several(&self) -> bool {
         self.options.iter().any(|o| o.picked.is_some())
+    }
+}
+
+#[derive(Debug, Clone, PartialEq)]
+pub struct SameFile {
+    pub file: String,
+    pub branch: String,
+    pub workers: Vec<clerse_protocol::NodeId>,
+    pub by: Option<(clerse_protocol::NodeId, gpui::SharedString)>,
+    pub paths: Vec<String>,
+}
+
+impl SameFile {
+    pub fn more(&self) -> usize {
+        self.paths.len() - 1
+    }
+
+    pub fn words(&self) -> String {
+        let (file, branch) = (&self.file, &self.branch);
+        let what = match self.more() {
+            0 => format!("{file} is also changed in {branch}"),
+            n => format!("{file} and {n} more are also changed in {branch}"),
+        };
+        match &self.by {
+            Some((_, name)) => format!("{what} by {name}"),
+            None => what,
+        }
     }
 }
 
@@ -814,8 +957,9 @@ pub enum Composer {
         model: String,
         model_id: Option<String>,
         effort: String,
-        agents: usize,
+        agents: clerse_theme::components::Ends,
         repos: Option<std::rc::Rc<[clerse_theme::components::Folder]>>,
+        copies: Option<std::rc::Rc<clerse_theme::components::Copies>>,
     },
     Compact {
         placeholder: String,

@@ -1,7 +1,7 @@
 use super::{Then, Turn, add_own_turn};
 use crate::control::permissions;
 use crate::data::store::now_ms;
-use crate::drivers::event::{AgentLine, DriverEvent, ToolEnd, ToolStart};
+use crate::drivers::event::{AgentLine, DriverEvent, FromPhone, ToolEnd, ToolStart, Woke};
 use crate::execution::reply;
 use crate::features::agents::CallOver;
 use crate::features::{agent_tools, commands, context, plan, usage};
@@ -50,6 +50,7 @@ impl Turn {
             DriverEvent::ToolEnd(tool) => self.tool_end(tool),
             DriverEvent::Ask(ask) => self.ask(ask),
             DriverEvent::AskGone(ask) => permissions::withdraw(&self.app, ask),
+            DriverEvent::PhoneAnswered(ask) => self.phone_answered(ask),
             DriverEvent::YesNotSaid { ask, told_no, why } => self.yes_not_said(ask, told_no, &why),
             DriverEvent::Agent(line) => {
                 let asked = match &line {
@@ -92,6 +93,7 @@ impl Turn {
             DriverEvent::TurnEnd(end) => return self.turn_end(end),
             DriverEvent::SelfTurn => return Then::Woken,
             DriverEvent::Woken(woke) if self.over() => return Then::Own(woke),
+            DriverEvent::Woken(Woke::Phone(message)) => self.quote_phone(&message),
             DriverEvent::Woken(_) => {
                 if let Some(agent) = &mut self.spawned {
                     agent.held.next_turn();
@@ -114,13 +116,29 @@ impl Turn {
         Then::Read
     }
 
+    pub(super) fn quote_phone(&mut self, message: &FromPhone) {
+        reply::end_block(&self.app, &mut self.node);
+        reply::start_text(&self.app, &mut self.node);
+        reply::push_text(&self.app, &mut self.node, message.quoted());
+        reply::end_block(&self.app, &mut self.node);
+    }
+
     fn over(&self) -> bool {
         self.node.status != NodeStatus::Streaming
     }
 
     fn tool_start(&mut self, tool: ToolStart) {
-        let permission = self.early_permission(&tool.id);
         let ours = agent_tools::acting_tool_of(&tool.name);
+        if reply::tool_again(&self.app, &mut self.node, &tool) {
+            if let Some(calls) = &self.calls {
+                match ours {
+                    Some(ours) => calls.made_with(&tool.id, ours, &tool.input),
+                    None => calls.ended(&tool.id),
+                }
+            }
+            return self.follow();
+        }
+        let permission = self.early_permission(&tool.id);
         let shown = (ours.is_some() || tool.kind == ToolKind::Agent)
             .then(|| (tool.id.clone(), tool.input.clone()));
         reply::start_tool(&self.app, &mut self.node, tool, permission);
@@ -141,11 +159,11 @@ impl Turn {
         }
     }
 
-    pub(super) fn stop_agents(&mut self) {
+    pub(super) fn start_no_more(&mut self) {
         if let Some(calls) = self.calls.take() {
             calls.over();
         }
-        self.app.stop_agents(self.node.id);
+        self.app.close_starts(self.node.id);
     }
 
     fn tool_end(&mut self, tool: ToolEnd) {
