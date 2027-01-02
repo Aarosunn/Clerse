@@ -60,6 +60,10 @@ An unparseable line, or one with no readable `id` (a `u64`), is answered `bad_re
 | Method | Params | Result |
 |---|---|---|
 
+Events: `terminal_updated`, `terminal_closed`
+
+`terminal_updated` has the field `terminal` (a whole `Terminal`): opened, renamed, a new shell, or its state, size or `busy` changed. `terminal_closed` has `project_id, terminal_id`. Neither will go into the event log (`TERMINAL.md`).
+
 ## Methods
 
 ### The daemon
@@ -202,6 +206,30 @@ The user's own messages that go into an inbox later (ADR 0041; how it works: `ME
 | `schedule.delete` | `{schedule_id}` | `null`. For good; a message it has already put into the inbox stays there. Emits `schedules_updated`. `not_found`: unknown, sent, or of a deleted or wiped chat |
 | `schedule.send` | `{schedule_id}` | `ChatMessage`, `waiting`. Puts its text into the inbox now, missed or not. One with `once` or `limit` is gone then; a repeating one is no longer missed and keeps its next time. It neither opens a paused inbox nor starts the count anew. Emits `schedules_updated`, then `chat_inbox_updated`. `bad_request`: its last message still waits, or the chat or its folder is archived. `not_found` as `schedule.delete` |
 
+### Terminals
+
+`TERMINAL.md` says what they are for. **Nothing is behind these calls yet:** the daemon refuses each with `bad_request`, "This daemon cannot do that yet." `shell.*` is something else: commands an agent left running.
+
+| Method | Params | Result and rules |
+|---|---|---|
+| `terminal.list` | `{project_id}` | `Terminal[]` |
+| `terminal.open` | `{project_id, node_id?, cols, rows}` | `Terminal`. `node_id`: the chat whose folder it opens in; left out: the project's. `repo_missing`: the folder is not there. `busy`: 32 are open |
+| `terminal.start` | `{terminal_id, cols, rows}` | `Terminal` with a new shell in the same folder. `bad_request`: its shell lives |
+| `terminal.rename` | `{terminal_id, name}` | `Terminal`; an empty name takes it away |
+| `terminal.close` | `{terminal_id, anyway?}` | `null` when the shell is gone. `busy`: something runs in it and `anyway` is not set. `internal`: the shells cannot be reached, and the card stays |
+| `terminal.read` | `{shell, from?, wait?, most?, skip?}` | `TerminalOutput` from byte `from` (default 0) on, at most 256 KB. `wait`: it answers once there is something after `from` or the shell has ended, after 30 s at the latest, then with no `pieces`. `most` (1 to 262,144): no more bytes than this. `skip`: when much waits, begin near its end |
+| `terminal.write` | `{shell, data, answer?}` | `null` once all of it is taken. At most 1 MB. `answer` (default false): a terminal engine's answer to a program's question, not typed by the user |
+| `terminal.resize` | `{shell, cols, rows}` | `null` |
+
+`terminal.read` and `terminal.write` answer when done and do not hold up the connection. A `shell` that is no longer the terminal's is `not_found`.
+
+    {"id": 7, "method": "terminal.write", "params": {"shell": "0f1e2d3c4b5a69788796a5b4c3d2e1f0", "data": "bHMN"}}
+    {"id": 7, "result": null}
+    {"id": 8, "method": "terminal.read", "params": {"shell": "0f1e2d3c4b5a69788796a5b4c3d2e1f0", "from": 90, "wait": true}}
+    {"id": 8, "result": {"from": 90, "end": 94, "pieces": [{"cols": 80, "rows": 24, "data": "bHMNCg=="}], "answers": true}}
+
+**What is typed or shown may be a password.** A client writes `data` and `start` to no log, file or error text.
+
 ### Accounts
 
 | Method | Params | Result and rules |
@@ -341,6 +369,8 @@ Optional fields below are omitted while default (`?`, or a stated default). All 
 - **Agent** (ADR 0026): `id`, `project_id`, `chat_id` (root of the chat it was started in), `parent_node_id` + `tool_call_id` (the reply and its tool call, kind `agent`, that started it; of an agent another agent started, the reply in that one's own chat), `parent_agent_id?` (that other agent), `child_node_id?` (first message of the agent's own chat, read with `agent.nodes`; absent, this record is all there is), `reply_node_id?` (the reply under it: the `node_id` of the agent's own events, `assistant_delta`, `tool_use`, `result` and the rest, which name the agent in `from_agent`, and, of an agent the daemon runs, the `parent_node_id` of a Shell it started; a command that an agent inside the CLI started has the chat's own reply as `parent_node_id`, and its `shell_updated` has no `from_agent` of that agent; absent with `child_node_id`), `description` (its task; `""` until known), `agent_type?` (the CLI's word), `model?` (the one asked for until its first line), `account_id?` (the account it runs on, when the daemon runs it, ADR 0031; absent, it runs inside the CLI of the reply that started it), `effort?` (the one it was started with; no CLI reports it for its own agents), `status` (`running`\|`done`\|`failed`\|`stopped`: ended from outside, with a stopped turn or the daemon; else `unknown`), `asks_folder?` (true: its CLI is not started, it waits for `folder.answer`; the reply that started it shows the question), `asks_about?` (with it `{driver, path}`: the CLI and the folder of the question, for `folder.get` and `folder.answer`; when that one is answered and the next has to be asked about, the agent comes again with the next), `stuck?` (why it cannot go on by itself, while it runs: the same command failed 3 times with the same error. Only for agents the daemon runs), `quiet_since?` (when it last gave a sign, once that is 20 minutes ago and while it still runs; its next sign takes this away, and both are told with `agent_updated`. A sign is anything its CLI says; waiting for the user's approval or for `folder.answer` is no silence. Only for agents the daemon runs; not stored, MESSAGES.md), `tool_call_count`, `recent_tools?` (last 3, newest first, one-line labels such as `"Read a.txt"`), `steps?` (PlanTask[]: its own plan, never mixed into `plan.get`), `answer?` (of one that failed the first line of why, when that is known, else the first line of the last it said; at most 120 characters; absent while it runs, when it said nothing, and when its daemon ended first), `started_at`, `ended_at?`. Stored. One that says or does something more after it ended runs again. One that the daemon runs ends as its own turn does, also after the reply that started it is over (ADR 0042). It is `stopped` by `turn.cancel` in the window of that reply or in its own chat, by `chat.clear` and `chat.wipe` of that window, and by a `node.delete` that takes that reply. Any other still running when its turn ends is `done` or `failed` like the turn, or `stopped` with a stopped one; one in the background stays `running` after a turn that ended well, until it is done or its process ends (`stopped`). One still running when the daemon ended is `stopped`. When `/clear` detaches a branch, its agents get the new chat's `chat_id` (no event: ask `agent.list` for the new root). Its tool calls never become the reply's; a permission request for one carries its id in `agent_id`. One in the background can also ask after its turn: that request has the `node_id` of the last reply in its process, and stays open when a turn ends.
 - **ShellOutput**: `{from, end, text}`, answer to `shell.output`: the bytes `from`..`end` of what a shell wrote, whole characters only (one that is written half comes with the next piece), at most 256 KB.
 - **Shell** (ADR 0026): a command a reply left running in the background. `id`, `project_id`, `chat_id`, `parent_node_id` + `tool_call_id` (the reply and its tool call that started it; it belongs to that reply's window), `command` (also of one that an agent started: the CLI's few words only if the call was never seen), `title?` (the CLI's few words), `status` (`running`\|`done`: exit 0\|`failed`: another exit code, or none told\|`stopped`: from outside\|`unknown`: it is over, and its CLI did not say how), `exit_code?`, `started_at`, `ended_at?`, `waited?` (it ended while its own turn still ran), `told?` (the CLI has the result, or gets it when the running turn ends; not yet while Clerse's note about it waits in the inbox), `quiet_since?` (as in Agent, told with `shell_updated`; its sign is that the size of its output changed. Absent also while that output cannot be looked at). Its output is not in the record. Ask for it with `shell.output`. When `/clear` detaches a branch, its shells get the new chat's `chat_id` (no event: ask `shell.list` for the new root). It lives in the CLI process of its reply. When it ends by itself and the CLI did not tell the chat, Clerse writes a note into the inbox of its window, which starts a reply (MESSAGES.md). That process is not ended for being idle while one runs, and a stopped turn, `/clear` and a change of mode leave them running. They end (`stopped`) with it when it crashes, when its turn fails or does not react to a stop within 3 s, when a turn is stopped before the CLI began or with a permission request open, and when the daemon stops. With Codex, one process serves many chats: there the session of the chat counts, and its end ends the command. When a turn fails or an agent is done, one that Codex could not end stays `running`, and `shell.stop` can try again.
+- **Terminal** (ADR 0050): `id`, `project_id`, `folder` (where it was opened), `name?` (the user's own), `shell` (32 hex digits; another one after each new start), `state` (`open`, `ended`, `lost`: its shell is gone, `away`: not reached now, `other_version`), `busy` (something runs in it), `cols?`, `rows?` (its size now; absent: not known), `exit_code?`, `opened_at`.
+- **TerminalOutput**: `from`, `end` (behind the last byte of this answer: ask from here next), `start?`, `pieces` (`{cols, rows, data}[]`, each at the size it was shown at), `answers` (this client answers the programs' questions), `skipped?` (so many bytes were left out because of `skip`), `ended?` (`{code?, signal?, typed}`, only with the answer that reaches the last byte; `typed`: the user typed in it). `from` larger than asked: what is between is gone, begin anew with `start`. `data` and `start` are base64: they need not be text.
 - **ErasedNow** (ADR 0049): what `chat.wipe` with `now` got done. The words are erased from the database whenever it is there. `log_emptied` (the database's log file holds none of them either), `old_words_gone` (older versions left deleted words in the file, and these were cleared), `sessions_trashed` (Claude sessions whose files went to the trash), `sessions_left` (how many sessions stay), `stays` (one `SessionStays` for each of them, absent when none stays). A session whose files were gone already is in neither number. "Erased" is the whole truth only with both true and `sessions_left` 0. The hourly round tries the log and the listed files again; it does not touch sessions of Codex, Antigravity or without a name.
 - **SessionStays** (ADR 0049): `why` a session stays, and `tried_again`: true only when it is on the list of the hourly round. `why`: `needed` (another chat or branch still needs its file), `trash_on_other_disk`, `in_use` (a process has it open or may still write it), `other_cli` (one of Codex or Antigravity, which Clerse does not move), `other` (all else: no trash, the file cannot be read or moved, only its folder stays, or it ended before it had a name). A client takes any other value as `other`.
 - **WaitingWipe** (ADR 0049): `wipe_id`, `node_id` (the wiped chat or branch), `heir_id`, `project_id`, `title?` (the user's or the agent's for it; absent: it has none), `wiped_at`, `erase_at` (24 hours later).
@@ -357,6 +387,43 @@ Optional fields below are omitted while default (`?`, or a stated default). All 
 - **CopyMerged**: `commit` (what the main folder's branch is at now), `kept?` (merged, but the copy was not deleted, or not all of it, and why, in words for the user; absent: it is gone). As a rule the copy is whole, still in `copy.list`, and `copy.merge` again, once the reason is over, deletes it: before the deleting the daemon looks for folders that it has no permission to empty. When git fails in the middle of the deleting all the same, it has given the copy up: `copy.list` does not have it any more, `copy.merge` again is `not_found`, and `kept` says that the rest of the folder is to be deleted by hand.
 
 After a daemon crash mid-turn, `streaming` nodes become `error` (`daemon_restarted`) on restart.
+
+## Between daemon and keeper
+
+**Not for clients.** The keeper, `clerse-shells`, holds the shells of the user's terminals (`TERMINAL.md`, ADR 0050) and lets in only the daemon. Not built yet. Envelopes and error codes are those above; the types are in `keeper.rs`. Unknown fields and events are skipped, an unknown call gets an error and the connection stays.
+
+| Method | Params | Result and rules |
+|---|---|---|
+| `hello` | `{}` | `{protocol, release}`. `protocol` is the keeper's own number, from 1 |
+| `list` | `{}` | `HeldShell[]`: every shell it holds, ended ones until they are closed |
+| `close` | `{shell, anyway?}` | `null` when the shell is gone; an ended one is forgotten. `busy`: something runs in it and `anyway` is not set. `not_found`: it holds no such shell (closed already) |
+| `open` | `{shell, program, args?, folder, env, cols, rows}` | `HeldShell`; the same `shell` twice gives the same one. `env`: `[name, value][]`, each base64. `busy`: it holds 32 |
+| `read` | as `terminal.read` | `TerminalOutput` without `answers` |
+| `write` | as `terminal.write` | `null` |
+| `resize` | `{shell, cols, rows}` | `null` |
+
+- **HeldShell**: `shell`, `cols`, `rows`, `busy`, `ended?` (`{code?, signal?, typed}`; neither `code` nor `signal`: not known).
+- The event `shell_changed` has the fields of a `HeldShell`, flat.
+- Whoever may not come in gets `not_allowed` as the answer to its first call; then the connection ends.
+
+**`hello`, `list` and `close` never change**, so that a daemon and a keeper of any two versions can always name and close the shells. These lines are all there is of them:
+
+    {"id":1,"method":"hello","params":{}}
+    {"id":1,"result":{"protocol":1,"release":"0.2.7"}}
+    {"id":1,"error":{"code":"not_allowed","message":"…"}}
+    {"id":2,"method":"list","params":{}}
+    {"id":2,"result":[
+      {"shell":"0f1e2d3c4b5a69788796a5b4c3d2e1f0","cols":80,"rows":24,"busy":false},
+      {"shell":"0f1e2d3c4b5a69788796a5b4c3d2e1f0","cols":80,"rows":24,"busy":false,"ended":{"code":1,"typed":false}},
+      {"shell":"0f1e2d3c4b5a69788796a5b4c3d2e1f0","cols":80,"rows":24,"busy":false,"ended":{"signal":9,"typed":true}},
+      {"shell":"0f1e2d3c4b5a69788796a5b4c3d2e1f0","cols":80,"rows":24,"busy":false,"ended":{"typed":true}}]}
+    {"id":3,"method":"close","params":{"shell":"0f1e2d3c4b5a69788796a5b4c3d2e1f0"}}
+    {"id":3,"method":"close","params":{"shell":"0f1e2d3c4b5a69788796a5b4c3d2e1f0","anyway":true}}
+    {"id":3,"result":null}
+    {"id":3,"error":{"code":"busy","message":"…"}}
+    {"id":3,"error":{"code":"not_found","message":"…"}}
+
+(On the wire each answer is one line; the list is broken here to be read.)
 
 ## Turn lifecycle
 

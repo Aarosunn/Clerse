@@ -978,6 +978,7 @@ dependencies = [
 name = "clerse-protocol"
 version = "0.2.3"
 dependencies = [
+ "base64 0.22.1",
  "directories",
  "rustix",
  "serde",

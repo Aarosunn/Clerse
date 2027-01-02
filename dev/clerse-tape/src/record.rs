@@ -120,6 +120,27 @@ fn leave_out_values(msg: &mut Value) {
     }
 }
 
+fn leave_out_terminal_bytes(msg: &mut Value) {
+    let method = msg["method"].as_str().unwrap_or_default();
+    if method.starts_with("terminal.")
+        && let Some(data) = msg.pointer_mut("/params/data")
+    {
+        *data = "".into();
+    }
+    let result = msg.get_mut("result").and_then(Value::as_object_mut);
+    let Some(result) = result.filter(|result| result.contains_key("pieces")) else {
+        return;
+    };
+    if let Some(start) = result.get_mut("start") {
+        *start = "".into();
+    }
+    for piece in result["pieces"].as_array_mut().into_iter().flatten() {
+        if let Some(data) = piece.get_mut("data") {
+            *data = "".into();
+        }
+    }
+}
+
 fn pump(
     from: UnixStream,
     mut to: UnixStream,
@@ -146,6 +167,7 @@ fn pump(
         }
         if let Ok(mut msg) = serde_json::from_str(&line) {
             leave_out_values(&mut msg);
+            leave_out_terminal_bytes(&mut msg);
             if let Err(e) = log.lock().unwrap().push(dir, msg) {
                 let _ = to.shutdown(Shutdown::Write);
                 return Err(io::Error::new(
