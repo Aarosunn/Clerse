@@ -16,6 +16,44 @@ fn a_no_project_event_reaches_every_connection_and_nothing_else_an_unsubscribed_
     assert!(!forwards(Some(5), 6, &any));
 }
 
+#[test]
+fn a_free_terminal_at_no_finite_place_is_refused() {
+    use clerse_protocol::{FreeCard, FreeWindow, ViewPlace, ViewsWindow};
+    let layout = |window: ViewPlace, card: ViewPlace| CanvasLayout {
+        free: vec![FreeWindow {
+            id: 1,
+            place: window,
+            minimised: false,
+            shown: 1,
+            tabs: vec![ViewsWindow {
+                id: 1,
+                ..Default::default()
+            }],
+        }],
+        free_cards: vec![FreeCard {
+            terminal: 3,
+            place: card,
+        }],
+        ..Default::default()
+    };
+    let (x, y, w, h) = (-7.5, 0., 300., 200.);
+    let fine = ViewPlace { x, y, w, h };
+    assert!(check_layout(&layout(fine, fine)).is_ok());
+    for n in [f64::NAN, f64::INFINITY, f64::NEG_INFINITY] {
+        for wrong in [
+            ViewPlace { x: n, ..fine },
+            ViewPlace { y: n, ..fine },
+            ViewPlace { w: n, ..fine },
+            ViewPlace { h: n, ..fine },
+        ] {
+            for layout in [layout(wrong, fine), layout(fine, wrong)] {
+                let refused = check_layout(&layout);
+                assert!(refused.is_err(), "{wrong:?} was taken");
+            }
+        }
+    }
+}
+
 fn served(dir: &tempfile::TempDir) -> (Arc<App>, UnixStream, tokio::task::JoinHandle<()>) {
     let store = crate::data::store::Store::open(&dir.path().join("clerse.db")).unwrap();
     let app = App::for_test(store);

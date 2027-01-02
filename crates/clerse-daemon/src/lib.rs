@@ -1119,6 +1119,33 @@ mod tests {
     }
 
     #[test]
+    fn what_happens_to_a_terminal_is_told_and_not_logged() {
+        let dir = tempfile::tempdir().unwrap();
+        let store = data::store::Store::open(&dir.path().join("e.db")).unwrap();
+        let app = App::for_test(store);
+        let mut events = app.events.subscribe();
+        let terminal = serde_json::json!({"id": 3, "project_id": 1, "folder": "/a",
+            "shell": "0", "state": "open", "busy": true, "opened_at": 5});
+        for (kind, event) in [
+            (
+                "terminal_updated",
+                serde_json::json!({"event": "terminal_updated", "terminal": terminal}),
+            ),
+            (
+                "terminal_closed",
+                serde_json::json!({"event": "terminal_closed", "project_id": 1, "terminal_id": 3}),
+            ),
+        ] {
+            let read = serde_json::from_value::<Event>(event.clone());
+            assert!(read.is_ok(), "{read:?}");
+            app.emit(1, read.unwrap());
+            let (_, told) = events.try_recv().unwrap();
+            assert_eq!(serde_json::to_value(&told.event).unwrap(), event);
+            assert_eq!(app.store.logged(kind).unwrap(), [""; 0]);
+        }
+    }
+
+    #[test]
     fn a_workspace_runs_since_its_oldest_running_reply() {
         use clerse_protocol::{NodeContent, Role};
         let dir = tempfile::tempdir().unwrap();

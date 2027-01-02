@@ -410,3 +410,6 @@ pub enum ViewState {
     #[serde(other)]
     Unknown,
 }
+
+#[cfg(test)]
+mod tests;

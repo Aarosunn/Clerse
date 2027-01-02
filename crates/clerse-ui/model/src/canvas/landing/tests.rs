@@ -2,7 +2,7 @@ use clerse_protocol::SectionTile;
 
 use super::*;
 use crate::canvas::section::tests::{
-    B2, B3, CHAT, W1, column, drawn, leaf, open, row, views, with,
+    B2, B3, CHAT, W1, column, drawn, leaf, open, row, terminals, views, with,
 };
 use crate::canvas::section::{TAB, solve};
 
@@ -343,4 +343,138 @@ fn a_card_that_crosses_is_in_the_other_section_only() {
     open.views.retain(|o| *o != v);
     let next = windows::top(&left, &open, shown);
     assert!(next != shown && section::has(&left, SectionTile::Views(next)));
+}
+
+struct Both {
+    d: Drawn,
+    views: ViewsWindowId,
+    terminals: ViewsWindowId,
+}
+
+fn views_beside_terminals() -> Both {
+    let mut s = with(&open(&[], &[])).layout;
+    for cards in [views([7]), terminals([7])] {
+        let id = windows::make(&mut s);
+        let w = s.windows.iter_mut().find(|w| w.id == id).unwrap();
+        w.cards = cards.to_vec();
+    }
+    let mut o = open(&[], &[7]);
+    o.views.extend(terminals([7]));
+    let d = drawn(&s, &o);
+    assert_eq!(solve(&d.layout).tiles.len(), 2);
+    Both {
+        d,
+        views: 1,
+        terminals: 2,
+    }
+}
+
+fn middle_of(d: &Drawn, w: ViewsWindowId) -> (f32, f32) {
+    on(d, SectionTile::Views(w), (0.5, 0.5))
+}
+
+fn held_cards() -> [Card; 4] {
+    let (view, terminal) = (views([7, 9]), terminals([7, 9]));
+    [view[0], view[1], terminal[0], terminal[1]]
+}
+
+#[test]
+fn a_card_lands_in_no_window_of_the_other_kind() {
+    let Both {
+        d,
+        views,
+        terminals,
+    } = views_beside_terminals();
+    let now = solve(&d.layout);
+    for card in held_cards() {
+        let (own, other) = match card {
+            Card::View(_) => (views, terminals),
+            Card::Terminal { .. } => (terminals, views),
+        };
+        let held = Held::Card(card);
+        for (x, y) in [(0.5, 0.5), (0.05, 0.5), (0.5, 0.95), (0.5, 0.01)] {
+            let at = on(&d, SectionTile::Views(other), (x, y));
+            assert_eq!(target(&d, &now, held, &[], at), None, "{card:?} {x} {y}");
+        }
+        let of_other = now.cards.iter().find(|(id, _)| *id == other).unwrap();
+        let beside = Target::CardBeside(other, of_other.1.cards[0].0, TileSide::Left);
+        for refused in [Target::Window(other), Target::Symbol(other), beside] {
+            assert_eq!(
+                preview(&d, held, refused, &[]),
+                None,
+                "{card:?} {refused:?}"
+            );
+        }
+        if !d.open.views.contains(&card) {
+            let (s, _) = drop_at(&d, held, on(&d, SectionTile::Views(own), (0.05, 0.5))).unwrap();
+            assert!(windows::find(&s, own).unwrap().cards.contains(&card));
+        }
+    }
+}
+
+#[test]
+fn a_card_lands_on_no_symbol_of_the_other_kind() {
+    let both = views_beside_terminals();
+    for (away, held) in [
+        (both.terminals, views([9])[0]),
+        (both.views, terminals([9])[0]),
+    ] {
+        let mut s = both.d.layout.clone();
+        windows::minimise(&mut s, away, true);
+        let d = drawn(&s, &both.d.open);
+        let symbol = windows::symbol_rect(d.frame(), 0, 1);
+        let at = (symbol.x + 12., symbol.y + 12.);
+        let over = |card| target(&d, &solve(&d.layout), Held::Card(card), &[], at);
+        assert_eq!(over(held), None, "{held:?}");
+        let own_kind = held_cards()
+            .into_iter()
+            .find(|c| c.view().is_some() != held.view().is_some() && !d.open.views.contains(c));
+        assert_eq!(over(own_kind.unwrap()), Some(Target::Symbol(away)));
+    }
+}
+
+#[test]
+fn a_window_stacks_on_none_of_the_other_kind() {
+    let both = views_beside_terminals();
+    let d = &both.d;
+    let now = solve(&d.layout);
+    for (w, on) in [(both.views, both.terminals), (both.terminals, both.views)] {
+        for held in [Held::Tile(SectionTile::Views(w)), Held::Tab(w)] {
+            let at = middle_of(d, on);
+            assert_eq!(target(d, &now, held, &[], at), None, "{held:?}");
+            assert_eq!(preview(d, held, Target::Stack(on), &[]), None, "{held:?}");
+        }
+        let tile = Held::Tile(SectionTile::Views(w));
+        let beside = Target::Beside(SectionTile::Views(on), TileSide::Bottom);
+        let bottom = rect(d, SectionTile::Views(on));
+        let at = (bottom.x + bottom.w / 2., bottom.y + bottom.h - 3.);
+        assert_eq!(target(d, &now, tile, &[], at), Some(beside));
+        assert!(
+            preview(d, tile, beside, &[]).is_some(),
+            "side by side they may stand"
+        );
+    }
+}
+
+#[test]
+fn the_first_card_of_a_kind_makes_a_window_beside_those_of_the_other() {
+    let beside_chat = |d: &Drawn| on(d, CHAT, (0.5, 0.5));
+    for (there, held) in [
+        (views([7])[0], terminals([7])[0]),
+        (terminals([7])[0], views([7])[0]),
+    ] {
+        let mut o = open(&[], &[]);
+        o.views = vec![there];
+        let d = with(&o);
+        let now = solve(&d.layout);
+        let at = beside_chat(&d);
+        let landed = target(&d, &now, Held::Card(held), &[], at);
+        assert_eq!(landed, Some(Target::NewWindow), "{held:?}");
+        let (s, mark) = preview(&d, Held::Card(held), Target::NewWindow, &[]).unwrap();
+        assert!(mark.is_some());
+        let all: Vec<_> = s.windows.iter().map(|w| w.cards.clone()).collect();
+        assert_eq!(all, [[there], [held]]);
+        let again = Held::Card(there);
+        assert_eq!(target(&d, &now, again, &[], at), None);
+    }
 }

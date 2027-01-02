@@ -178,6 +178,26 @@ async fn a_wiped_chat_leaves_an_empty_one_in_its_place_and_undo_brings_everythin
 }
 
 #[tokio::test]
+async fn a_wipe_hands_the_terminals_of_the_section_to_the_heir_and_undo_back() {
+    let mut w = world().await;
+    let place = json!({"x": 0.0, "y": 0.0, "w": 300.0, "h": 200.0});
+    let layout = |chat: i64| {
+        let mut section = section(chat, w.branch);
+        section["windows"] = json!([{"id": 1, "number": 1, "name": "", "empty": false,
+            "minimised": false, "used": 1, "cards": [{"terminal": w.chat}, {"terminal": 9}]}]);
+        json!({"sections": [section], "free_cards": [{"terminal": w.branch, "place": place}]})
+    };
+    let (before, pid) = (layout(w.chat), json!({"project_id": w.pid}));
+    let set = json!({"project_id": w.pid, "layout": before});
+    let set = w.c.try_ask("canvas.set", set).await;
+    assert!(set.is_ok(), "{set:?}");
+    let (wiped, heir) = wipe(&mut w.c, w.chat).await;
+    assert_eq!(w.c.ask("canvas.get", pid.clone()).await, layout(heir));
+    undo(&mut w.c, wiped).await;
+    assert_eq!(w.c.ask("canvas.get", pid).await, before);
+}
+
+#[tokio::test]
 async fn a_wiped_branch_leaves_its_chat_as_it_was() {
     let mut w = world().await;
     let before = seen(&mut w.c, w.pid).await;

@@ -1,6 +1,6 @@
 use clerse_protocol::ViewsWindow;
 use proptest::prelude::*;
-use serde_json::Value;
+use serde_json::{Value, json};
 
 use super::*;
 use crate::canvas::landing::{self, Held as Dragged, Target};
@@ -19,6 +19,9 @@ fn first() -> SectionLayout {
 }
 pub(in crate::canvas) fn views<const N: usize>(ids: [i64; N]) -> [Card; N] {
     ids.map(Card::View)
+}
+pub(in crate::canvas) fn terminals<const N: usize>(ids: [i64; N]) -> [Card; N] {
+    ids.map(|terminal| Card::Terminal { terminal })
 }
 pub(in crate::canvas) fn open(branches: &[i64], views: &[i64]) -> Open {
     Open {
@@ -423,6 +426,13 @@ fn step() -> impl Strategy<Value = Step> {
     step_with((1..8i64).prop_map(Card::View))
 }
 
+fn step_of_both_kinds() -> impl Strategy<Value = Step> {
+    step_with((1..5i64, any::<bool>()).prop_map(|(id, view)| match view {
+        true => Card::View(id),
+        false => Card::Terminal { terminal: id },
+    }))
+}
+
 fn step_with(card: impl Strategy<Value = Card>) -> impl Strategy<Value = Step> {
     let by = || (-900..900i32, -900..900i32).prop_map(|(x, y)| (f64::from(x), f64::from(y)));
     let at = || (0f32..1., 0f32..1.);
@@ -537,8 +547,47 @@ fn is_a_tiling(d: &Drawn) {
     }
 }
 
+fn kinds_are_apart(d: &Drawn) {
+    let s = &d.layout;
+    let all = |cards: Vec<Card>| {
+        let terminals = cards.iter().filter(|c| c.view().is_none()).count();
+        assert!(
+            terminals == 0 || terminals == cards.len(),
+            "{cards:?}\n{s:?}"
+        );
+    };
+    let cards_of = |id: &ViewsWindowId| -> Vec<Card> {
+        let w = views_window::find(s, *id);
+        w.map_or(vec![], |w| w.cards.clone())
+    };
+    for w in &s.windows {
+        all(w.cards.clone());
+        let tiled = w.tree.iter().flat_map(|t| t.leaves());
+        all(tiled.copied().chain(w.cards.clone()).collect());
+    }
+    for k in &s.stacks {
+        all(k.tabs.iter().flat_map(cards_of).collect());
+    }
+    for c in &d.open.views {
+        let holders = s.windows.iter().filter(|w| w.cards.contains(c)).count();
+        assert_eq!(holders, 1, "{c:?}\n{s:?}");
+    }
+}
+
 proptest! {
     #![proptest_config(ProptestConfig { failure_persistence: None, ..Default::default() })]
+
+    #[test]
+    fn views_and_terminals_never_share_a_window_or_a_stack(
+        steps in prop::collection::vec(step_of_both_kinds(), 1..24),
+    ) {
+        let mut d = with(&open(&[], &[]));
+        for step in &steps {
+            d = take(&d, step);
+            is_a_tiling(&d);
+            kinds_are_apart(&d);
+        }
+    }
 
     #[test]
     fn any_arrangement_stays_a_tiling(steps in prop::collection::vec(step(), 1..24)) {
@@ -748,6 +797,42 @@ fn a_stored_section_takes_its_cards_out_of_the_others() {
     };
     old.one_place(&[]);
     assert_eq!(cards(&old), [views([7]), views([8])]);
+}
+
+#[test]
+fn a_stored_section_takes_terminals_out_of_every_other_place() {
+    let terminal = terminals([3])[0];
+    let window = |id, card| ViewsWindow {
+        id,
+        cards: vec![card],
+        ..Default::default()
+    };
+    let place = json!({"x": 0.0, "y": 0.0, "w": 300.0, "h": 200.0});
+    let before: CanvasLayout = serde_json::from_value(json!({
+        "free": [{"id": 1, "place": place, "minimised": false, "shown": 1,
+            "tabs": [{"id": 1, "cards": [{"terminal": 3}, {"terminal": 4}]}]}],
+        "free_cards": [{"terminal": 3, "place": place}]}))
+    .unwrap();
+    let mut from = home().layout(2, (2000., 0.));
+    from.windows = vec![window(1, terminal), window(2, Card::View(3))];
+    let before = store(&before, &[from]);
+    let mut to = home().layout(1, (0., 0.));
+    to.windows = vec![window(1, terminal)];
+    let after = serde_json::to_value(store(&before, &[to])).unwrap();
+    let cards = |section: usize, window: usize| {
+        after["sections"][section]["windows"][window]["cards"].clone()
+    };
+    let nothing = Value::Null;
+    assert_eq!(
+        (cards(1, 0), cards(0, 0)),
+        (json!([{"terminal": 3}]), nothing.clone())
+    );
+    assert_eq!(cards(0, 1), json!([3]), "View 3 is another card");
+    assert_eq!(
+        after["free"][0]["tabs"][0]["cards"],
+        json!([{"terminal": 4}])
+    );
+    assert_eq!(after["free_cards"], nothing);
 }
 
 fn chat_at(i: usize, root: NodeId, x: f64, y: f64) -> Drawn {

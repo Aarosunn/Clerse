@@ -129,6 +129,64 @@ fn views_and_the_canvas_layout_load_and_follow_events() {
 }
 
 #[test]
+fn a_change_of_the_canvas_keeps_every_terminal() {
+    let mut m = model();
+    let place = json!({"x": 0.0, "y": 0.0, "w": 300.0, "h": 200.0});
+    let window = |id: i64, cards: Value| {
+        json!({"id": id, "number": 1, "name": "", "empty": false, "minimised": false, "used": 1,
+            "cards": cards})
+    };
+    let mut stored = json!({
+        "sections": [placed(1, 0.)],
+        "free": [{"id": 1, "place": place, "minimised": false, "shown": 1,
+            "tabs": [window(1, json!([{"terminal": 4}]))]}],
+        "free_cards": [{"terminal": 5, "place": place}]});
+    stored["sections"][0]["windows"] =
+        json!([window(1, json!([3])), window(2, json!([{"terminal": 3}]))]);
+    m.on_response(&Call::CanvasGet { project_id: 1 }, Ok(stored.clone()));
+    assert_eq!(json!(m.layout), stored);
+
+    let mut moved = m.layout.clone().unwrap().sections;
+    moved[0].x = 50.;
+    let calls = m.arrange(&[], &moved, Some("move"));
+    let [Call::CanvasSet { layout, .. }] = &calls[..] else {
+        panic!("{calls:?}")
+    };
+    let mut want = stored.clone();
+    want["sections"][0]["x"] = json!(50.0);
+    assert_eq!(json!(layout), want);
+    let back = m.undo();
+    let [Call::CanvasSet { layout, .. }] = &back[..] else {
+        panic!("{back:?}")
+    };
+    assert_eq!(json!(layout), stored);
+}
+
+#[test]
+fn what_happens_to_a_terminal_changes_nothing_yet() {
+    let mut m = model();
+    m.on_response(&Call::CanvasGet { project_id: 1 }, Ok(json!({})));
+    let terminal = json!({"id": 3, "project_id": 1, "folder": "/a", "shell": "0", "state": "open",
+        "busy": true, "opened_at": 5});
+    let seen = |m: &Model| {
+        let all = (m.nodes.clone(), m.views.clone(), m.layout.clone());
+        (all, m.status.clone(), m.views_rev, m.shells.all().count())
+    };
+    for event in [
+        json!({"event": "terminal_updated", "terminal": terminal}),
+        json!({"event": "terminal_closed", "project_id": 1, "terminal_id": 3}),
+    ] {
+        let msg = serde_json::from_value::<clerse_protocol::EventMsg>(event);
+        assert!(msg.is_ok(), "{msg:?}");
+        let (msg, before) = (msg.unwrap(), seen(&m));
+        assert_eq!(m.touches(&msg), Some(vec![]), "nothing is drawn anew");
+        m.hear(&msg, 1);
+        m.apply(msg.event);
+        assert_eq!(seen(&m), before);
+    }
+}
+
+#[test]
 fn node_deleted_drops_the_subtree_and_selection_moves_to_its_parent() {
     let mut m = model();
     m.select(Some(3));

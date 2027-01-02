@@ -366,6 +366,27 @@ async fn a_stale_section_of_a_closed_chat_spoils_no_layout() {
     assert_eq!(w.env.db().value::<i64>(unread, []), 0);
 }
 
+#[tokio::test]
+async fn a_terminal_put_free_while_its_chat_waits_stays_free() {
+    let Alone { mut w, chat, .. } = alone().await;
+    let mut of_chat = section(chat, 999);
+    of_chat["windows"] =
+        json!([{"id": 1, "number": 1, "cards": [{"terminal": 3}, {"terminal": 4}]}]);
+    let laid = lay_out(&mut w.c, w.pid, json!({"sections": [of_chat]})).await;
+    assert!(laid.is_ok(), "{laid:?}");
+    let (wipe, _) = close(&mut w.c, w.pid, chat).await;
+    let place = json!({"x": 0.0, "y": 0.0, "w": 300.0, "h": 200.0});
+    let free = json!({"free_cards": [{"terminal": 3, "place": place}]});
+    layout(&mut w.c, w.pid).await;
+    lay_out(&mut w.c, w.pid, free.clone()).await.unwrap();
+    assert_eq!(layout(&mut w.c, w.pid).await, free);
+
+    undo(&mut w.c, wipe).await;
+    let back = layout(&mut w.c, w.pid).await;
+    assert_eq!(back["free_cards"], free["free_cards"]);
+    assert_eq!(cards_by_chat(&back), [(chat, json!([{"terminal": 4}]))]);
+}
+
 fn cut_from(seen: &Value, branch: i64) -> &Value {
     let branch = node(seen, branch);
     assert_eq!(branch["parent_id"], Value::Null);

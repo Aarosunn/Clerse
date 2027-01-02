@@ -502,3 +502,69 @@ fn an_unrelated_step_leaves_the_tab_that_shows() {
     let tab = Placements::between(1, &canvas(400., 1), &canvas(500., 2));
     assert_eq!(tab.applied(&now, true), canvas(400., 1));
 }
+
+#[test]
+fn a_window_of_the_other_kind_with_the_same_number_keeps_its_cards() {
+    use clerse_protocol::{Card, SectionLayout, ViewsWindow};
+    let window = |id, cards: &[Card]| ViewsWindow {
+        id,
+        cards: cards.to_vec(),
+        ..Default::default()
+    };
+    let canvas = |windows: &[ViewsWindow]| {
+        let home = crate::canvas::section::Home::new((860., 900.), false);
+        CanvasLayout {
+            sections: vec![SectionLayout {
+                windows: windows.to_vec(),
+                ..home.layout(1, (0., 0.))
+            }],
+            ..Default::default()
+        }
+    };
+    let (view, terminal) = (Card::View, |terminal| Card::Terminal { terminal });
+    let before = canvas(&[window(1, &[view(1)])]);
+    let after = canvas(&[window(1, &[view(1)]), window(2, &[view(3)])]);
+    let own = Placements::between(1, &before, &after);
+    let theirs = canvas(&[
+        window(1, &[view(1)]),
+        window(2, &[terminal(3), terminal(4)]),
+    ]);
+    let both = canvas(&[
+        window(1, &[view(1)]),
+        window(2, &[view(3)]),
+        window(3, &[terminal(3), terminal(4)]),
+    ]);
+    assert_eq!(own.applied(&theirs, false), both);
+
+    let same_kind = canvas(&[window(1, &[view(1)]), window(2, &[view(4)])]);
+    let together = canvas(&[window(1, &[view(1)]), window(2, &[view(3), view(4)])]);
+    assert_eq!(own.applied(&same_kind, false), together, "as before");
+}
+
+#[test]
+fn undo_brings_a_terminal_back_to_its_section_and_leaves_view_3() {
+    use clerse_protocol::{Card, SectionLayout, ViewsWindow};
+    let window = |id, card| ViewsWindow {
+        id,
+        cards: vec![card],
+        ..Default::default()
+    };
+    let canvas = |windows: Vec<ViewsWindow>| {
+        let home = crate::canvas::section::Home::new((860., 900.), false);
+        CanvasLayout {
+            sections: vec![SectionLayout {
+                windows,
+                ..home.layout(1, (0., 0.))
+            }],
+            ..Default::default()
+        }
+    };
+    let (view, terminal) = (
+        window(1, Card::View(3)),
+        window(2, Card::Terminal { terminal: 3 }),
+    );
+    let (with, without) = (canvas(vec![view.clone(), terminal]), canvas(vec![view]));
+    let step = Placements::between(1, &with, &without);
+    assert_eq!(step.applied(&without, true), with);
+    assert_eq!(step.applied(&with, false), without);
+}
