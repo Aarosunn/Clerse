@@ -1,8 +1,8 @@
 use super::*;
-use crate::data::store::{Along, Count, NewMessage, NewSchedule, Store};
+use crate::data::store::{Along, Count, Kind, NewMessage, NewSchedule, Store, Thing};
 use crate::drivers::event::BackgroundLine;
 use crate::execution::pool::Pool;
-use crate::features::{canvas_chats, spawned::Spawned};
+use crate::features::{canvas_chats, missed, spawned::Spawned};
 use clerse_protocol::{
     Agent, ChatInbox, Event, ItemState, MessageId, MessageState, NodeContent, Role, TurnOptions,
     When, Writer, WrittenBy,
@@ -646,4 +646,16 @@ async fn a_wiped_chat_asks_no_more_in_any_window() {
             if inbox.node_id == head && inbox.asks_about.is_none()),
         "{told:?}"
     );
+}
+
+#[tokio::test(flavor = "multi_thread")]
+async fn a_client_that_comes_back_is_told_which_folder_the_chat_asks_about() {
+    let mut asking = Asking::new();
+    let (app, head) = (asking.chat.app.clone(), asking.chat.head);
+    assert_eq!(asking.told(false).len(), 1);
+    let missed = missed::as_it_is(&app, Thing::of(Kind::ChatInbox, head)).unwrap();
+    let missed: Vec<_> = missed.into_iter().map(|msg| msg.event).collect();
+    let inbox = inbox::get(&app, head).unwrap();
+    assert!(inbox.asks_about.is_some());
+    assert_eq!(missed, [Event::ChatInboxUpdated { inbox }]);
 }
