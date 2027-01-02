@@ -389,7 +389,7 @@ fn folder_ask(model: &Model, (from, card, waits): (NodeId, &Arc<FolderCard>, Fol
         item: Item::Folder {
             card: card.clone(),
             note: folder::folder_note(card.driver, waits, has_home),
-            can_wait: waits != FolderWait::Agent,
+            can_wait: matches!(waits, FolderWait::Message | FolderWait::Nothing),
         },
     }
 }

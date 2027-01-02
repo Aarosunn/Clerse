@@ -177,11 +177,8 @@ fn wait_text(live: &Live, w: Wait) -> String {
     match w {
         Wait::Request(r) => copy_text(r),
         Wait::Folder(first) => {
-            let agents = (live.folder_waits.iter()).filter(|a| a.project_id == first.project_id);
-            agents
-                .map(|a| plain_line(&a.description))
-                .collect::<Vec<_>>()
-                .join("\n")
+            let all = live.folder_waiters_in(first.at().0);
+            all.map(FolderWaiter::says).collect::<Vec<_>>().join("\n")
         }
     }
 }
@@ -472,27 +469,31 @@ pub(super) fn waiting_sheet(cx: &Ctx) -> Waiting {
     }
 }
 
-fn folder_row(cx: &Ctx, first: &Agent, open: bool) -> WaitRow {
+fn folder_row(cx: &Ctx, first: FolderWaiter, open: bool) -> WaitRow {
     let wait = Wait::Folder(first);
-    let agents = (cx.live.folder_waits.iter()).filter(|a| a.project_id == first.project_id);
-    let names: Vec<Vec<Tok>> = agents
-        .map(|a| match plain_line(&a.description) {
-            name if name.trim().is_empty() => vec![tok("agent", Tone::Plain)],
-            name => vec![tok(name, Tone::Plain)],
-        })
-        .collect();
-    let driver = (first.asks_about.as_ref()).map_or(Driver::Claude, |asked| asked.driver);
+    let all: Vec<FolderWaiter> = cx.live.folder_waiters_in(first.at().0).collect();
+    let name = |w: &FolderWaiter| match (w.says(), w) {
+        (name, FolderWaiter::Agent(_)) if name.trim().is_empty() => "agent".into(),
+        (name, _) => name,
+    };
+    let names = all.iter().map(|w| vec![tok(name(w), Tone::Plain)]);
+    let names: Vec<Vec<Tok>> = names.collect();
+    let driver = first.driver();
     let title = folder_title("This folder", driver);
-    let who = match names.len() {
-        1 => "This agent waits",
-        _ => "These agents wait",
+    let agents = (all.iter()).filter(|w| matches!(w, FolderWaiter::Agent(_)));
+    let who = match (agents.count(), all.len()) {
+        (1, 1) => "This agent waits",
+        (0, 1) => "This message waits",
+        (0, _) => "These messages wait",
+        (agents, all) if agents == all => "These agents wait",
+        _ => "These agents and messages wait",
     };
     WaitRow {
         glyph: Glyph::Folder,
         text: title.clone(),
         tag: None,
         place: place(cx, wait),
-        since: Some(when::since(first.started_at, cx.live.now_ms, &cx.live.tz)),
+        since: Some(when::since(first.since(), cx.live.now_ms, &cx.live.tz)),
         clock: None,
         soon: false,
         open: open.then(|| WaitOpen {
