@@ -1,3 +1,4 @@
+use super::failure_for_log;
 use clerse_protocol::{
     Allow, AttachmentInput, EndReason, FilePatch, RuleSource, ShellStatus, TaskStatus, ToolKind,
     ToolStop, UsageWindow,
@@ -270,10 +271,27 @@ pub(crate) enum End {
         reason: EndReason,
         api_status: Option<u16>,
         message: String,
-        /// As in `Gone`: a sentence of Clerse's own, never the words of a CLI, a chat, a file or a path.
         log: Option<String>,
     },
     SessionGone,
+}
+
+impl End {
+    pub(crate) fn failure_for_log(&self) -> Option<String> {
+        match self {
+            End::Completed | End::Interrupted => None,
+            End::Failed {
+                reason,
+                api_status,
+                log,
+                ..
+            } => Some(failure_for_log(*reason, *api_status, log.as_deref())),
+            End::SessionGone => {
+                let log = Some("its session is gone");
+                Some(failure_for_log(EndReason::CliError, None, log))
+            }
+        }
+    }
 }
 
 #[derive(Debug, PartialEq)]

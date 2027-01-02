@@ -184,12 +184,11 @@ impl CodexSession {
             Err(Error::TimedOut { .. }) => {
                 self.leave_turn(Phase::Lost);
                 let why = "Codex did not confirm the message in time; it may still run it";
-                eprintln!("clerse-daemon: warn: {why}");
-                self.fail(EndReason::CliError, why.into());
+                self.fail(EndReason::CliError, why.into(), why.into());
             }
             Err(e) => {
                 let why = self.not_sent(&e);
-                self.fail(EndReason::CliError, why);
+                self.fail(EndReason::CliError, why, e.for_log("Codex"));
             }
         }
     }
@@ -199,7 +198,6 @@ impl CodexSession {
         if let Some(thread) = &mut self.thread {
             thread.not_sent();
         }
-        eprintln!("clerse-daemon: warn: {}", e.for_log("Codex"));
         self.app.codex.explain(&self.cli.bin, e)
     }
 
@@ -211,7 +209,7 @@ impl CodexSession {
         if self.phase == Phase::Starting && !matches!(e, Error::Closed(_)) {
             let why = self.not_sent(e);
             let why = format!("Codex did not take the project's rules, so nothing was sent: {why}");
-            self.fail(EndReason::CliError, why);
+            self.fail(EndReason::CliError, why, e.for_log("Codex"));
         }
     }
 
@@ -293,13 +291,13 @@ impl CodexSession {
         });
     }
 
-    fn fail(&mut self, reason: EndReason, message: String) {
+    fn fail(&mut self, reason: EndReason, message: String, log: String) {
         self.images = Images::default();
         let end = End::Failed {
             reason,
             api_status: None,
             message: message.clone(),
-            log: None,
+            log: Some(log),
         };
         self.finish(end, message);
     }
@@ -407,9 +405,8 @@ impl Session for CodexSession {
             Ok(images) => self.images = images,
             Err(e) => {
                 let what = "an image could not be handed to Codex";
-                eprintln!("clerse-daemon: warn: {what}");
                 let why = format!("{what}: {e}; nothing was sent");
-                self.fail(EndReason::Internal, why);
+                self.fail(EndReason::Internal, why, what.into());
                 return Ok(());
             }
         }
@@ -417,8 +414,8 @@ impl Session for CodexSession {
         let rules = match self.rules_to_tell(&setup.folders, compacts) {
             Ok(rules) => rules,
             Err(why) => {
-                eprintln!("clerse-daemon: warn: the project's rules cannot be read");
-                self.fail(EndReason::Internal, why);
+                let log = "the project's rules cannot be read";
+                self.fail(EndReason::Internal, why, log.into());
                 return Ok(());
             }
         };
@@ -609,20 +606,20 @@ impl Drop for CodexSession {
     }
 }
 
-fn failure_text(app: &App, cli: &Cli, failure: &Failure) -> String {
+fn text_and_log(app: &App, cli: &Cli, failure: &Failure) -> (String, Option<String>) {
     match failure.kind {
         FailureKind::SignedOut => {
             let line = accounts::sign_in_line(app, cli);
-            format!("Codex is signed out. Run `{line}` in a terminal")
+            let text = format!("Codex is signed out. Run `{line}` in a terminal");
+            (text, None)
         }
         _ => {
             let why = match &failure.message {
-                Why::Theirs(text) if !text.is_empty() => return text.clone(),
+                Why::Theirs(text) if !text.is_empty() => return (text.clone(), None),
                 Why::Theirs(_) => "Codex failed and did not say why",
                 Why::Ours(why) => why,
             };
-            eprintln!("clerse-daemon: warn: {why}");
-            why.into()
+            (why.into(), Some(why.into()))
         }
     }
 }

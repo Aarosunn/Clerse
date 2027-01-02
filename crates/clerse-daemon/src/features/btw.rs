@@ -593,6 +593,9 @@ pub(crate) async fn run_one_shot(
             log: Some("its session is gone".into()),
         }),
     };
+    if let Some(why) = data.log {
+        eprintln!("clerse-daemon: a description failed: {why}");
+    }
     let content = NodeContent {
         model: sink.model,
         cost_usd: data.cost_usd,
@@ -639,15 +642,13 @@ struct AttemptData {
     api_status: Option<u16>,
     end: EndReason,
     error: Option<String>,
+    log: Option<String>,
 }
 
 impl AttemptData {
     fn failed(why: Gone) -> Self {
-        if why.reason != EndReason::Cancelled {
-            let why = why.for_log();
-            eprintln!("clerse-daemon: a side question or a description failed: {why}");
-        }
         AttemptData {
+            log: (why.reason != EndReason::Cancelled).then(|| why.for_log()),
             text: String::new(),
             cost_usd: None,
             session_cost_usd: None,
@@ -807,6 +808,7 @@ impl Attempt<'_> {
 }
 
 fn answered(turn: TurnEnd, said: String, cost_base: Option<f64>) -> AttemptData {
+    let log = turn.end.failure_for_log();
     let (end, api_status, error) = match turn.end {
         End::Completed => (EndReason::Completed, None, None),
         End::Failed {
@@ -816,11 +818,7 @@ fn answered(turn: TurnEnd, said: String, cost_base: Option<f64>) -> AttemptData 
             ..
         } => (reason, api_status, Some(message)),
         End::Interrupted => (EndReason::Cancelled, None, Some("cancelled".into())),
-        End::SessionGone => {
-            let why = "CliError: its session is gone";
-            eprintln!("clerse-daemon: a side question or a description failed: {why}");
-            (EndReason::CliError, None, Some(turn.text.clone()))
-        }
+        End::SessionGone => (EndReason::CliError, None, Some(turn.text.clone())),
     };
     AttemptData {
         text: if turn.text.is_empty() {
@@ -834,6 +832,7 @@ fn answered(turn: TurnEnd, said: String, cost_base: Option<f64>) -> AttemptData 
         api_status,
         end,
         error,
+        log,
     }
 }
 
@@ -990,12 +989,13 @@ impl Run {
             let Some(told) = retry.told(&self.app, vec![]) else {
                 let why =
                     "the CLI no longer has this chat's session, and the chat could not be read";
-                eprintln!(
-                    "clerse-daemon: aside {} failed: CliError: its session is gone, and the chat \
-                     could not be read",
-                    self.aside.id
-                );
-                self.finish(EndReason::CliError, Some(why.into()));
+                let gone = Gone {
+                    reason: EndReason::CliError,
+                    message: why.into(),
+                    log: Some("its session is gone, and the chat could not be read".into()),
+                };
+                self.log_failure(&gone.for_log());
+                self.finish(gone.reason, Some(gone.message));
                 return;
             };
             self.aside.content = NodeContent {
@@ -1035,10 +1035,17 @@ impl Run {
                 c.cost_usd = data.cost_usd;
                 c.usage = data.usage;
                 c.api_status = data.api_status;
+                if let Some(why) = data.log {
+                    self.log_failure(&why);
+                }
                 self.finish(data.end, data.error);
                 false
             }
         }
+    }
+
+    fn log_failure(&self, why: &str) {
+        eprintln!("clerse-daemon: aside {} failed: {why}", self.aside.id);
     }
 
     fn finish(&mut self, end: EndReason, error: Option<String>) {

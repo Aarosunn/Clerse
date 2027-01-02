@@ -1422,9 +1422,9 @@ async fn a_signed_out_codex_says_which_command_helps() {
         message: Why::Theirs("401".into()),
     };
     let chat = chat(Limits::default()).await;
-    let said = failure_text(&chat.session.app, &chat.setup.cli, &failure);
+    let (said, log) = text_and_log(&chat.session.app, &chat.setup.cli, &failure);
     let line = "Codex is signed out. Run `env -u CODEX_HOME codex login` in a terminal";
-    assert_eq!(said, line);
+    assert_eq!((&said[..], log), (line, None));
 }
 
 #[tokio::test]
