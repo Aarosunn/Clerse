@@ -31,6 +31,7 @@ struct State {
     asked: Vec<&'static str>,
     protocol: u32,
     refuses_to_open: bool,
+    refuses_to_close: bool,
     connections: usize,
 }
 
@@ -78,6 +79,7 @@ impl Keeper {
                 asked: vec![],
                 protocol: PROTOCOL,
                 refuses_to_open: false,
+                refuses_to_close: false,
                 connections: 0,
             }),
             news: watch::Sender::new(()),
@@ -143,6 +145,10 @@ impl Keeper {
 
     pub(super) fn refuses_to_open(&self) {
         self.state().refuses_to_open = true;
+    }
+
+    pub(super) fn refuses_to_close(&self) {
+        self.state().refuses_to_close = true;
     }
 
     pub(super) fn opened(&self) -> Vec<Open> {
@@ -287,6 +293,9 @@ impl Keeper {
             }
             Call::Close { shell, anyway } => {
                 let mut state = self.state();
+                if state.refuses_to_close {
+                    return Err(RpcError::new(ErrorCode::Internal, "It cannot be closed."));
+                }
                 let at = state.shells.iter().position(|h| h.shell.shell == shell);
                 let at = at.ok_or_else(no_such_shell)?;
                 if state.shells[at].shell.busy && !anyway {

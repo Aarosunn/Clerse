@@ -627,6 +627,19 @@ async fn without_the_keepers_program_one_sentence_says_so_and_the_rest_works() {
 }
 
 #[tokio::test]
+async fn a_new_shell_counts_also_when_the_old_one_cannot_be_closed() {
+    let stage = Stage::new().await;
+    let mut window = stage.window().await;
+    let old = window.opens().await;
+    stage.keeper.shell_ends(&old.shell.0, 3);
+    stage.keeper.refuses_to_close();
+    let new = window.try_start(old.id).await.unwrap();
+    assert_eq!((new.id, new.state), (old.id, TerminalState::Open));
+    assert_ne!(new.shell, old.shell);
+    assert_eq!(window.only().await, new);
+}
+
+#[tokio::test]
 async fn a_start_that_fails_says_why_and_leaves_the_card_as_it_was() {
     let stage = Stage::new().await;
     let mut window = stage.window().await;

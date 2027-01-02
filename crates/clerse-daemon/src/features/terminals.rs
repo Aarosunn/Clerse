@@ -396,8 +396,8 @@ pub(crate) async fn start(
     match open_shell(app, window, &card, size).await {
         Ok(held) => {
             app.terminals.forget(&old.shell);
-            if old_has_ended {
-                close_shell(&window.line, &old.shell, true).await?;
+            if old_has_ended && close_shell(&window.line, &old.shell, true).await.is_err() {
+                eprintln!("clerse-daemon: the ended shell of a terminal could not be closed");
             }
             unless_closed_meanwhile(app, window, card, held).await
         }
