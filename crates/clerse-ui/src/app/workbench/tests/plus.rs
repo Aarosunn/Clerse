@@ -5,6 +5,7 @@ use crate::canvas::scene::Rect;
 use clerse_protocol::{CanvasChat, CanvasChats, CanvasLayout, SectionLayout};
 use clerse_theme::tokens::SECTION_TAB;
 
+mod letters;
 mod map;
 mod new_chat;
 mod next_card;
