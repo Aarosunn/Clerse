@@ -200,7 +200,7 @@ pub(super) fn add(st: &mut MenuState, live: &Live) -> Option<Action> {
         name_refused(st, Editing::Collection, &name, true);
         return None;
     }
-    Some(Action::Send(Call::CollectionAdd { name }))
+    Some(Action::Send(Box::new(Call::CollectionAdd { name })))
 }
 
 pub(super) fn daemon_state(live: &Live) -> (&'static str, &'static str) {

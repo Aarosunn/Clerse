@@ -269,12 +269,12 @@ pub(super) fn respond(
     decision: Decision,
     message: Option<String>,
 ) -> Action {
-    Action::Send(Call::PermissionRespond {
+    Action::Send(Box::new(Call::PermissionRespond {
         request_id: r.request_id.clone(),
         decision,
         updated_input: None,
         message,
-    })
+    }))
 }
 
 pub(super) fn hold(
@@ -288,7 +288,7 @@ pub(super) fn hold(
     };
     Held {
         request: r.clone(),
-        call,
+        call: *call,
         word,
         ticks: HOLD_TICKS,
     }
