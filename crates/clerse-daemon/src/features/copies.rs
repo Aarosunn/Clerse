@@ -568,6 +568,13 @@ async fn known(app: &Arc<App>, project_id: ProjectId) -> Result<Known, NotKnown>
     })
 }
 
+pub(crate) async fn folders(app: &Arc<App>, project: ProjectId) -> Result<Vec<PathBuf>, RpcError> {
+    let copies = (known(app, project).await?.repos.into_iter()).flat_map(|repo| repo.copies);
+    let is_there = |copy: &Copy| copy.on_disk.as_ref().is_some_and(|at| !at.is_gone);
+    let worked_in = copies.filter(|copy| !copy.chats.is_empty() && is_there(copy));
+    Ok(worked_in.map(|copy| copy.tree.path).collect())
+}
+
 async fn read(
     app: &Arc<App>,
     project_id: ProjectId,

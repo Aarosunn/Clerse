@@ -5,14 +5,16 @@ use crate::errors::{bad_request, internal, not_found};
 use crate::execution::pool::Pool;
 use crate::execution::start;
 use crate::execution::start::{MAX_AGENTS_IN_ALL, MAX_AGENTS_IN_CHAT, MAX_TURNS};
+use crate::features::attachments::from_uploads;
 use crate::features::canvas::Middle;
 use crate::features::chat::BranchAt;
 use crate::features::folder::{self, Folder};
 use crate::features::repos::Look;
+use crate::features::uploads::{Connected, Owner};
 use crate::features::{
     accounts, actions, agents, canvas_chats, chat, clear, collections, commands, context, copies,
-    describe, files, inbox, links, mode, projects, remote, reports, repos, saved_prompts,
-    schedules, session_files, session_line, session_open, shells, usage, wipe,
+    describe, far, files, inbox, links, mode, pictures, projects, remote, reports, repos,
+    saved_prompts, schedules, session_files, session_line, session_open, shells, usage, wipe,
 };
 use crate::in_time::in_place;
 use crate::{App, EVENTS_KEPT, NO_PROJECT, execution, lock};
@@ -20,7 +22,7 @@ use clerse_protocol::Can;
 use clerse_protocol::{
     AwayTile, Call, CanvasLayout, ChatRepos, DaemonVersion, ErrorCode, Event, EventMsg, Node,
     NodeId, Outcome, PROTOCOL, ProjectId, Request, Response, RpcError, SectionLayout, SectionTile,
-    ShellId, TileTree, encode, is_like_a_terminals, terminal_method,
+    ShellId, TileTree, View, encode, is_like_a_terminals, terminal_method,
 };
 use jiff::Timestamp;
 use jiff::tz::{Offset, TimeZone};
@@ -125,7 +127,13 @@ async fn serve_open(
     let mut buf = Vec::new();
     let mut rx = Some(app.events.subscribe());
     let (late_tx, mut late_rx) = mpsc::unbounded_channel::<Late>();
-    let mut calls = Calls::new(app.clone(), late_tx);
+    let sub = Sub::opened(&app, first);
+    let _connected = Connected {
+        app: app.clone(),
+        owner: sub.owner.clone(),
+    };
+    let is_lean = sub.is_lean;
+    let mut calls = Calls::new(app.clone(), late_tx, sub);
     calls.take(first);
     let mut end = None;
     loop {
@@ -138,7 +146,7 @@ async fn serve_open(
                 Err(_) => break,
             },
             ev = next_event(&mut rx, project), if idle => match ev {
-                Next::Event(ev) => encode(&*ev),
+                Next::Event(ev) => event_line(&ev, is_lean),
                 Next::Missed(n) => {
                     say_missed(n);
                     break;
@@ -262,8 +270,45 @@ struct Sub {
     canvases_seen: HashMap<ProjectId, u64>,
     views_seen: crate::features::views::Seen,
     looks: canvas_chats::Looks,
+    owner: Owner,
+    is_lean: bool,
     stop: bool,
     started: Vec<Started>,
+}
+
+impl Sub {
+    fn opened(app: &App, first: &str) -> Self {
+        let (client, is_lean) = match serde_json::from_str::<Request>(first).map(|r| r.call) {
+            Ok(Call::DaemonVersion { client, lean, .. }) => (client, lean),
+            _ => (None, false),
+        };
+        Self {
+            owner: app.uploads.owner(client),
+            is_lean,
+            ..Self::default()
+        }
+    }
+
+    fn shown(&self, view: View) -> View {
+        match self.is_lean {
+            true => pictures::left_out(view),
+            false => view,
+        }
+    }
+}
+
+fn event_line(event: &EventMsg, is_lean: bool) -> String {
+    match &event.event {
+        Event::ViewUpdated { view } if is_lean && view.item.data.is_some() => {
+            let view = pictures::left_out(view.clone());
+            encode(&EventMsg {
+                from_agent: event.from_agent,
+                n: event.n,
+                event: Event::ViewUpdated { view },
+            })
+        }
+        _ => encode(event),
+    }
 }
 
 enum Started {
@@ -436,7 +481,7 @@ fn changes_no_answer(call: &Call) -> bool {
     }
 }
 
-const CAN: &[Can] = &[Can::Once];
+const CAN: &[Can] = &[Can::Once, Can::Files];
 
 fn can_do(request: &Request) -> bool {
     request.needs().iter().all(|need| CAN.contains(need))
@@ -463,12 +508,12 @@ struct Calls {
 const MAX_WAITING: usize = 1024;
 
 impl Calls {
-    fn new(app: Arc<App>, late: mpsc::UnboundedSender<Late>) -> Self {
+    fn new(app: Arc<App>, late: mpsc::UnboundedSender<Late>, sub: Sub) -> Self {
         Self {
             app,
             late,
             line: VecDeque::new(),
-            sub: Some(Sub::default()),
+            sub: Some(sub),
             doing: None,
             is_harmless: true,
             ahead: VecDeque::new(),
@@ -899,6 +944,27 @@ fn respond(
             });
             None
         }
+        call @ (Call::PictureRead { .. }
+        | Call::DirList { .. }
+        | Call::FileRead { .. }
+        | Call::FileSave { .. }
+        | Call::UploadBegin { .. }
+        | Call::UploadPiece { .. }
+        | Call::UploadDrop { .. }) => match app.far.place() {
+            Ok(place) => {
+                let done = far::carry_out(app_c, sub.owner.clone(), call);
+                spawn_async_response(app, id, late, async move {
+                    let _place = place;
+                    done.await
+                });
+                None
+            }
+            Err(e) => Some(Response {
+                id,
+                again: false,
+                outcome: Outcome::Error(e),
+            }),
+        },
         Call::CopyList { project_id } => {
             spawn_async_response(app, id, late, async move {
                 copies::list(&app_c, project_id).await.and_then(to_value)
@@ -1496,10 +1562,12 @@ fn dispatch(app: &Arc<App>, id: u64, call: Call, sub: &mut Sub) -> Result<Value,
             node_id,
             prompt,
             options,
-            attachments,
+            mut attachments,
             goes_on,
         } => {
+            let used = from_uploads(&app.uploads, &sub.owner, &mut attachments)?;
             let turn = start::start_turn(app, node_id, prompt, options, attachments, id, goes_on)?;
+            app.uploads.remove(&sub.owner, used);
             sub.started.push(Started::Reply(turn.assistant_node.id));
             to_value(turn)
         }
@@ -1533,11 +1601,9 @@ fn dispatch(app: &Arc<App>, id: u64, call: Call, sub: &mut Sub) -> Result<Value,
         }
         Call::ViewList { project_id } => {
             project_exists(project_id)?;
-            to_value(crate::features::views::list(
-                app,
-                project_id,
-                &mut sub.views_seen,
-            )?)
+            let views = crate::features::views::list(app, project_id, &mut sub.views_seen)?;
+            let views = views.into_iter().map(|view| sub.shown(view));
+            to_value(views.collect::<Vec<_>>())
         }
         Call::ViewCreate {
             project_id,
@@ -1545,15 +1611,18 @@ fn dispatch(app: &Arc<App>, id: u64, call: Call, sub: &mut Sub) -> Result<Value,
             linked_id,
             state,
             item,
-        } => to_value(crate::features::views::create(
-            app,
-            project_id,
-            node_id,
-            linked_id,
-            state,
-            item,
-            &mut sub.views_seen,
-        )?),
+        } => {
+            let view = crate::features::views::create(
+                app,
+                project_id,
+                node_id,
+                linked_id,
+                state,
+                item,
+                &mut sub.views_seen,
+            )?;
+            to_value(sub.shown(view))
+        }
         Call::ViewUpdate {
             view_id,
             state,
@@ -1563,28 +1632,26 @@ fn dispatch(app: &Arc<App>, id: u64, call: Call, sub: &mut Sub) -> Result<Value,
             place,
             tile,
             seen: _,
-        } => to_value(crate::features::views::update(
-            app,
-            view_id,
-            crate::features::views::Patch {
+        } => {
+            let patch = crate::features::views::Patch {
                 state,
                 item,
                 linked_id,
                 unlink,
                 place,
                 tile,
-            },
-            &mut sub.views_seen,
-        )?),
+            };
+            let view = crate::features::views::update(app, view_id, patch, &mut sub.views_seen)?;
+            to_value(sub.shown(view))
+        }
         Call::ViewDelete { view_id } => {
             crate::features::views::delete(app, view_id)?;
             Ok(Value::Null)
         }
-        Call::ViewRestore { view_id } => to_value(crate::features::views::restore(
-            app,
-            view_id,
-            &mut sub.views_seen,
-        )?),
+        Call::ViewRestore { view_id } => {
+            let view = crate::features::views::restore(app, view_id, &mut sub.views_seen)?;
+            to_value(sub.shown(view))
+        }
         Call::AttachmentGet { id } => match store.get_attachment(id).map_err(internal)? {
             Some(a) => to_value(a),
             None => Err(not_found(format!("no attachment {id}"))),
@@ -1617,20 +1684,25 @@ fn dispatch(app: &Arc<App>, id: u64, call: Call, sub: &mut Sub) -> Result<Value,
         Call::InboxSave {
             node_id,
             text,
-            attachments,
-        } => to_value(saved_prompts::save(app, node_id, &text, attachments)?),
+            mut attachments,
+        } => {
+            let used = from_uploads(&app.uploads, &sub.owner, &mut attachments)?;
+            let saved = saved_prompts::save(app, node_id, &text, attachments)?;
+            app.uploads.remove(&sub.owner, used);
+            to_value(saved)
+        }
         Call::InboxUpdate {
             saved_prompt_id,
             version,
             text,
-            attachments,
-        } => to_value(saved_prompts::update(
-            app,
-            saved_prompt_id,
-            version,
-            text,
-            attachments,
-        )?),
+            mut attachments,
+        } => {
+            let files = attachments.as_deref_mut().unwrap_or_default();
+            let used = from_uploads(&app.uploads, &sub.owner, files)?;
+            let saved = saved_prompts::update(app, saved_prompt_id, version, text, attachments)?;
+            app.uploads.remove(&sub.owner, used);
+            to_value(saved)
+        }
         Call::InboxMove {
             saved_prompt_id,
             to,
@@ -1656,9 +1728,11 @@ fn dispatch(app: &Arc<App>, id: u64, call: Call, sub: &mut Sub) -> Result<Value,
             node_id,
             text,
             options,
-            attachments,
+            mut attachments,
         } => {
+            let used = from_uploads(&app.uploads, &sub.owner, &mut attachments)?;
             let posted = inbox::post(app, node_id, &text, &options, attachments)?;
+            app.uploads.remove(&sub.owner, used);
             sub.started.push(Started::Inbox(posted.node_id));
             to_value(posted)
         }
@@ -1928,7 +2002,7 @@ fn dispatch(app: &Arc<App>, id: u64, call: Call, sub: &mut Sub) -> Result<Value,
             machine: None,
             at: Some(app.stands_at()),
             now: None,
-            lean: false,
+            lean: sub.is_lean,
         }),
         Call::DaemonStop { force } => {
             app.accept_stop(force)?;
@@ -1959,13 +2033,6 @@ fn dispatch(app: &Arc<App>, id: u64, call: Call, sub: &mut Sub) -> Result<Value,
             to_value(shell)
         }
         Call::EventsResume { .. }
-        | Call::PictureRead { .. }
-        | Call::DirList { .. }
-        | Call::FileRead { .. }
-        | Call::FileSave { .. }
-        | Call::UploadBegin { .. }
-        | Call::UploadPiece { .. }
-        | Call::UploadDrop { .. }
         | Call::TerminalList { .. }
         | Call::TerminalOpen { .. }
         | Call::TerminalStart { .. }
@@ -1977,6 +2044,13 @@ fn dispatch(app: &Arc<App>, id: u64, call: Call, sub: &mut Sub) -> Result<Value,
         Call::NodeList { .. }
         | Call::ChatDescribe { .. }
         | Call::ProjectFiles { .. }
+        | Call::PictureRead { .. }
+        | Call::DirList { .. }
+        | Call::FileRead { .. }
+        | Call::FileSave { .. }
+        | Call::UploadBegin { .. }
+        | Call::UploadPiece { .. }
+        | Call::UploadDrop { .. }
         | Call::CopyList { .. }
         | Call::CopyDiff { .. }
         | Call::CopyMerge { .. }
