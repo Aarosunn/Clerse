@@ -1,12 +1,15 @@
 #![cfg(target_os = "linux")]
 
 use clerse_far::{Line, Way};
+use rustix::net::sockopt::{Timeout, set_socket_timeout};
 use std::io::{ErrorKind, Read, Write};
 use std::net::{Shutdown, SocketAddr, TcpListener, TcpStream};
 use std::process::Command;
 use std::sync::mpsc::{Receiver, channel};
 use std::thread::JoinHandle;
 use std::time::{Duration, Instant};
+
+const LIMIT: Duration = Duration::from_secs(20);
 
 fn echo() -> SocketAddr {
     let listener = TcpListener::bind("127.0.0.1:0").unwrap();
@@ -23,8 +26,7 @@ fn echo() -> SocketAddr {
 
 fn connect(line: &Line) -> TcpStream {
     let stream = TcpStream::connect(line.at()).unwrap();
-    let limit = Some(Duration::from_secs(20));
-    stream.set_read_timeout(limit).unwrap();
+    stream.set_read_timeout(Some(LIMIT)).unwrap();
     stream
 }
 
@@ -235,6 +237,7 @@ fn a_swallowed_line_is_silent_while_the_server_is_down() {
         let mut stream = connect(&line);
         there_and_back(&mut connect(&another), b"meanwhile");
         let server = TcpListener::bind(at).unwrap();
+        set_socket_timeout(&server, Timeout::Recv, Some(LIMIT)).unwrap();
         line.carry_on();
         let (mut from, _) = server.accept().unwrap();
         from.write_all(b"up again").unwrap();
