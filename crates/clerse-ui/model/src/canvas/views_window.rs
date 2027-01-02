@@ -2,7 +2,7 @@
 //! unseen, so an undo finds it again.
 
 use clerse_protocol::{
-    NodeId, SectionLayout, SectionTile, ViewId, ViewsStack, ViewsWindow, ViewsWindowId,
+    Card, CardKind, NodeId, SectionLayout, SectionTile, ViewsStack, ViewsWindow, ViewsWindowId,
 };
 
 use crate::canvas::scene::{Rect, WinId};
@@ -18,6 +18,7 @@ pub fn window_id(chat: NodeId, window: ViewsWindowId) -> WinId {
 }
 
 pub const DEFAULT_NAME: &str = "Views";
+const TERMINALS: &str = "Terminals";
 
 const UNSEEN_KEPT: usize = 16;
 
@@ -29,15 +30,23 @@ fn find_mut(s: &mut SectionLayout, id: ViewsWindowId) -> Option<&mut ViewsWindow
     s.windows.iter_mut().find(|w| w.id == id)
 }
 
+pub fn kind(w: &ViewsWindow) -> CardKind {
+    w.kind().unwrap_or(CardKind::View)
+}
+
 pub fn name(w: &ViewsWindow) -> String {
+    let numbered = match kind(w) {
+        CardKind::View => DEFAULT_NAME,
+        CardKind::Terminal => TERMINALS,
+    };
     match (w.name.as_str(), w.number) {
-        ("", n) if n > 1 => format!("{DEFAULT_NAME} {n}"),
-        ("", _) => DEFAULT_NAME.into(),
+        ("", n) if n > 1 => format!("{numbered} {n}"),
+        ("", _) => numbered.into(),
         (name, _) => name.into(),
     }
 }
 
-pub fn open_cards(w: &ViewsWindow, open: &Open) -> Vec<ViewId> {
+pub fn open_cards(w: &ViewsWindow, open: &Open) -> Vec<Card> {
     (open.views.iter())
         .filter(|v| w.cards.contains(v))
         .copied()
@@ -96,8 +105,8 @@ pub fn minimised(s: &SectionLayout, open: &Open) -> Vec<(ViewsWindowId, usize)> 
         .collect()
 }
 
-pub fn last_used(s: &SectionLayout, open: &Open) -> Option<ViewsWindowId> {
-    let living = s.windows.iter().filter(|w| live(w, open));
+pub fn last_used(s: &SectionLayout, open: &Open, of: CardKind) -> Option<ViewsWindowId> {
+    let living = (s.windows.iter()).filter(|w| live(w, open) && kind(w) == of);
     living.max_by_key(|w| w.used).map(|w| w.id)
 }
 
@@ -112,18 +121,22 @@ pub fn touch(s: &mut SectionLayout, id: ViewsWindowId) {
     }
 }
 
-pub(super) fn make(s: &mut SectionLayout) -> ViewsWindowId {
+pub(crate) fn next_id(s: &SectionLayout) -> ViewsWindowId {
     let views = |t: &SectionTile| match t {
         SectionTile::Views(w) => Some(*w),
         _ => None,
     };
-    let id = (s.windows.iter().map(|w| w.id))
+    (s.windows.iter().map(|w| w.id))
         .chain(s.stacks.iter().flat_map(|k| k.tabs.iter().copied()))
         .chain(s.away.iter().filter_map(|a| views(&a.tile)))
         .chain(s.tree.iter().flat_map(|t| t.leaves()).filter_map(views))
         .chain(s.col.leaves().into_iter().filter_map(views))
         .fold(0, ViewsWindowId::max)
-        + 1;
+        + 1
+}
+
+pub(super) fn make(s: &mut SectionLayout) -> ViewsWindowId {
+    let id = next_id(s);
     s.windows.push(ViewsWindow {
         id,
         ..Default::default()
@@ -133,7 +146,8 @@ pub(super) fn make(s: &mut SectionLayout) -> ViewsWindowId {
 }
 
 pub fn add(s: &mut SectionLayout, open: &Open) -> ViewsWindowId {
-    let last = (s.windows.iter().filter(|w| is_open(w, open)))
+    let last = (s.windows.iter())
+        .filter(|w| is_open(w, open) && kind(w) == CardKind::View)
         .max_by_key(|w| w.used)
         .map(|w| w.id);
     let id = make(s);
@@ -164,8 +178,8 @@ pub fn close(s: &mut SectionLayout, id: ViewsWindowId) {
     }
 }
 
-pub fn of_card(s: &SectionLayout, view: ViewId) -> Option<&ViewsWindow> {
-    s.windows.iter().find(|w| w.cards.contains(&view))
+pub fn of_card(s: &SectionLayout, card: Card) -> Option<&ViewsWindow> {
+    s.windows.iter().find(|w| w.cards.contains(&card))
 }
 
 pub fn show(s: &mut SectionLayout, id: ViewsWindowId) {
@@ -246,7 +260,7 @@ pub(super) fn settle(s: &mut SectionLayout, open: &Open) {
         if !loose(s, v) {
             continue;
         }
-        let id = last_used(s, open).unwrap_or_else(|| make(s));
+        let id = last_used(s, open, v.kind()).unwrap_or_else(|| make(s));
         if let Some(w) = find_mut(s, id) {
             w.cards.push(*v);
         }
@@ -306,29 +320,32 @@ pub(super) fn hand_over(s: &mut SectionLayout, from: ViewsWindowId, to: ViewsWin
 }
 
 fn forget_unseen(s: &mut SectionLayout, open: &Open) {
-    let mut unseen: Vec<(u64, ViewsWindowId)> = (s.windows.iter())
-        .filter(|w| !live(w, open))
-        .map(|w| (w.used, w.id))
-        .collect();
-    unseen.sort_unstable();
-    for (_, id) in unseen.iter().rev().skip(UNSEEN_KEPT) {
-        unstack(s, open, *id);
-        s.windows.retain(|w| w.id != *id);
+    for of in [CardKind::View, CardKind::Terminal] {
+        let mut unseen: Vec<(u64, ViewsWindowId)> = (s.windows.iter())
+            .filter(|w| !live(w, open) && kind(w) == of)
+            .map(|w| (w.used, w.id))
+            .collect();
+        unseen.sort_unstable();
+        for (_, id) in unseen.iter().rev().skip(UNSEEN_KEPT) {
+            unstack(s, open, *id);
+            s.windows.retain(|w| w.id != *id);
+        }
     }
 }
 
 fn number(s: &mut SectionLayout, open: &Open) {
-    let mut taken: Vec<u32> = vec![];
+    let mut taken: Vec<(CardKind, u32)> = vec![];
     for w in &mut s.windows {
-        if !live(w, open) || taken.contains(&w.number) {
+        if !live(w, open) || taken.contains(&(kind(w), w.number)) {
             w.number = 0;
         }
-        taken.extend((w.number > 0).then_some(w.number));
+        taken.extend((w.number > 0).then_some((kind(w), w.number)));
     }
     for w in &mut s.windows {
         if w.number == 0 && live(w, open) {
-            w.number = (1..).find(|n| !taken.contains(n)).unwrap_or(1);
-            taken.push(w.number);
+            let of = kind(w);
+            w.number = (1..).find(|n| !taken.contains(&(of, *n))).unwrap_or(1);
+            taken.push((of, w.number));
         }
     }
 }
@@ -375,7 +392,7 @@ fn label(name: &str, cards: usize) -> String {
 }
 
 impl ViewsWin {
-    pub fn at(chat: NodeId, w: &ViewsWindow, cards: Vec<ViewId>, tile: Rect) -> Self {
+    pub fn at(chat: NodeId, w: &ViewsWindow, cards: Vec<Card>, tile: Rect) -> Self {
         let tab = section::TAB as f32;
         ViewsWin {
             chat,
@@ -386,7 +403,7 @@ impl ViewsWin {
                 ..tile
             },
             name: name(w),
-            cards: cards.into_iter().map(crate::viewer::view_win).collect(),
+            cards: cards.into_iter().map(crate::viewer::card_win).collect(),
             tabs: vec![],
             sel: false,
         }

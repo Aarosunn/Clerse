@@ -12,16 +12,20 @@ fn rect(x: f32, y: f32, w: f32, h: f32) -> Rect {
 }
 
 impl CardTree {
-    fn rects(&mut self, open: &[ViewId], window: Rect) -> CardLayout {
-        self.settle(open, window);
+    fn rects(&mut self, open: &[i64], window: Rect) -> CardLayout {
+        self.settle(&views(open), window);
         self.lay(window)
     }
 }
 
-fn at(l: &CardLayout, id: ViewId) -> Rect {
+fn views(ids: &[i64]) -> Vec<Card> {
+    ids.iter().copied().map(Card::View).collect()
+}
+
+fn at(l: &CardLayout, id: i64) -> Rect {
     l.cards
         .iter()
-        .find(|(c, _)| *c == id)
+        .find(|(c, _)| *c == Card::View(id))
         .expect("card laid out")
         .1
 }
@@ -30,7 +34,7 @@ fn at(l: &CardLayout, id: ViewId) -> Rect {
 fn one_card_fills_the_window_and_two_wide_cards_sit_side_by_side() {
     let mut t = CardTree::default();
     let l = t.rects(&[1], WIN);
-    assert_eq!(l.cards, [(1, WIN)]);
+    assert_eq!(l.cards, [(Card::View(1), WIN)]);
     assert!(l.gutters.is_empty());
     let l = t.rects(&[1, 2], WIN);
     assert_eq!(at(&l, 1), rect(10., 20., 296., 400.));
@@ -136,8 +140,8 @@ fn a_card_gutter_moves_the_cards_that_touch_it() {
 fn a_window_forgets_the_cards_that_left_it_longest_ago() {
     let mut t = CardTree::default();
     for id in 1..=300 {
-        t.settle(&[0, id], WIN);
+        t.settle(&views(&[0, id]), WIN);
     }
     assert_eq!(t.away.len(), 64);
-    assert_eq!(t.away.last().map(|a| a.tile), Some(299));
+    assert_eq!(t.away.last().map(|a| a.tile), Some(Card::View(299)));
 }

@@ -93,16 +93,24 @@ impl Store {
         self.a_terminal(&sql, params![id, name])
     }
 
-    pub(crate) fn change_shell(
+    pub(crate) fn take_shell(&self, as_read: &Card, new: &ShellName) -> DbResult<Option<Card>> {
+        let sql = format!(
+            "UPDATE terminals SET shell = ?3, closed_at = NULL
+             WHERE shell = ?1 AND closed_at IS ?2 RETURNING {COLUMNS}"
+        );
+        self.a_terminal(&sql, params![as_read.shell.0, as_read.closed_at, new.0])
+    }
+
+    pub(crate) fn give_shell_back(
         &self,
-        from: &ShellName,
-        to: &ShellName,
-        closed_at: Option<i64>,
+        new: &ShellName,
+        as_before: &Card,
     ) -> DbResult<Option<Card>> {
         let sql = format!(
-            "UPDATE terminals SET shell = ?2, closed_at = ?3 WHERE shell = ?1 RETURNING {COLUMNS}"
+            "UPDATE terminals SET shell = ?2, closed_at = COALESCE(closed_at, ?3)
+             WHERE shell = ?1 RETURNING {COLUMNS}"
         );
-        self.a_terminal(&sql, params![from.0, to.0, closed_at])
+        self.a_terminal(&sql, params![new.0, as_before.shell.0, as_before.closed_at])
     }
 
     pub(crate) fn close_terminal(&self, shell: &ShellName) -> DbResult<Option<Card>> {
@@ -131,13 +139,49 @@ mod tests {
         assert_eq!(s.close_terminal(&one).unwrap(), None, "once");
         assert_eq!(s.terminal_of(&one).unwrap(), None);
         assert_eq!(s.rename_terminal(card.id, Some("a")).unwrap(), None);
-        let back = s.change_shell(&one, &two, None).unwrap().unwrap();
+        let back = s.take_shell(&closed, &two).unwrap().unwrap();
         assert_eq!((back.id, back.closed_at), (card.id, None));
-        assert_eq!(s.change_shell(&one, &three, None).unwrap(), None);
+        assert_eq!(s.take_shell(&closed, &three).unwrap(), None);
         assert_eq!(s.all_terminals().unwrap(), [back]);
         s.close_terminal(&two).unwrap();
         s.remove_closed_terminals().unwrap();
         assert_eq!(s.terminal(card.id).unwrap(), None);
         assert_ne!(s.add_terminal(project, "/p", &three).unwrap().id, card.id);
+    }
+
+    #[test]
+    fn a_start_takes_a_card_only_as_it_was_read_and_gives_it_back_closed_if_it_was_closed() {
+        let dir = tempfile::tempdir().unwrap();
+        let s = Store::open(&dir.path().join("canvas.db")).unwrap();
+        let project = s.add_project("/p", "p").unwrap().id;
+        let [old, new] = ["old", "new"].map(|name| ShellName(name.into()));
+        let open = s.add_terminal(project, "/p", &old).unwrap();
+
+        s.take_shell(&open, &new).unwrap().unwrap();
+        let back = s.give_shell_back(&new, &open).unwrap();
+        assert_eq!(back.as_ref(), Some(&open), "an open card is open again");
+
+        s.take_shell(&open, &new).unwrap().unwrap();
+        let closed_at = s.close_terminal(&new).unwrap().unwrap().closed_at;
+        assert!(closed_at.is_some());
+        let back = s.give_shell_back(&new, &open).unwrap().unwrap();
+        let closed = Card {
+            closed_at,
+            ..open.clone()
+        };
+        assert_eq!(back, closed, "closed meanwhile, it stays closed");
+        assert_eq!(s.take_shell(&open, &new).unwrap(), None, "closed since");
+
+        let long_ago = Card {
+            closed_at: Some(1),
+            ..open
+        };
+        s.take_shell(&closed, &new).unwrap().unwrap();
+        let back = s.give_shell_back(&new, &long_ago).unwrap();
+        assert_eq!(back, Some(long_ago.clone()), "its old time comes back");
+        s.take_shell(&long_ago, &new).unwrap().unwrap();
+        s.close_terminal(&new).unwrap().unwrap();
+        let back = s.give_shell_back(&new, &long_ago).unwrap().unwrap();
+        assert!(back.closed_at > Some(1), "the newer time stays");
     }
 }

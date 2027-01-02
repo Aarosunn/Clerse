@@ -288,3 +288,192 @@ async fn a_canvas_from_before_keeps_five_at_the_first_start() {
     c = env.client().await;
     assert_eq!(spots(&mut c, pid, &on).await, kept, "an empty middle stays");
 }
+
+fn terminal(id: i64) -> Value {
+    json!({ "terminal": id })
+}
+
+fn cards(id: i64, cards: &[Value]) -> Value {
+    let mut window =
+        json!({"id": id, "number": 1, "name": "", "empty": false, "minimised": false, "used": 0});
+    if !cards.is_empty() {
+        window["cards"] = json!(cards);
+    }
+    window
+}
+
+fn section(root: i64, windows: &[Value]) -> Value {
+    json!({"root": root, "x": 0.0, "y": 0.0, "w": 900.0, "h": 600.0, "chat_w": 400.0,
+        "col": {"leaf": "chat"}, "windows": windows})
+}
+
+fn stacked(root: i64, windows: &[Value], tabs: &[i64]) -> Value {
+    let mut section = section(root, windows);
+    section["stacks"] = json!([{"tabs": tabs, "shown": tabs[0]}]);
+    section
+}
+
+fn place(w: f64) -> Value {
+    json!({"x": -7.5, "y": 0.0, "w": w, "h": 200.0})
+}
+
+fn free(id: i64, tabs: &[Value]) -> Value {
+    json!({"id": id, "place": place(300.0), "minimised": false, "shown": tabs[0]["id"],
+        "tabs": tabs})
+}
+
+fn free_card(id: i64) -> Value {
+    json!({"terminal": id, "place": place(300.0)})
+}
+
+struct Canvas {
+    env: Env,
+    c: Client,
+    pid: i64,
+    chat: i64,
+}
+
+impl Canvas {
+    async fn new() -> Self {
+        let env = Env::new("allow").await;
+        let mut c = env.client().await;
+        let (pid, chat) = c.setup(&env.proj()).await;
+        Canvas { env, c, pid, chat }
+    }
+
+    async fn get(&mut self) -> Value {
+        let of = json!({"project_id": self.pid});
+        self.c.call("canvas.get", of).await
+    }
+
+    async fn takes(&mut self, layout: Value) {
+        let set = json!({"project_id": self.pid, "layout": layout});
+        let set = self.c.try_ask("canvas.set", set).await;
+        assert!(set.is_ok(), "{layout}: {set:?}");
+        assert_eq!(self.get().await, layout);
+    }
+
+    async fn refuses(&mut self, layout: Value, why: &str) {
+        let before = self.get().await;
+        let set = json!({"project_id": self.pid, "layout": layout});
+        let Err((code, said)) = self.c.try_ask("canvas.set", set).await else {
+            panic!("it was taken: {layout}")
+        };
+        assert_eq!(code, "bad_request", "{layout}: {said}");
+        assert!(said.contains(why), "{layout}: {said}");
+        assert_eq!(self.get().await, before);
+    }
+}
+
+#[tokio::test]
+async fn a_canvas_keeps_its_terminals_across_a_restart() {
+    let mut w = Canvas::new().await;
+    let mut in_section = cards(2, &[terminal(3), terminal(4)]);
+    in_section["tree"] = json!({"split": {"dir": "row", "share": 0.5,
+        "a": {"leaf": terminal(3)}, "b": {"leaf": terminal(4)}}});
+    let windows = [cards(1, &[json!(3), json!(4)]), in_section];
+    let layout = json!({"sections": [section(w.chat, &windows)],
+        "free": [free(1, &[cards(1, &[terminal(5)]), cards(2, &[terminal(6)])])],
+        "free_cards": [free_card(7)]});
+    w.takes(layout.clone()).await;
+    w.env.restart().await;
+    w.c = w.env.client().await;
+    assert_eq!(w.get().await, layout);
+}
+
+#[tokio::test]
+async fn a_window_or_stack_of_views_and_terminals_is_refused() {
+    let mut w = Canvas::new().await;
+    let (views, terminals) = (cards(1, &[json!(3)]), cards(2, &[terminal(3)]));
+    let chat = w.chat;
+    let of = |section: Value| json!({ "sections": [section] });
+    w.takes(of(section(chat, &[views.clone(), terminals.clone()])))
+        .await;
+    let more = cards(3, &[terminal(4)]);
+    let stack = [views.clone(), terminals.clone(), more, cards(4, &[])];
+    w.takes(of(stacked(chat, &stack, &[2, 3, 4]))).await;
+    w.takes(of(stacked(chat, &stack, &[1, 4]))).await;
+
+    let why = "Views or terminals";
+    w.refuses(
+        of(section(chat, &[cards(1, &[json!(3), terminal(4)])])),
+        why,
+    )
+    .await;
+    let mut tiled = views.clone();
+    tiled["tree"] = json!({"leaf": terminal(4)});
+    w.refuses(of(section(chat, &[tiled])), why).await;
+    let mut left = terminals.clone();
+    left["away"] = json!([{"tile": 4, "beside": [], "side": "left", "share": 0.5}]);
+    w.refuses(of(section(chat, &[left])), why).await;
+    w.refuses(of(stacked(chat, &stack, &[1, 2])), why).await;
+    w.refuses(of(stacked(chat, &stack, &[3, 4, 1])), why).await;
+    let mut by_hand = stack.clone();
+    by_hand[3]["empty"] = json!(true);
+    w.refuses(of(stacked(chat, &by_hand, &[2, 4])), why).await;
+    let only = "only terminals";
+    let free_view = free(1, std::slice::from_ref(&views));
+    w.refuses(json!({"free": [free_view]}), only).await;
+    let tabs = free(1, &[terminals, by_hand[3].clone()]);
+    w.refuses(json!({"free": [tabs]}), only).await;
+}
+
+#[tokio::test]
+async fn a_terminal_in_two_places_is_refused() {
+    let mut w = Canvas::new().await;
+    let window = |id, terminals: &[i64]| {
+        let of: Vec<_> = terminals.iter().copied().map(terminal).collect();
+        cards(id, &of)
+    };
+    let chat = w.chat;
+    let both = json!({"sections": [section(chat, &[window(1, &[3]), cards(2, &[json!(3)])])],
+        "free": [free(1, &[window(1, &[4])])], "free_cards": [free_card(5)]});
+    w.takes(both).await;
+    let in_section = section(chat, &[window(1, &[3])]);
+    let free_window = free(1, &[window(1, &[3])]);
+    for layout in [
+        json!({"sections": [section(chat, &[window(1, &[3]), window(2, &[3])])]}),
+        json!({"sections": [in_section, section(chat + 1, &[window(1, &[3])])]}),
+        json!({"sections": [in_section], "free": [free_window]}),
+        json!({"sections": [in_section], "free_cards": [free_card(3)]}),
+        json!({"free": [free_window], "free_cards": [free_card(3)]}),
+        json!({"free": [free_window, free(2, &[window(2, &[3])])]}),
+        json!({"free": [free(1, &[window(1, &[3]), window(2, &[3])])]}),
+        json!({"free": [free(1, &[window(1, &[3, 3])])]}),
+        json!({"free_cards": [free_card(3), free_card(3)]}),
+    ] {
+        w.refuses(layout, "in one").await;
+    }
+}
+
+#[tokio::test]
+async fn places_and_numbers_of_free_terminals_have_the_limits_of_views() {
+    let mut w = Canvas::new().await;
+    let window = |id: i64| free(id, &[cards(id, &[terminal(id)])]);
+    let layout = json!({"free": [window(1), window(65535)], "free_cards": [free_card(9)]});
+    w.takes(layout.clone()).await;
+    for (at, wrong, why) in [
+        ("/free/0/place/x", json!(null), "invalid"),
+        ("/free/0/place/w", json!(0.0), "finite"),
+        ("/free/0/place/h", json!(-1.0), "finite"),
+        ("/free_cards/0/place/y", json!(null), "invalid"),
+        ("/free_cards/0/place/w", json!(-1.0), "finite"),
+        ("/free_cards/0/place/h", json!(0.0), "finite"),
+        ("/free/0/id", json!(0), "1 to 65535"),
+        ("/free/1/id", json!(65536), "1 to 65535"),
+        ("/free/1/id", json!(1), "once"),
+        ("/free/0/tabs/0/id", json!(65536), "1 to 65535"),
+        ("/free/1/tabs/0/id", json!(1), "once"),
+        ("/free/0/shown", json!(2), "shows one"),
+        ("/free/0/tabs/0/name", json!("n".repeat(81)), "80"),
+        ("/free/0/tabs/0/name", json!("a\nb"), "control"),
+    ] {
+        let mut layout = layout.clone();
+        *layout.pointer_mut(at).unwrap() = wrong;
+        w.refuses(layout, why).await;
+    }
+    let many: Vec<_> = (1..=257).map(window).collect();
+    w.refuses(json!({"free": many}), "at most 256").await;
+    let many: Vec<_> = (1..=4097).map(free_card).collect();
+    w.refuses(json!({"free_cards": many}), "at most 4096").await;
+}

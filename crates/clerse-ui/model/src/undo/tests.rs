@@ -430,11 +430,11 @@ fn a_batch_pairs_handed_out_calls_in_order_and_leaves_the_rest() {
 
 #[test]
 fn a_card_opened_since_stays_in_its_window() {
-    use clerse_protocol::{SectionLayout, TileTree, ViewsWindow};
+    use clerse_protocol::{Card, SectionLayout, TileTree, ViewsWindow};
     let window = |id, cards: &[i64]| ViewsWindow {
         id,
-        cards: cards.to_vec(),
-        tree: cards.first().map(|c| TileTree::Leaf(*c)),
+        cards: cards.iter().copied().map(Card::View).collect(),
+        tree: cards.first().map(|c| TileTree::Leaf(Card::View(*c))),
         ..Default::default()
     };
     let section = |chat_w: f64, windows: Vec<ViewsWindow>| {
@@ -451,7 +451,7 @@ fn a_card_opened_since_stays_in_its_window() {
     };
     let cards = |l: &CanvasLayout| -> Vec<(i64, Vec<i64>)> {
         (l.sections[0].windows.iter())
-            .map(|w| (w.id, w.cards.clone()))
+            .map(|w| (w.id, w.cards.iter().filter_map(|c| c.view()).collect()))
             .collect()
     };
     let before = canvas(section(400., vec![window(1, &[1]), window(2, &[2])]));
@@ -501,4 +501,70 @@ fn an_unrelated_step_leaves_the_tab_that_shows() {
     assert_eq!(gutter.applied(&canvas(400., 2), false), now);
     let tab = Placements::between(1, &canvas(400., 1), &canvas(500., 2));
     assert_eq!(tab.applied(&now, true), canvas(400., 1));
+}
+
+#[test]
+fn a_window_of_the_other_kind_with_the_same_number_keeps_its_cards() {
+    use clerse_protocol::{Card, SectionLayout, ViewsWindow};
+    let window = |id, cards: &[Card]| ViewsWindow {
+        id,
+        cards: cards.to_vec(),
+        ..Default::default()
+    };
+    let canvas = |windows: &[ViewsWindow]| {
+        let home = crate::canvas::section::Home::new((860., 900.), false);
+        CanvasLayout {
+            sections: vec![SectionLayout {
+                windows: windows.to_vec(),
+                ..home.layout(1, (0., 0.))
+            }],
+            ..Default::default()
+        }
+    };
+    let (view, terminal) = (Card::View, |terminal| Card::Terminal { terminal });
+    let before = canvas(&[window(1, &[view(1)])]);
+    let after = canvas(&[window(1, &[view(1)]), window(2, &[view(3)])]);
+    let own = Placements::between(1, &before, &after);
+    let theirs = canvas(&[
+        window(1, &[view(1)]),
+        window(2, &[terminal(3), terminal(4)]),
+    ]);
+    let both = canvas(&[
+        window(1, &[view(1)]),
+        window(2, &[view(3)]),
+        window(3, &[terminal(3), terminal(4)]),
+    ]);
+    assert_eq!(own.applied(&theirs, false), both);
+
+    let same_kind = canvas(&[window(1, &[view(1)]), window(2, &[view(4)])]);
+    let together = canvas(&[window(1, &[view(1)]), window(2, &[view(3), view(4)])]);
+    assert_eq!(own.applied(&same_kind, false), together, "as before");
+}
+
+#[test]
+fn undo_brings_a_terminal_back_to_its_section_and_leaves_view_3() {
+    use clerse_protocol::{Card, SectionLayout, ViewsWindow};
+    let window = |id, card| ViewsWindow {
+        id,
+        cards: vec![card],
+        ..Default::default()
+    };
+    let canvas = |windows: Vec<ViewsWindow>| {
+        let home = crate::canvas::section::Home::new((860., 900.), false);
+        CanvasLayout {
+            sections: vec![SectionLayout {
+                windows,
+                ..home.layout(1, (0., 0.))
+            }],
+            ..Default::default()
+        }
+    };
+    let (view, terminal) = (
+        window(1, Card::View(3)),
+        window(2, Card::Terminal { terminal: 3 }),
+    );
+    let (with, without) = (canvas(vec![view.clone(), terminal]), canvas(vec![view]));
+    let step = Placements::between(1, &with, &without);
+    assert_eq!(step.applied(&without, true), with);
+    assert_eq!(step.applied(&with, false), without);
 }

@@ -2,6 +2,7 @@ use super::keeper::{Hears, Line, News};
 use super::{Seen, close_card, close_shell, look, tell};
 use crate::App;
 use crate::errors::internal;
+use crate::in_time::lock;
 use clerse_protocol::RpcError;
 use clerse_protocol::keeper::HeldShell;
 use std::sync::Arc;
@@ -24,7 +25,7 @@ pub(crate) async fn watch(app: Arc<App>) {
                 Some(News::Ended) => tell_all(&app),
                 None => return,
             },
-            () = app.terminals.a_window_reached_it.notified() => settle(&app, &line).await,
+            () = app.terminals.look_again.notified() => settle(&app, &line).await,
         };
     }
 }
@@ -40,15 +41,23 @@ async fn settle(app: &App, line: &Line) -> Result<(), RpcError> {
 }
 
 async fn take_in(app: &App, line: &Line, held: &HeldShell) -> Result<(), RpcError> {
-    let card = app.store.terminal_of(&held.shell).map_err(internal)?;
+    let (card, is_being_changed) = {
+        let being_changed = lock(&app.terminals.being_changed);
+        let card = app.store.terminal_of(&held.shell).map_err(internal)?;
+        (card, being_changed.contains(&held.shell))
+    };
     match (card, held.ended) {
-        (Some(_), Some(ended)) if ended.typed => close_card(app, line, &held.shell, true).await,
+        (Some(_), Some(ended)) if ended.typed => {
+            close_card(app, line, &held.shell, true).await.map(drop)
+        }
         (Some(card), _) => {
             tell(app, &card);
             Ok(())
         }
-        (None, Some(_)) => close_shell(line, &held.shell, true).await.map(drop),
-        (None, None) => Ok(()),
+        (None, Some(_)) if !is_being_changed => {
+            close_shell(line, &held.shell, true).await.map(drop)
+        }
+        (None, _) => Ok(()),
     }
 }
 

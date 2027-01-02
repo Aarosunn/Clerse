@@ -116,7 +116,7 @@ Somebody may type a password. What is typed and what a shell shows stays in the 
 | `shell` | the name of its shell: 32 random hex digits the daemon makes **[C]**. A new shell in the same card gets a new one, so nothing meant for the old one reaches it, and an old keeper's shell is never taken for a new card's |
 | `opened_at`, `closed_at` | a closed card can come back by undo; its row goes at the daemon's next start **[C]** |
 
-**The place** is in the canvas layout (`canvas.set`) and nowhere else **[C]**: terminal windows with their cards in a chat's section, and those that stand free. So a `/wipe` hands them to the heir with the section, and shells run on. A chat that leaves the canvas takes its terminals out of sight as it does its Views; they run on and come back with it **[C]**. A terminal that no place names is put free on its canvas **[C]**, so none runs unseen.
+**The place** is in the canvas layout (`canvas.set`) and nowhere else **[C]**: terminal windows with their cards in a chat's section, and those that stand free. So a `/wipe` hands them to the heir with the section, and shells run on. A chat that leaves the canvas takes its terminals out of sight as it does its Views; they run on and come back with it **[C]**. A terminal that no place names is put free on its canvas **[C]**, so none runs unseen. A window or stack holds Views or terminals, never both, and a terminal stands in one place: in a section, in a free window or as a free card.
 
 **Never stored:** what is shown, what is typed, the title a program gives itself (some shells put the whole command there, with a password in it), the name of what runs, the shell's environment. What keeps it so **[C]**:
 - Output is the answer to a call and never an event. `App::emit` logs events and sends them to every window, so what is no event reaches neither.
@@ -149,7 +149,7 @@ After an update a new daemon meets an old keeper, and after a step back an old d
 
 ## Calls between app and daemon
 
-The formats are in `clerse-protocol` and `PROTOCOL.md`. The protocol number goes up later, with terminals in the canvas layout, because an older app cannot read one.
+The formats are in `clerse-protocol` and `PROTOCOL.md`. The protocol number is 6 since terminals are in the canvas layout, because an older app cannot read one.
 
 | Call | Params | Result |
 |---|---|---|
@@ -228,8 +228,9 @@ Nothing is readable by itself, because somebody may type a password. An agent ne
 | The table `terminals` (`migrations/0018_terminals.sql`, `data/store/terminals.rs` in `crates/clerse-daemon`) | built |
 | The formats of all calls, between app and daemon and between daemon and keeper (`records/terminals.rs`, `messages.rs` and `keeper.rs` in `clerse-protocol`) | built |
 | What is behind these calls, and the daemon's side of the keeper (`features/terminals.rs`; `keeper.rs`, `shell.rs` and `watch.rs` beside it in `terminals/`) | built |
-| The two events. Each change of a card already passes one function, `tell` in `features/terminals.rs`; it only tells the daemon that it worked, after which memory is given back | designed, not built |
-| Terminals in the canvas layout, free ones too; `/wipe` with `keep_window` `false` counts them as cards | designed, not ordered |
+| The two events. Each change of a card already passes one function, `tell` in `features/terminals.rs`; it only tells the daemon that it worked, after which memory is given back | the format is built and the app reads them; nothing sends one yet |
+| Terminals in the canvas layout, free ones too, checked by the daemon and kept by the app (`records/canvas.rs` in `clerse-protocol`) | built; nothing of them is drawn |
+| `/wipe` with `keep_window` `false` counts them as cards | designed, not ordered |
 | The daemon and the app switch off their core dumps | designed; the job `terminal-no-dumps` builds it, with our scripts that read `/proc` |
 | The app starts the daemon in a session of its own | built |
 | The package installs `clerse-shells` beside the daemon (`dev/packaging/PKGBUILD`) | built |
