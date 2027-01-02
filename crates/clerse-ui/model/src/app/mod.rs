@@ -2,6 +2,7 @@ pub mod allocs;
 pub mod client;
 pub mod gpu;
 pub mod later;
+pub mod machines;
 pub mod picker;
 pub mod prefs;
 pub mod rename;

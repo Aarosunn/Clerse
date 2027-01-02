@@ -548,7 +548,10 @@ fn shell_body(model: &Model, s: &Shell, e: &Entry) -> (Body, Facts) {
         command: format!("$ {}", e.name),
         mark: e.mark,
         state,
-        time: shell_ran(s).map_or(ShellTime::Since(s.started_at), ShellTime::Ran),
+        time: shell_ran(s).map_or(
+            ShellTime::Since(model.by_our_clock(s.started_at)),
+            ShellTime::Ran,
+        ),
     };
     let composer = Composer::Absent;
     (

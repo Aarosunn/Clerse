@@ -28,7 +28,10 @@ pub fn live_file(model: &Model, v: &View) -> Option<PathBuf> {
     let project = model.projects.iter().find(|p| p.id == v.project_id);
     let folder = project.map_or("", |p| &p.path);
     let path = Path::new(folder).join(path);
-    path.is_absolute().then_some(path)
+    model
+        .on_this_disk(&path)
+        .ok()
+        .filter(|path| path.is_absolute())
 }
 
 #[derive(Debug, Clone, Copy, PartialEq)]

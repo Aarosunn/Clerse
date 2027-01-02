@@ -1,5 +1,5 @@
 pub use clerse_model::app::{
-    allocs, client, gpu, later, picker, prefs, rename, stats, ui_state, unsent,
+    allocs, client, gpu, later, machines, picker, prefs, rename, stats, ui_state, unsent,
 };
 pub mod chrome;
 pub mod memory;
