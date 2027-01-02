@@ -65,7 +65,11 @@ impl Model {
         let ask = self.folder_asks.entry(about.clone());
         let ask = ask.or_insert_with(|| FolderAsk::new(project_id));
         ask.keep(project_id, call.clone());
-        Some(ask.read(about))
+        let next = ask.read(about);
+        if let Some(node) = turn_from(call) {
+            self.canvas_not_sent_in(canvas::SentBy::Turn(node));
+        }
+        Some(next)
     }
 
     pub(super) fn ask_about_added(&mut self, node: NodeId, path: String) -> Vec<Call> {

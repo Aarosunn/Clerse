@@ -396,7 +396,7 @@ impl Model {
 
     fn send_failed(&mut self, call: &Call, out: Option<TurnOut>) {
         if let Some(node) = turn_from(call) {
-            self.canvas_not_sent_in(node);
+            self.canvas_not_sent_in(canvas::SentBy::Turn(node));
         }
         match call {
             Call::TurnSend {

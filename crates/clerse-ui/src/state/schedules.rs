@@ -7,6 +7,7 @@ use clerse_protocol::{
 use serde_json::Value;
 
 use super::Model;
+use super::canvas::SentBy;
 use super::inbox::Scheduled;
 use super::unsent::Made;
 use crate::app::later::{Moment, Reset};
@@ -505,7 +506,7 @@ impl Model {
         }
         self.schedules.sending.insert(id);
         self.goes_out(chat, true);
-        self.canvas_sent_in(chat);
+        self.canvas_sent_in(chat, SentBy::Schedule(id));
         vec![Call::ScheduleSend { schedule_id: id }]
     }
 
@@ -650,6 +651,16 @@ impl Model {
         }
         let stays = |id: &ScheduleId| waits.contains(id) || of.sending.contains(id);
         of.late.retain(stays);
+        let now = self.inbox(chat);
+        let held: &[Scheduled] = match now {
+            Some(inbox) if inbox.halted.is_some() => &inbox.scheduled,
+            _ => &[],
+        };
+        let gone = before.iter().filter(|w| !waits.contains(&w.schedule));
+        let ended: Vec<_> = gone.chain(held).map(|w| w.schedule).collect();
+        for id in ended {
+            self.canvas_not_sent_in(SentBy::Schedule(id));
+        }
     }
 
     pub(crate) fn sent_request(&mut self, head: NodeId) -> Option<Call> {
@@ -707,9 +718,7 @@ impl Model {
                 self.schedules.sending.remove(schedule_id);
                 if let Err(e) = result {
                     self.schedules.late.remove(schedule_id);
-                    if let Some(chat) = self.schedule(*schedule_id).map(|s| s.node_id) {
-                        self.canvas_not_sent_in(chat);
-                    }
+                    self.canvas_not_sent_in(SentBy::Schedule(*schedule_id));
                     self.notice(format!("Not sent: {}", e.message));
                 }
                 Some(vec![])

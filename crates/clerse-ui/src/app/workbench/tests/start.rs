@@ -553,7 +553,13 @@ fn a_chat_a_send_brought_to_the_middle_stands_as_before_after_another_folder(
     cx: &mut TestAppContext,
 ) {
     use super::plus::list;
-    for (zoom, picked) in [(0.7, None), (0.7, Some(4)), (0.9, None), (0.9, Some(4))] {
+    for (zoom, picked) in [
+        (0.7, None),
+        (0.7, Some(4)),
+        (0.9, None),
+        (0.9, Some(4)),
+        (1.5, None),
+    ] {
         let places = json!(list(&[(1, 0), (3, 1), (5, 2)]));
         let size = gpui::size(px(1600.), px(1000.));
         let (wb, cx) = start_in_window(size, places, json!(null), cx);

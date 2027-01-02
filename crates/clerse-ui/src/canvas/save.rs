@@ -43,6 +43,7 @@ impl Workbench {
             let seen = |r: Rect| placement::seen(r, cam, c);
             match l.model.opened_on {
                 OpenedOn::Last => section = None,
+                OpenedOn::Returned if !placement::hardly_seen(r, cam, c) => section = None,
                 OpenedOn::Newest if seen(r) < r.w * r.h * cam.1 * cam.1 / 2. => {
                     let best = chats().max_by(|a, b| seen(a.rect).total_cmp(&seen(b.rect)));
                     if let Some(w) = best.filter(|w| seen(w.rect) > seen(r))

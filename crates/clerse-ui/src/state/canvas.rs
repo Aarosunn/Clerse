@@ -1,7 +1,13 @@
 use super::away::AwayChat;
 use super::*;
 use crate::canvas::layout::{MIDDLE, PLACES};
-use clerse_protocol::{CanvasChat, CanvasChats};
+use clerse_protocol::{CanvasChat, CanvasChats, ScheduleId};
+
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Hash)]
+pub(super) enum SentBy {
+    Turn(NodeId),
+    Schedule(ScheduleId),
+}
 
 #[derive(Default)]
 pub(crate) struct Canvas {
@@ -13,7 +19,7 @@ pub(crate) struct Canvas {
     left: String,
     cut_loose: Vec<NodeId>,
     looked_over: bool,
-    sent_in: HashSet<NodeId>,
+    sent_in: HashMap<SentBy, NodeId>,
     sent_to_middle: bool,
 }
 
@@ -21,6 +27,7 @@ impl Canvas {
     pub(super) fn grows_old(&mut self) {
         (self.stale, self.told, self.looked_over) = (true, None, false);
         self.cut_loose.clear();
+        self.sent_in.clear();
     }
 
     pub(super) fn renumber(&mut self, from: NodeId, to: NodeId) {
@@ -28,9 +35,7 @@ impl Canvas {
         for c in chats.filter(|c| c.chat_id == from) {
             c.chat_id = to;
         }
-        if self.sent_in.remove(&from) {
-            self.sent_in.insert(to);
-        }
+        self.sent_in.retain(|_, chat| *chat != from);
     }
 
     fn now(&self) -> Option<&CanvasChats> {
@@ -86,22 +91,23 @@ impl Model {
             }
         }
         let middle = canvas.chats.iter().find(|c| c.place == Some(MIDDLE));
-        self.canvas.sent_to_middle |=
-            middle.is_some_and(|c| self.canvas.sent_in.remove(&c.chat_id));
+        if let Some(middle) = middle.map(|c| c.chat_id) {
+            let sent_in = &mut self.canvas.sent_in;
+            self.canvas.sent_to_middle |= sent_in.values().any(|chat| *chat == middle);
+            sent_in.retain(|_, chat| *chat != middle);
+        }
         (self.canvas.chats, self.canvas.stale) = (Some(canvas), false);
     }
 
-    pub(super) fn canvas_sent_in(&mut self, node: NodeId) {
+    pub(super) fn canvas_sent_in(&mut self, node: NodeId, by: SentBy) {
         let stands_outside = |chat: &NodeId| self.place_of(*chat).is_some_and(|p| p != MIDDLE);
         if let Some(chat) = self.chat_of(node).filter(stands_outside) {
-            self.canvas.sent_in.insert(chat);
+            self.canvas.sent_in.insert(by, chat);
         }
     }
 
-    pub(super) fn canvas_not_sent_in(&mut self, node: NodeId) {
-        if let Some(chat) = self.chat_of(node) {
-            self.canvas.sent_in.remove(&chat);
-        }
+    pub(super) fn canvas_not_sent_in(&mut self, by: SentBy) {
+        self.canvas.sent_in.remove(&by);
     }
 
     pub(crate) fn take_sent_to_middle(&mut self) -> bool {

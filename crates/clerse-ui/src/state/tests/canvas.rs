@@ -733,19 +733,18 @@ fn a_canvas_read_before_its_nodes_waits_for_them_to_count_the_closed_chats() {
     assert_eq!(m.status, SEVEN_CLOSED);
 }
 
-#[test]
-fn only_his_own_send_that_went_out_brings_a_chat_to_the_middle_for_him() {
-    let stand = |m: &mut Model, middle: NodeId| {
-        let mut list = canvas(&[(1, false), (20, false)]);
-        for c in &mut list.chats {
-            c.place = Some(u8::from(c.chat_id != middle));
-        }
-        m.canvas_is(list);
-        m.take_sent_to_middle()
-    };
-    let no = || Err(RpcError::new(ErrorCode::BadRequest, "no"));
-    let set = clerse_protocol::Schedule {
-        id: 7,
+fn stands_in_the_middle(m: &mut Model, middle: NodeId) -> bool {
+    let mut list = canvas(&[(1, false), (20, false)]);
+    for c in &mut list.chats {
+        c.place = Some(u8::from(c.chat_id != middle));
+    }
+    m.canvas_is(list);
+    m.take_sent_to_middle()
+}
+
+fn with_set_messages(ids: &[i64]) -> Model {
+    let set = |&id: &i64| clerse_protocol::Schedule {
+        id,
         node_id: 20,
         project_id: 1,
         text: "later".into(),
@@ -755,16 +754,71 @@ fn only_his_own_send_that_went_out_brings_a_chat_to_the_middle_for_him() {
         missed_at: None,
         created_at: 0,
     };
+    let mut m = two_chats();
+    m.schedules_are(ids.iter().map(set).collect());
+    assert!(!stands_in_the_middle(&mut m, 1));
+    m
+}
+
+fn waits_in_inbox(m: &mut Model, schedules: &[i64], paused: bool) {
+    let message = |id: &i64| {
+        json!({
+            "id": id + 100, "node_id": 20, "writer": "owner", "state": "waiting",
+            "text": "later", "created_at": 0, "schedule_id": id,
+        })
+    };
+    let waiting: Vec<_> = schedules.iter().map(message).collect();
+    let inbox = json!({
+        "node_id": 20, "project_id": 1, "receives": true, "in_row": 0,
+        "paused": paused.then_some("stopped"), "waiting": waiting,
+    });
+    let inbox = serde_json::from_value(inbox).unwrap();
+    m.apply(Event::ChatInboxUpdated { inbox });
+}
+
+#[test]
+fn a_set_message_that_waits_counts_as_his_send_until_it_is_gone_or_held() {
+    let waits = || {
+        let mut m = with_set_messages(&[7, 8]);
+        for id in [7, 8] {
+            assert_eq!(m.send_schedule(20, id).len(), 1);
+        }
+        waits_in_inbox(&mut m, &[7, 8], false);
+        m
+    };
+    let mut m = waits();
+    assert!(stands_in_the_middle(&mut m, 20), "its turn starts");
+
+    let mut m = waits();
+    waits_in_inbox(&mut m, &[8], false);
+    assert!(
+        stands_in_the_middle(&mut m, 20),
+        "the other one still waits"
+    );
+
+    let mut m = waits();
+    m.project = Some(2);
+    waits_in_inbox(&mut m, &[], false);
+    m.project = Some(1);
+    assert!(!stands_in_the_middle(&mut m, 20), "both were removed");
+
+    let mut m = waits();
+    waits_in_inbox(&mut m, &[7, 8], true);
+    assert!(!stands_in_the_middle(&mut m, 20), "they are held back");
+
+    let mut m = waits();
+    m.on_closed("test");
+    assert!(!stands_in_the_middle(&mut m, 20), "nobody knows any more");
+}
+
+#[test]
+fn only_his_own_send_that_went_out_brings_a_chat_to_the_middle_for_him() {
+    let stand = stands_in_the_middle;
+    let no = || Err(RpcError::new(ErrorCode::BadRequest, "no"));
     let writes: [fn(&mut Model) -> Vec<Call>; 2] =
         [|m| m.submit_to(20, "go on"), |m| m.send_schedule(20, 7)];
     for write in writes {
-        let at_first = || {
-            let mut m = two_chats();
-            m.schedules_are(vec![set.clone()]);
-            assert!(!stand(&mut m, 1));
-            m
-        };
-        let mut m = at_first();
+        let mut m = with_set_messages(&[7]);
         assert!(!stand(&mut m, 20), "another window did it");
         stand(&mut m, 1);
         let calls = write(&mut m);
@@ -773,10 +827,28 @@ fn only_his_own_send_that_went_out_brings_a_chat_to_the_middle_for_him() {
         stand(&mut m, 1);
         assert!(!stand(&mut m, 20), "once");
 
-        let mut m = at_first();
+        let mut m = with_set_messages(&[7]);
         let calls = write(&mut m);
         let call = calls.last().expect("it goes out");
         m.on_response(call, no());
         assert!(!stand(&mut m, 20), "refused: {call:?}");
     }
+}
+
+#[test]
+fn a_send_that_waits_for_the_folder_question_counts_once_it_goes_out() {
+    let mut m = with_set_messages(&[]);
+    let calls = m.submit_to(20, "go on");
+    let call = calls.last().expect("it goes out");
+    let asks = RpcError::folder_question(clerse_protocol::Driver::Claude, "/tmp/a", "ask");
+    m.on_response(call, Err(asks));
+    assert!(!stands_in_the_middle(&mut m, 20), "another window did it");
+    stands_in_the_middle(&mut m, 1);
+    let yes = json!({
+        "project_id": 1, "path": "/tmp/a", "answer": "yes",
+        "seen": "ab", "files": [], "found": [], "problems": [],
+    });
+    let sent = m.folder_answered(serde_json::from_value(yes).unwrap());
+    assert_eq!(sent.len(), 1, "{sent:?}");
+    assert!(stands_in_the_middle(&mut m, 20), "now his own");
 }
