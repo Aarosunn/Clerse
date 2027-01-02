@@ -57,6 +57,7 @@ impl There {
             });
             let Some((id, call)) = open else {
                 draw(cx);
+                wb.update(cx, |t, _| t.live_mut().unwrap().outbox.clear());
                 return asked;
             };
             let (outcome, events) = self.says(wb, cx, &call);
