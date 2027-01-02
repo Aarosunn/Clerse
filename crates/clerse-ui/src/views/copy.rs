@@ -1,5 +1,3 @@
-use std::path::{Path, PathBuf};
-
 use clerse_protocol::{NodeId, ViewId, ViewState};
 use gpui::Context;
 
@@ -7,8 +5,21 @@ use super::window;
 use crate::app::workbench::Workbench;
 use crate::canvas::placement::hardly_seen;
 use crate::canvas::scene::WinId;
+use crate::state::far_files::{FarLine, Look};
+use crate::state::{FileAt, Model};
 use crate::viewer::copy_folder::branch_of_main_folder;
-use crate::viewer::{state_call, view_win};
+use crate::viewer::{far, state_call, view_win};
+
+fn folder_of_copy(model: &Model, path: &str) -> Option<FileAt> {
+    model.named_by_a_tool(model.project?, path).ok()
+}
+
+async fn goes_into(line: &FarLine, folder: FileAt) -> Option<Option<String>> {
+    match folder {
+        FileAt::Here(path) => branch_of_main_folder(&path),
+        FileAt::Far(folder) => far::branch_of_main_folder(line, &folder).await,
+    }
+}
 
 impl Workbench {
     pub(crate) fn open_copy(&mut self, from: WinId, path: &str, cx: &mut Context<Self>) {
@@ -48,15 +59,20 @@ impl Workbench {
         let calls = l.model.copies_to_read();
         l.send_all(calls);
         for path in l.model.copies_going_in() {
-            let on_this_disk = l.model.on_this_disk(Path::new(&path)).ok();
-            Self::merge_where_it_goes(path, on_this_disk, cx);
+            let folder = folder_of_copy(&l.model, &path);
+            Self::merge_where_it_goes(path, folder, l.model.far_line(), cx);
         }
     }
 
-    fn merge_where_it_goes(path: String, on_this_disk: Option<PathBuf>, cx: &mut Context<Self>) {
+    fn merge_where_it_goes(
+        path: String,
+        folder: Option<FileAt>,
+        line: FarLine,
+        cx: &mut Context<Self>,
+    ) {
         let look = cx
             .background_executor()
-            .spawn(async move { branch_of_main_folder(&on_this_disk?) });
+            .spawn(async move { goes_into(&line, folder?).await });
         let merge = async move |t: gpui::WeakEntity<Self>, cx: &mut gpui::AsyncApp| {
             let into = look.await;
             t.update(cx, |t, cx| {
@@ -72,10 +88,16 @@ impl Workbench {
     }
 
     pub(crate) fn look_where_copies_go(&mut self, cx: &mut Context<Self>) {
-        let Some(l) = self.live_ref().filter(|_| self.in_front) else {
+        let in_front = self.in_front;
+        let Some(l) = self.live_mut().filter(|_| in_front) else {
             return;
         };
-        let here = |path: String| Some((l.model.on_this_disk(Path::new(&path)).ok()?, path));
+        let now = clerse_theme::motion::now();
+        if !l.model.is_of_this_machine() && !l.model.far_files.is_due(Look::Copies, now) {
+            return;
+        }
+        let line = l.model.far_line();
+        let here = |path: String| Some((folder_of_copy(&l.model, &path)?, path));
         let open: Vec<_> = (l.model.open_copy_cards().into_iter())
             .filter_map(here)
             .collect();
@@ -83,8 +105,11 @@ impl Workbench {
             return;
         }
         let look = cx.background_executor().spawn(async move {
-            let into = |(here, path): (PathBuf, _)| Some((branch_of_main_folder(&here)?, path));
-            open.into_iter().filter_map(into).collect::<Vec<_>>()
+            let mut found = vec![];
+            for (folder, path) in open {
+                found.extend(goes_into(&line, folder).await.map(|into| (into, path)));
+            }
+            found
         });
         let show = async move |t: gpui::WeakEntity<Self>, cx: &mut gpui::AsyncApp| {
             let found = look.await;

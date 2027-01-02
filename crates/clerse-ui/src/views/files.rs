@@ -2,9 +2,11 @@ use clerse_protocol::ViewId;
 use gpui::Context;
 
 use crate::app::workbench::Workbench;
+use crate::state::FileAt;
+use crate::state::files::NotSaved;
 use crate::state::unsent::TypedInFile;
 use crate::viewer::on_disk::{self, Saved};
-use crate::viewer::{SAVE_AFTER_MS, view_win};
+use crate::viewer::{SAVE_AFTER_MS, far, view_win};
 
 const TRY_AGAIN_MS: u64 = 5000;
 
@@ -16,9 +18,16 @@ impl Workbench {
         let Some(sent) = l.model.begin_save_unless_one_runs(card) else {
             return self.save_file_later(card, SAVE_AFTER_MS, cx);
         };
-        let file = sent.clone();
-        let save = (cx.background_executor())
-            .spawn(async move { on_disk::save(&file.path, &file.base, &file.text) });
+        let TypedInFile {
+            path, base, text, ..
+        } = sent.clone();
+        let (line, before) = (l.model.far_line(), l.model.maybe_written(card));
+        let save = (cx.background_executor()).spawn(async move {
+            match path {
+                FileAt::Here(path) => Ok(on_disk::save(&path, &base, &text)?),
+                FileAt::Far(file) => far::save(&line, &file, &base, &text, before).await,
+            }
+        });
         cx.spawn(async move |this, cx| {
             let saved = save.await;
             this.update(cx, |t, cx| t.file_answered(&sent, saved, cx))
@@ -39,7 +48,7 @@ impl Workbench {
     fn file_answered(
         &mut self,
         sent: &TypedInFile,
-        saved: Result<Saved, String>,
+        saved: Result<Saved, NotSaved>,
         cx: &mut Context<Self>,
     ) {
         let card = sent.card.id;
@@ -48,7 +57,8 @@ impl Workbench {
             return;
         };
         match saved {
-            Err(why) => {
+            Err(NotSaved { why, maybe }) => {
+                l.model.may_be_written(card, &sent.path, maybe);
                 l.model.file_not_saved(card, &sent.path, why);
                 (l.model).say_what_no_card_shows(card, window.is_some());
             }

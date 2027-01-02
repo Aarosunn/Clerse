@@ -288,6 +288,7 @@ pub struct ThreadWindow {
     formula_clicks: RefCell<HashMap<RowId, ui::OnFormula>>,
     pub(crate) behind_hub: bool,
     pub(crate) drawn_files: crate::viewer::docked::DrawnFiles,
+    pub(crate) far_line: crate::state::far_files::FarLine,
 }
 
 pub type EventHandler = Rc<dyn Fn(WinEvent, &mut Window, &mut App)>;
@@ -455,6 +456,7 @@ impl ThreadWindow {
             formula_clicks: Default::default(),
             behind_hub: false,
             drawn_files: Default::default(),
+            far_line: Default::default(),
             rows: Default::default(),
             settled: None,
             win: Rc::new(win),

@@ -10,9 +10,11 @@ use gpui::{AsyncWindowContext, BackgroundExecutor, Context, Task, WeakEntity, Wi
 
 use crate::app::client::store_text_on_its_own_connection;
 use crate::app::workbench::Workbench;
-use crate::state::Model;
-use crate::state::docked_turns::{ToDo, Work};
-use crate::viewer::docked::{Look, Shows, file_now};
+use crate::state::docked_turns::{ToDo, ToUpload, Work};
+use crate::state::far_files::FarLine;
+use crate::state::{FileAt, Model};
+use crate::viewer::docked::{Shows, far_file_now, file_now};
+use crate::viewer::far;
 
 const LONGEST_READ: Duration = Duration::from_secs(3);
 
@@ -28,13 +30,16 @@ impl Workbench {
             return;
         }
         let Some(l) = self.live_mut() else { return };
-        let looks = l.model.docked_files_to_read();
+        let (looks, line) = (l.model.docked_files_to_read(), l.model.far_line());
         if looks.is_empty() {
             return;
         }
         let look = cx.background_executor().spawn(async move {
-            let reads = looks.into_iter().filter_map(Look::read);
-            reads.collect::<Vec<_>>()
+            let mut reads = vec![];
+            for look in looks {
+                reads.extend(look.read(&line).await);
+            }
+            reads
         });
         self.looking_at_docked_files = Some(cx.spawn(async move |t, cx| {
             let reads = look.await;
@@ -59,7 +64,7 @@ impl Workbench {
             return;
         };
         let wait = cx.spawn_in(window, async move |t, cx| {
-            let mut going: HashMap<PathBuf, Shared<Task<Shows>>> = HashMap::new();
+            let mut going: HashMap<FileAt, Shared<Task<Shows>>> = HashMap::new();
             while let Some(ToDo { turn, view, what }) = work.next().await {
                 match what {
                     Work::Read(path) => {
@@ -67,9 +72,20 @@ impl Workbench {
                         let Ok(start) = t.read_with(cx, |t, _| t.read_docked_file) else {
                             return;
                         };
-                        let read = going.entry(path.clone());
+                        let read = going.entry(FileAt::Here(path.clone()));
                         let read =
                             read.or_insert_with(|| start(path, cx.background_executor()).shared());
+                        read_for_a_turn(&t, turn, view, read.clone(), cx);
+                    }
+                    Work::ReadFar(file) => {
+                        going.retain(|_, read| read.clone().now_or_never().is_none());
+                        let Ok(Some(line)) = far_line(&t, cx) else {
+                            return;
+                        };
+                        let read = going.entry(FileAt::Far(file.clone()));
+                        let start = async move { far_file_now(&line, &file).await };
+                        let read =
+                            read.or_insert_with(|| cx.background_executor().spawn(start).shared());
                         read_for_a_turn(&t, turn, view, read.clone(), cx);
                     }
                     Work::StoreBeside(project, text) => {
@@ -80,6 +96,66 @@ impl Workbench {
         });
         self._tasks.push(wait);
     }
+}
+
+fn far_line(t: &WeakEntity<Workbench>, cx: &AsyncWindowContext) -> gpui::Result<Option<FarLine>> {
+    t.read_with(cx, |t, _| t.live_ref().map(|l| l.model.far_line()))
+}
+
+impl Workbench {
+    pub(crate) fn work_over_the_far_line(&mut self, window: &Window, cx: &mut Context<Self>) {
+        let Some(l) = self.live_mut() else { return };
+        let jobs = l.model.far_files.work.take();
+        let uploads = l.model.docked_turns.uploads.take();
+        let (Some(mut jobs), Some(mut uploads)) = (jobs, uploads) else {
+            return;
+        };
+        let go = cx.spawn(async move |t, cx| {
+            while let Some(job) = jobs.next().await {
+                let goes = |t: &mut Workbench, _: &mut Context<Workbench>| {
+                    if let Some(l) = t.live_mut() {
+                        let calls = l.model.far_job(job);
+                        l.ask(calls);
+                    }
+                };
+                if t.update(cx, goes).is_err() {
+                    return;
+                }
+            }
+        });
+        let upload = cx.spawn_in(window, async move |t, cx| {
+            while let Some(all) = uploads.next().await {
+                let Ok(Some(line)) = far_line(&t, cx) else {
+                    return;
+                };
+                upload_for_a_turn(&t, all, line, cx);
+            }
+        });
+        self._tasks.extend([go, upload]);
+    }
+}
+
+fn upload_for_a_turn(
+    t: &WeakEntity<Workbench>,
+    all: ToUpload,
+    line: FarLine,
+    cx: &AsyncWindowContext,
+) {
+    let (t, turn) = (t.clone(), all.turn);
+    let upload = cx.background_executor().spawn(async move {
+        let machine = all.machine.clone();
+        for file in all.files() {
+            let (id, bytes) = file.ok_or("a file of the message cannot be read")?;
+            let sent = far::upload(&line, &machine, &id, bytes).await;
+            sent.map_err(far::plain)?;
+        }
+        Ok(())
+    });
+    let answer = async move |cx: &mut AsyncWindowContext| {
+        let done: Result<(), String> = upload.await;
+        send_what_follows(&t, |m| m.files_uploaded(turn, done), cx);
+    };
+    cx.spawn(answer).detach();
 }
 
 fn read_for_a_turn(
@@ -116,14 +192,22 @@ fn store_for_a_turn(
 ) {
     let t = t.clone();
     let answer = async move |cx: &mut AsyncWindowContext| {
-        let socket = t.read_with(cx, |t, _| {
-            let conn = t.live_ref()?.conn.as_ref()?;
-            Some(conn.socket().map(ToOwned::to_owned))
+        let way = t.read_with(cx, |t, _| {
+            let l = t.live_ref()?;
+            let socket = l.conn.as_ref()?.socket().map(ToOwned::to_owned);
+            Some((socket, l.model.far_machine().cloned(), l.model.far_line()))
         });
-        let Ok(Some(socket)) = socket else { return };
+        let Ok(Some(way)) = way else { return };
         let store = async move {
-            let socket = socket.ok_or("the card is on another machine")?;
-            store_text_on_its_own_connection(&socket, project, view, &text)
+            match way {
+                (Some(socket), ..) => {
+                    store_text_on_its_own_connection(&socket, project, view, &text)
+                }
+                (None, Some(machine), line) => {
+                    far::store_text(&line, &machine, project, view, &text).await
+                }
+                (None, None, _) => Err("the card is on another machine".into()),
+            }
         };
         let stored = cx.background_executor().spawn(store).await;
         let goes_on = |m: &mut Model| m.docked_card_stored_beside(turn, view, stored);

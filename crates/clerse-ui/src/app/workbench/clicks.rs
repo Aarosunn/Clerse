@@ -141,9 +141,13 @@ impl Workbench {
             }) else {
                 return;
             };
+            let is_far = |t: &mut Self, _: &mut Context<Self>| t.is_of_far_machine();
+            let Ok(is_far) = this.update(cx, is_far) else {
+                return;
+            };
             let read = cx
                 .background_executor()
-                .spawn(async move { viewer::file_item(&path) });
+                .spawn(async move { viewer::picked_item(&path, is_far) });
             let item = read.await;
             this.update_in(cx, |t, w, cx| {
                 t.with_live(w, cx, |l| {
@@ -159,6 +163,10 @@ impl Workbench {
             .ok();
         })
         .detach();
+    }
+
+    fn is_of_far_machine(&self) -> bool {
+        (self.live_ref()).is_some_and(|l| !l.model.is_of_this_machine())
     }
 
     pub(crate) fn drop_files_on(
@@ -182,10 +190,10 @@ impl Workbench {
         if refused.is_some() {
             return cx.notify();
         }
-        let paths = paths.to_vec();
+        let (paths, is_far) = (paths.to_vec(), self.is_of_far_machine());
         let read = cx
             .background_executor()
-            .spawn(async move { viewer::file_item(&first) });
+            .spawn(async move { viewer::picked_item(&first, is_far) });
         cx.spawn_in(window, async move |this, cx| {
             let item = read.await;
             this.update_in(cx, |t, w, cx| {
@@ -463,9 +471,10 @@ impl Workbench {
             }
             viewer::Pin::Read(reads) => reads,
         };
+        let line = l.model.far_line();
         let read = cx
             .background_executor()
-            .spawn(async move { viewer::read_pin(reads) });
+            .spawn(async move { viewer::read_pin(&line, reads).await });
         cx.spawn(async move |this, cx| {
             let read = read.await;
             this.update(cx, |t, cx| {

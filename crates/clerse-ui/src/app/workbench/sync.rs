@@ -850,6 +850,7 @@ impl Workbench {
             let pictures = self.pictures.clone();
             let kept_talk = self.kept_talk.clone();
             let drawn_files = (self.live_ref()).map(|l| l.model.docked_files.drawn.clone());
+            let far_line = self.live_ref().map(|l| l.model.far_line());
             let stood =
                 (v.win.side.key().filter(|_| !self.windows.contains_key(&id))).is_some_and(|k| {
                     (self.windows.values()).any(|e| e.read(cx).win.side.key() == Some(k))
@@ -864,6 +865,7 @@ impl Workbench {
                         let mut t = ThreadWindow::new(v.win.clone(), on);
                         t.pictures = Some(pictures);
                         t.drawn_files = drawn_files.unwrap_or_default();
+                        t.far_line = far_line.unwrap_or_default();
                         t.tab_row = tab_row;
                         t.talk.kept = kept_talk;
                         if stood {

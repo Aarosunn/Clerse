@@ -1,4 +1,3 @@
-use std::path::PathBuf;
 use std::rc::Weak;
 use std::time::Duration;
 
@@ -14,9 +13,10 @@ use super::*;
 use crate::markdown::Parsed;
 use crate::state::files::Typed;
 use crate::state::unsent::TypedInFile;
+use crate::state::{FileAt, far_files};
 use crate::viewer::docked::Shows;
 use crate::viewer::on_disk::{self, Page, Saved, Stamp};
-use crate::viewer::view_of_win;
+use crate::viewer::{far, view_of_win};
 
 const LOOK_EVERY: Duration = Duration::from_millis(900);
 
@@ -38,7 +38,7 @@ impl Save {
 }
 
 pub(super) struct LiveFile {
-    path: PathBuf,
+    path: FileAt,
     seen: Option<Stamp>,
     not_live: Option<String>,
     save: Save,
@@ -56,7 +56,7 @@ pub(super) struct LiveFile {
 }
 
 impl LiveFile {
-    fn new(path: PathBuf) -> Self {
+    fn new(path: FileAt) -> Self {
         LiveFile {
             path,
             seen: None,
@@ -132,10 +132,10 @@ struct Watch {
 }
 
 impl Watch {
-    fn new(card: gpui::WeakEntity<ThreadWindow>, cx: &mut Context<Self>) -> Self {
+    fn new(card: gpui::WeakEntity<ThreadWindow>, every: Duration, cx: &mut Context<Self>) -> Self {
         let _looks = cx.spawn(async move |_, cx| {
             while card.update(cx, ThreadWindow::look_at_file).is_ok() {
-                cx.background_executor().timer(LOOK_EVERY).await;
+                cx.background_executor().timer(every).await;
             }
         });
         let drawn = Rc::new(());
@@ -161,9 +161,14 @@ impl ThreadWindow {
         let Some(f) = self.file.as_mut().filter(|f| f.looking.is_none()) else {
             return;
         };
-        let (path, seen) = (f.path.clone(), f.seen);
-        let look =
-            (cx.background_executor()).spawn(async move { on_disk::page_if_changed(&path, seen) });
+        let (path, seen) = (f.path.clone(), f.seen.clone());
+        let line = self.far_line.clone();
+        let look = (cx.background_executor()).spawn(async move {
+            match path {
+                FileAt::Here(path) => on_disk::page_if_changed(&path, seen),
+                FileAt::Far(file) => far::page_if_changed(&line, &file, seen).await,
+            }
+        });
         f.looking = Some(cx.spawn(async move |t, cx| {
             let page = look.await;
             t.update(cx, |t, cx| {
@@ -305,7 +310,11 @@ impl ThreadWindow {
         if !self.behind_hub {
             let key = SharedString::from(format!("live-file {}", f.path.display()));
             let card = cx.weak_entity();
-            let watch = window.use_keyed_state(key, cx, |_, cx| Watch::new(card, cx));
+            let every = match f.path {
+                FileAt::Here(_) => LOOK_EVERY,
+                FileAt::Far(_) => far_files::LOOK_EVERY,
+            };
+            let watch = window.use_keyed_state(key, cx, |_, cx| Watch::new(card, every, cx));
             f.drawn = Rc::downgrade(&watch.read(cx).drawn);
         }
         self.lay_page(window);
