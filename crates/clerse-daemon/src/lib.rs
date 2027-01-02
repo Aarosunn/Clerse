@@ -10,6 +10,7 @@ macro_rules! eprintln {
     };
 }
 
+mod bridge;
 mod communication;
 mod control;
 mod data;
@@ -28,7 +29,7 @@ pub mod memory;
 mod program;
 
 use clerse_protocol::{
-    AgentStatus, ErrorCode, Event, EventMsg, NodeId, NodeStatus, ProjectId, RpcError, Work,
+    AgentStatus, ErrorCode, Event, EventMsg, Machine, NodeId, NodeStatus, ProjectId, RpcError, Work,
 };
 use std::collections::HashSet;
 use std::io;
@@ -38,6 +39,7 @@ use std::sync::{Arc, Mutex};
 use tokio::sync::{Notify, broadcast, oneshot};
 use tokio::task::JoinSet;
 
+pub use bridge::connect;
 pub use communication::agent_socket::{RELAY_ARG, relay as relay_agent_tools};
 pub use drivers::process::guard::{GUARD_ARG, guard_with, run as guard};
 pub use drivers::process::scrub_inherited_env as scrub_claude_env;
@@ -45,6 +47,9 @@ pub use drivers::{acp::command::found as find_agy, codex::command::found as find
 pub use features::open_sessions::others_with_session_open;
 pub use features::transcripts::transcripts_dir;
 pub use features::trash::Trash;
+
+/// Not v0.1.0's `clerse.db` (ADR 0027).
+pub const DB_FILE: &str = "canvas.db";
 
 pub type FindBin = Arc<dyn Fn() -> Option<PathBuf> + Send + Sync>;
 
@@ -118,6 +123,8 @@ pub(crate) struct App {
     pub(crate) agent_server: Option<communication::agent_socket::Server>,
     pub(crate) agent_keys: Arc<communication::agent_socket::Keys>,
     pub(crate) window_key: Option<String>,
+    pub(crate) machine: Option<Machine>,
+    pub(crate) apps: communication::socket::Apps,
     pub(crate) at_the_door: Mutex<std::collections::VecDeque<oneshot::Sender<()>>>,
     pub claude_bin: PathBuf,
     pub codex_bin: Option<PathBuf>,
@@ -762,6 +769,8 @@ impl App {
             agent_server: None,
             agent_keys: Default::default(),
             window_key: None,
+            machine: None,
+            apps: Default::default(),
             at_the_door: Default::default(),
             claude_bin: PathBuf::new(),
             codex_bin: None,
@@ -848,6 +857,7 @@ pub async fn start(config: Config) -> io::Result<Handle> {
     let window_key = clerse_protocol::make_key(&key_file).map_err(|e| lock::named(&key_file, e))?;
     let (store, numbers) = open_numbered(&config)?;
     (store.remember_label(&drivers::claude::LABEL)).map_err(io::Error::other)?;
+    let id = store.machine_id().map_err(io::Error::other)?;
     let beside_ours = |ours: &PathBuf| ours.with_file_name(KEEPER);
     let keeper = config.agent_tools.as_ref().map(beside_ours);
     let terminals = features::terminals::Terminals::new(std::path::absolute(&data_dir)?, keeper);
@@ -864,6 +874,7 @@ pub async fn start(config: Config) -> io::Result<Handle> {
         program: program::Program::this(),
         agent_server,
         window_key: Some(window_key),
+        machine: Some(Machine { id }),
         claude_bin: config.claude_bin,
         codex_bin: config.codex_bin,
         find_agy: config.find_agy,

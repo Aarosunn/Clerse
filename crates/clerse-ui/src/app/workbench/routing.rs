@@ -804,6 +804,12 @@ impl Workbench {
         then: impl FnOnce(&mut Live, String) + 'static,
     ) {
         self.flush_note_saves(cx);
+        if let Some(why) = self
+            .live_ref()
+            .and_then(|l| l.model.folders_are_elsewhere())
+        {
+            return self.with_live(window, cx, |l| l.model.notice(why));
+        }
         let picker = self.folder_picker;
         let yazi = cx.background_executor().spawn(async move { picker() });
         cx.spawn_in(window, async move |this, cx| {

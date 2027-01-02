@@ -1,6 +1,7 @@
 //! The socket to the daemon. Which daemon it goes on with: ADR 0027; one that stands still: ADR
 //! 0036.
 
+pub mod remote;
 pub mod updates;
 mod writer;
 
@@ -11,6 +12,7 @@ use clerse_protocol::{
     ViewId, ViewItem, encode,
 };
 use futures::channel::mpsc::{UnboundedReceiver, unbounded};
+use rustix::process::{Pid, Signal};
 use std::collections::{HashMap, HashSet};
 use std::fs::{DirBuilder, File, OpenOptions};
 use std::io::{BufRead, BufReader, Write};
@@ -52,7 +54,9 @@ pub struct Conn {
     next_id: u64,
     pending: HashMap<u64, Call>,
     lists: Lists,
-    socket: PathBuf,
+    socket: Option<PathBuf>,
+    line: Option<remote::Line>,
+    pub met: Option<remote::Met>,
     pub told: updates::Told,
 }
 
@@ -100,12 +104,15 @@ impl Conn {
         all
     }
 
-    pub fn socket(&self) -> &Path {
-        &self.socket
+    pub fn socket(&self) -> Option<&Path> {
+        self.socket.as_deref()
     }
 
     pub fn finish(&self, patience: Duration) {
         self.writer.finish(patience);
+        if let Some(line) = &self.line {
+            line.end();
+        }
     }
 
     pub fn unanswered(&self) -> impl Iterator<Item = (u64, &Call)> {
@@ -117,7 +124,7 @@ impl Conn {
     }
 }
 
-pub(crate) type Connection = (Conn, UnboundedReceiver<Incoming>);
+pub type Connection = (Conn, UnboundedReceiver<Incoming>);
 
 const START_WAIT: Duration = Duration::from_secs(3);
 const OTHER_WAIT: Duration = Duration::from_millis(300);
@@ -434,13 +441,14 @@ pub fn store_text_on_its_own_connection(
 }
 
 struct Link {
-    socket: PathBuf,
+    socket: Option<PathBuf>,
     key: Result<String, String>,
     reader: BufReader<UnixStream>,
     writer: UnixStream,
     next_id: u64,
     put_aside: Option<String>,
     started_at: i64,
+    line: Option<remote::Line>,
     told: updates::Told,
 }
 
@@ -451,13 +459,14 @@ impl Link {
         let path = clerse_protocol::key_path(socket);
         let key = clerse_protocol::read_key(&path).map_err(|e| format!("{}: {e}", path.display()));
         Ok(Link {
-            socket: socket.into(),
+            socket: Some(socket.into()),
             key,
             reader: BufReader::new(writer.try_clone()?),
             writer,
             next_id: first_id(),
             put_aside: None,
             started_at: 0,
+            line: None,
             told: Default::default(),
         })
     }
@@ -574,6 +583,8 @@ impl Link {
             pending: HashMap::new(),
             lists,
             socket: self.socket,
+            line: self.line,
+            met: None,
             told: self.told,
         };
         Ok((conn, rx))
@@ -684,26 +695,37 @@ fn spawn_daemon(log: &Path, note: &Path) -> Result<Child, String> {
 }
 
 fn in_own_session(command: &mut Command) -> &mut Command {
-    // SAFETY: after the fork only one system call, `setsid`, which signal-safety(7) allows.
-    unsafe {
-        command.pre_exec(|| {
-            rustix::process::setsid()?;
-            Ok(())
-        })
-    }
+    session_of_its_own(command, None)
+}
+
+fn session_of_its_own(command: &mut Command, ends_with: Option<Pid>) -> &mut Command {
+    use rustix::process::{getppid, setsid};
+    let in_the_child = move || {
+        setsid()?;
+        let Some(us) = ends_with else { return Ok(()) };
+        #[cfg(target_os = "linux")]
+        rustix::process::set_parent_process_death_signal(Some(Signal::TERM))?;
+        match getppid() == Some(us) {
+            true => Ok(()),
+            false => Err(std::io::ErrorKind::BrokenPipe.into()),
+        }
+    };
+    // SAFETY: after the fork only system calls, which signal-safety(7) allows, and no allocation.
+    unsafe { command.pre_exec(in_the_child) }
 }
 
 #[cfg(any(test, feature = "test-support"))]
 pub fn pair() -> (Connection, UnixStream) {
     let (mine, daemon) = UnixStream::pair().unwrap();
     let link = Link {
-        socket: PathBuf::new(),
+        socket: None,
         key: Err(String::new()),
         reader: BufReader::new(mine.try_clone().unwrap()),
         writer: mine,
         next_id: 0,
         put_aside: None,
         started_at: 0,
+        line: None,
         told: Default::default(),
     };
     (link.run().unwrap(), daemon)

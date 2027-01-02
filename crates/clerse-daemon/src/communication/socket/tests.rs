@@ -5,6 +5,7 @@ use clerse_protocol::EndReason;
 use std::time::Duration;
 
 mod inbox;
+mod newer;
 mod slow;
 
 #[test]
