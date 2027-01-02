@@ -239,12 +239,31 @@ impl Model {
         self.change_prefs(|prefs| prefs.closed_said = true);
     }
 
-    fn change_prefs(&mut self, change: impl FnOnce(&mut crate::app::prefs::UiPrefs)) {
+    pub fn saved_dock_pick(&self) -> HashMap<NodeId, NodeId> {
+        (self.prefs.as_ref()).map_or_default(|(_, saved)| saved.dock_pick.clone())
+    }
+
+    pub fn save_dock_pick(&mut self, shown: &HashMap<NodeId, NodeId>) {
+        let Some((_, saved)) = self.prefs.as_ref().filter(|(_, p)| p.dock_pick != *shown) else {
+            return;
+        };
+        let was = saved.dock_pick.clone();
+        self.change_prefs(|prefs| {
+            (prefs.dock_pick).retain(|on, _| shown.contains_key(on) || !was.contains_key(on));
+            let turned = shown.iter().filter(|(on, head)| was.get(on) != Some(head));
+            prefs.dock_pick.extend(turned);
+        });
+    }
+
+    fn change_prefs(&mut self, change: impl Fn(&mut crate::app::prefs::UiPrefs)) {
         if let Some((path, saved)) = &mut self.prefs {
             let mut now = saved.clone();
             change(&mut now);
             if now != *saved {
-                now.save(path);
+                let of_all_apps = crate::app::prefs::UiPrefs::read(path);
+                let mut of_all_apps = of_all_apps.unwrap_or_else(|| saved.clone());
+                change(&mut of_all_apps);
+                of_all_apps.save(path);
                 *saved = now;
             }
         }
