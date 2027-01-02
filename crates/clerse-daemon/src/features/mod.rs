@@ -15,6 +15,7 @@ pub(crate) mod commands;
 pub(crate) mod context;
 pub(crate) mod copies;
 pub(crate) mod describe;
+pub(crate) mod far;
 pub(crate) mod figures;
 pub(crate) mod files;
 pub(crate) mod folder;

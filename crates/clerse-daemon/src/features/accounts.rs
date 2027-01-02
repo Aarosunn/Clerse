@@ -209,13 +209,24 @@ fn named_folder(a: &AccountRow) -> Option<PathBuf> {
     if let Some(dir) = &a.config_dir {
         return Some(dir.into());
     }
-    let default = match a.driver {
+    default_folder(a.driver)
+}
+
+fn default_folder(driver: Driver) -> Option<PathBuf> {
+    let default = match driver {
         Driver::Claude => ".claude",
         Driver::Codex => ".codex",
         Driver::Antigravity => ".gemini",
         Driver::Unknown => return None,
     };
     Some(directories::BaseDirs::new()?.home_dir().join(default))
+}
+
+pub(crate) fn login_folders(app: &App) -> Result<Vec<PathBuf>, RpcError> {
+    let accounts = app.store.accounts().map_err(internal)?;
+    let defaults = [Driver::Claude, Driver::Codex, Driver::Antigravity].map(default_folder);
+    let named = accounts.iter().filter_map(named_folder);
+    Ok(named.chain(defaults.into_iter().flatten()).collect())
 }
 
 fn check(app: &App, mut a: AccountRow) -> Result<AccountRow, RpcError> {
