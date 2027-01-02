@@ -1240,32 +1240,32 @@ fn an_open_terminal_keeps_an_heir_and_a_closed_one_does_not() {
         AnotherSection,
         NoPlace,
     }
-    let a_view_of_the_same_number = |id| json!(id);
-    let a_terminal = |id| json!({"terminal": id});
-    let cases: [(&str, bool, Of, fn(i64) -> Value, Leaves); 5] = [
-        ("open", false, Of::ItsSection, a_terminal, Leaves::Heir),
-        ("closed", true, Of::ItsSection, a_terminal, Leaves::Nothing),
+    let a_terminal = json!({"terminal": 1});
+    let a_view_of_its_number = json!(1);
+    for (case, is_closed, place, card, leaves) in [
+        ("open", false, Of::ItsSection, &a_terminal, Leaves::Heir),
+        ("closed", true, Of::ItsSection, &a_terminal, Leaves::Nothing),
         (
             "another chat's",
             false,
             Of::AnotherSection,
-            a_terminal,
+            &a_terminal,
             Leaves::Nothing,
         ),
-        ("free", false, Of::NoPlace, a_terminal, Leaves::Nothing),
+        ("free", false, Of::NoPlace, &a_terminal, Leaves::Nothing),
         (
             "a View",
             false,
             Of::ItsSection,
-            a_view_of_the_same_number,
+            &a_view_of_its_number,
             Leaves::Nothing,
         ),
-    ];
-    for (case, is_closed, place, card, leaves) in cases {
+    ] {
         let w = world();
         let chat = add(&w.s, w.p, None, Role::User, json!({"text": "alone"}));
         let shell = ShellName("1".into());
         let terminal = w.s.add_terminal(w.p, "/p", &shell).unwrap();
+        assert_eq!(terminal.id, 1);
         if is_closed {
             w.s.close_terminal(&shell).unwrap();
         }
@@ -1275,7 +1275,7 @@ fn an_open_terminal_keeps_an_heir_and_a_closed_one_does_not() {
                 json!({"root": root, "x": 1.0, "y": 2.0, "w": 3.0, "h": 4.0, "chat_w": 5.0,
                     "windows": [{"id": 1, "number": 1, "cards": cards}]})
             };
-            let cards = |is_here: bool| is_here.then(|| card(terminal.id)).into_iter().collect();
+            let cards = |is_here: bool| is_here.then(|| card.clone()).into_iter().collect();
             let its = section(root, cards(matches!(place, Of::ItsSection)));
             let others = section(other, cards(matches!(place, Of::AnotherSection)));
             from_json(json!({"sections": [its, others]}))
