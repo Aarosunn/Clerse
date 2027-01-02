@@ -137,7 +137,7 @@ Once the user presses "Send to chat", the text is part of an unsent message: it 
 | The keeper crashes | end: the system closes their terminals. What ignores SIGHUP goes on without one | the card stays: "This shell is gone: the process that kept it, or the computer, stopped." A click starts a new one in the same folder **[C]** |
 | The computer restarts | are gone, with their text | the cards in their places, empty, with the same words and the same click **[C]**. Nothing starts by itself |
 | The user logs out | as the system decides: it may end all that belongs to the login, as with tmux | then as after a restart |
-| The keeper does not answer | are not touched | "Clerse can't reach this terminal right now." The daemon tries again with each call of a window, and a late answer counts as soon as it comes |
+| The keeper does not answer | are not touched | "Clerse can't reach this terminal right now." The daemon tries again with each call of a window and every 5 s, and a late answer counts as soon as it comes |
 
 ## Old and new meet
 
@@ -172,6 +172,8 @@ The formats are in `clerse-protocol` and `PROTOCOL.md`. The protocol number is 6
 |---|---|---|
 | `terminal_updated` | `terminal` | opened, renamed, a new shell; its state, size or `busy` changed |
 | `terminal_closed` | `project_id, terminal_id` | the card is closed |
+
+They go to every window of that canvas. One task of the daemon sends them all, by comparing how each card is now with what it told last: a call about a card, and news from the keeper, only make it look **[C]**. So a change is told once, and no older state comes after a newer one. An answer that showed something else than was told last makes it tell that card anew. While a card is `away` it looks every 5 s **[C]**, because a keeper that answers again tells nobody of it.
 
 Neither goes into the event log **[C]**: what counts is in the table, and `busy` would write down when somebody ran something. So `App::emit` leaves both out, as it does text deltas.
 
@@ -228,9 +230,10 @@ Nothing is readable by itself, because somebody may type a password. An agent ne
 | The table `terminals` (`migrations/0018_terminals.sql`, `data/store/terminals.rs` in `crates/clerse-daemon`) | built |
 | The formats of all calls, between app and daemon and between daemon and keeper (`records/terminals.rs`, `messages.rs` and `keeper.rs` in `clerse-protocol`) | built |
 | What is behind these calls, and the daemon's side of the keeper (`features/terminals.rs`; `keeper.rs`, `shell.rs` and `watch.rs` beside it in `terminals/`) | built |
-| The two events. Each change of a card already passes one function, `tell` in `features/terminals.rs`; it only tells the daemon that it worked, after which memory is given back | the format is built and the app reads them; nothing sends one yet |
+| The two events (`take_news` in `features/terminals/watch.rs`) | built: the daemon sends them and the app reads them, but does nothing with them yet |
+| Keeper and daemon together, with the real programs (`tests/with_daemon.rs` in `crates/clerse-shells`) | tested, on Linux |
 | Terminals in the canvas layout, free ones too, checked by the daemon and kept by the app (`records/canvas.rs` in `clerse-protocol`) | built; nothing of them is drawn |
-| `/wipe` with `keep_window` `false` counts them as cards | designed, not ordered |
+| `/wipe` with `keep_window` `false` counts an open one as a card, so an empty chat stays with it (`data/store/wipe/with_window.rs`) | built |
 | The daemon and the app switch off their core dumps | designed; the job `terminal-no-dumps` builds it, with our scripts that read `/proc` |
 | The app starts the daemon in a session of its own | built |
 | The package installs `clerse-shells` beside the daemon (`dev/packaging/PKGBUILD`) | built |

@@ -5,7 +5,8 @@ use super::super::{
 use super::*;
 use clerse_protocol::{
     Agent, CanvasChat, CanvasLayout, Driver, ItemState, Node, PermissionMode, PlanTask, ProjectId,
-    Shell, ToolCall, TurnOptions, View, ViewKind, ViewPlace, ViewState, When, Writer, WrittenBy,
+    Shell, ShellName, ToolCall, TurnOptions, View, ViewKind, ViewPlace, ViewState, When, Writer,
+    WrittenBy,
 };
 use proptest::prelude::*;
 use rusqlite::types::Value as Sql;
@@ -1229,6 +1230,67 @@ fn the_section_of_a_chat_that_waits_takes_no_room_from_a_full_layout() {
         let stored: CanvasLayout = from_json(w.stored_layout());
         assert_eq!(stored.sections.len(), MAX_SECTIONS);
         assert_eq!(stored.sections.iter().any(|s| s.root == chat), comes_back);
+    }
+}
+
+#[test]
+fn an_open_terminal_keeps_an_heir_and_a_closed_one_does_not() {
+    enum Of {
+        ItsSection,
+        AnotherSection,
+        NoPlace,
+    }
+    let a_terminal = json!({"terminal": 1});
+    let a_view_of_its_number = json!(1);
+    for (case, is_closed, place, card, leaves) in [
+        ("open", false, Of::ItsSection, &a_terminal, Leaves::Heir),
+        ("closed", true, Of::ItsSection, &a_terminal, Leaves::Nothing),
+        (
+            "another chat's",
+            false,
+            Of::AnotherSection,
+            &a_terminal,
+            Leaves::Nothing,
+        ),
+        ("free", false, Of::NoPlace, &a_terminal, Leaves::Nothing),
+        (
+            "a View",
+            false,
+            Of::ItsSection,
+            &a_view_of_its_number,
+            Leaves::Nothing,
+        ),
+    ] {
+        let w = world();
+        let chat = add(&w.s, w.p, None, Role::User, json!({"text": "alone"}));
+        let shell = ShellName("1".into());
+        let terminal = w.s.add_terminal(w.p, "/p", &shell).unwrap();
+        assert_eq!(terminal.id, 1);
+        if is_closed {
+            w.s.close_terminal(&shell).unwrap();
+        }
+        let before = w.s.terminal(terminal.id).unwrap();
+        let layout = |root: NodeId, other: NodeId| -> CanvasLayout {
+            let section = |root, cards: Vec<Value>| {
+                json!({"root": root, "x": 1.0, "y": 2.0, "w": 3.0, "h": 4.0, "chat_w": 5.0,
+                    "windows": [{"id": 1, "number": 1, "cards": cards}]})
+            };
+            let cards = |is_here: bool| is_here.then(|| card.clone()).into_iter().collect();
+            let its = section(root, cards(matches!(place, Of::ItsSection)));
+            let others = section(other, cards(matches!(place, Of::AnotherSection)));
+            from_json(json!({"sections": [its, others]}))
+        };
+        w.s.set_canvas_layout(w.p, layout(chat, w.second)).unwrap();
+        let wipe = w.s.wipe_with_window(chat, AT).unwrap().unwrap().wipe;
+        assert_eq!(wipe.leaves, leaves, "{case}");
+        assert_eq!(w.s.terminal(terminal.id).unwrap(), before, "{case}");
+        if leaves == Leaves::Heir {
+            let its = w.s.canvas_layout(w.p).unwrap();
+            assert_eq!(its, Some(layout(wipe.heir, w.second)), "{case}");
+        }
+        assert_eq!(w.undo(&wipe), Ok(chat), "{case}");
+        let back = w.s.canvas_layout(w.p).unwrap();
+        assert_eq!(back, Some(layout(chat, w.second)), "{case}");
     }
 }
 
