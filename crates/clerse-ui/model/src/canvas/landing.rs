@@ -2,7 +2,7 @@
 //! the same [`preview`], so they cannot differ.
 
 use clerse_protocol::{
-    SectionLayout, SectionTile, SplitDir, TileSide, TileTree, ViewId, ViewsWindowId,
+    Card, SectionLayout, SectionTile, SplitDir, TileSide, TileTree, ViewsWindowId,
 };
 
 use crate::canvas::scene::Rect;
@@ -14,20 +14,20 @@ use clerse_theme::tokens::VIEWS_WIN_TAB_KEEP;
 const NEAR: f32 = 160.;
 const RIM: f32 = 0.2;
 
-pub const NEW_CARD: ViewId = 0;
+pub const NEW_CARD: Card = Card::View(0);
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum Held {
     Tile(SectionTile),
     Tab(ViewsWindowId),
-    Card(ViewId),
+    Card(Card),
 }
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum Target {
     Beside(SectionTile, TileSide),
     Stack(ViewsWindowId),
-    CardBeside(ViewsWindowId, ViewId, TileSide),
+    CardBeside(ViewsWindowId, Card, TileSide),
     Window(ViewsWindowId),
     NewWindow,
     Symbol(ViewsWindowId),
@@ -50,12 +50,30 @@ pub fn target(d: &Drawn, now: &Solved, held: Held, row: Row, at: (f32, f32)) -> 
     }
 }
 
+pub fn fits(s: &SectionLayout, held: Held, on: ViewsWindowId) -> bool {
+    let kind = |w| windows::find(s, w).map(windows::kind);
+    match held {
+        Held::Card(c) => kind(on) == Some(c.kind()),
+        Held::Tab(w) | Held::Tile(SectionTile::Views(w)) => kind(on) == kind(w),
+        Held::Tile(_) => false,
+    }
+}
+
 pub fn preview(
     d: &Drawn,
     held: Held,
     target: Target,
     row: Row,
 ) -> Option<(SectionLayout, Option<Rect>)> {
+    let into = match target {
+        Target::Stack(w) | Target::CardBeside(w, ..) | Target::Window(w) | Target::Symbol(w) => {
+            Some(w)
+        }
+        Target::Beside(..) | Target::NewWindow | Target::Row(_) => None,
+    };
+    if into.is_some_and(|w| !fits(&d.layout, held, w)) {
+        return None;
+    }
     let mut s = d.layout.clone();
     let mut open = d.open.clone();
     match (held, target) {
@@ -173,7 +191,7 @@ fn tile_target(d: &Drawn, now: &Solved, t: SectionTile, at: (f32, f32)) -> Optio
         && let Some(on) = stack_under(now, at)
         && on != w
     {
-        return Some(Target::Stack(on));
+        return fits(&d.layout, Held::Tile(t), on).then_some(Target::Stack(on));
     }
     let new = !section::has(&d.layout, t);
     let near = new && !now.all().any(|(_, r)| r.contains(at)) && near(now.frame, at);
@@ -212,7 +230,8 @@ fn tab_target(
         return row_index(tabs, w, at.0).map(Target::Row);
     }
     if let Some(on) = stack_under(now, at) {
-        return (on != top).then_some(Target::Stack(on));
+        let may = on != top && fits(&d.layout, Held::Tab(w), on);
+        return may.then_some(Target::Stack(on));
     }
     drop_side(now.all(), at, false).map(beside)
 }
@@ -240,7 +259,7 @@ pub fn tab_back(s: &SectionLayout, id: ViewsWindowId, home: &Home, open: &Open) 
 pub fn left_stack(
     layout: SectionLayout,
     from: ViewsWindowId,
-    v: ViewId,
+    v: Card,
     home: &Home,
     open: &Open,
 ) -> SectionLayout {
@@ -268,11 +287,12 @@ fn symbol(d: &Drawn, id: ViewsWindowId) -> Option<Rect> {
     symbol_rects(d).find(|(w, _)| *w == id).map(|(_, r)| r)
 }
 
-fn card_target(d: &Drawn, now: &Solved, v: ViewId, at: (f32, f32)) -> Option<Target> {
+fn card_target(d: &Drawn, now: &Solved, v: Card, at: (f32, f32)) -> Option<Target> {
     let tiled = d.open.views.contains(&v);
     let own = |id| tiled && windows::find(&d.layout, id).is_some_and(|w| w.cards.contains(&v));
+    let may = |id| fits(&d.layout, Held::Card(v), id);
     if let Some((id, _)) = symbol_rects(d).find(|(id, r)| r.contains(at) && !own(*id)) {
-        return Some(Target::Symbol(id));
+        return may(id).then_some(Target::Symbol(id));
     }
     let over = now
         .cards
@@ -280,8 +300,12 @@ fn card_target(d: &Drawn, now: &Solved, v: ViewId, at: (f32, f32)) -> Option<Tar
         .find(|(id, _)| (now.tile(SectionTile::Views(*id))).is_some_and(|r| r.contains(at)));
     let Some((id, cards)) = over else {
         let here = now.frame.contains(at) || v == NEW_CARD && near(now.frame, at);
-        return (now.cards.is_empty() && here).then_some(Target::NewWindow);
+        let none_of_its_kind = !now.cards.iter().any(|(id, _)| may(*id));
+        return (none_of_its_kind && here).then_some(Target::NewWindow);
     };
+    if !may(*id) {
+        return None;
+    }
     let own = cards.rect(v).is_some();
     let others = || cards.cards.iter().copied().filter(|(k, _)| *k != v);
     if others().next().is_none() {
@@ -361,7 +385,7 @@ fn stack_on(
     windows::touch(s, w);
 }
 
-fn take_card(s: &mut SectionLayout, v: ViewId, keep: Option<ViewsWindowId>) {
+fn take_card(s: &mut SectionLayout, v: Card, keep: Option<ViewsWindowId>) {
     for w in &mut s.windows {
         w.tree = (w.tree.take()).and_then(|n| split_tree::remove(n, v).0);
         w.away.retain(|a| a.tile != v);
@@ -371,7 +395,7 @@ fn take_card(s: &mut SectionLayout, v: ViewId, keep: Option<ViewsWindowId>) {
     }
 }
 
-pub fn without(d: &Drawn, s: &SectionLayout, v: ViewId) -> SectionLayout {
+pub fn without(d: &Drawn, s: &SectionLayout, v: Card) -> SectionLayout {
     let (mut s, mut open) = (s.clone(), d.open.clone());
     let had = s.tree.is_some();
     open.views.retain(|o| *o != v);
@@ -380,7 +404,7 @@ pub fn without(d: &Drawn, s: &SectionLayout, v: ViewId) -> SectionLayout {
     settle_from(s, had, &d.home, &open)
 }
 
-fn place_card(s: &mut SectionLayout, open: &Open, v: ViewId, target: Target) -> Option<()> {
+fn place_card(s: &mut SectionLayout, open: &Open, v: Card, target: Target) -> Option<()> {
     let id = match target {
         Target::CardBeside(id, ..) | Target::Window(id) | Target::Symbol(id) => id,
         Target::NewWindow => windows::make(s),

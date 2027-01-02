@@ -1,4 +1,4 @@
-use clerse_protocol::{AwayTile, SplitDir, TileSide, TileTree, ViewId, ViewsWindow};
+use clerse_protocol::{AwayTile, Card, SplitDir, TileSide, TileTree, ViewsWindow};
 
 use crate::canvas::scene::Rect;
 use crate::canvas::split_tree::{self, Area, Mins};
@@ -6,7 +6,7 @@ use crate::canvas::split_tree::{self, Area, Mins};
 pub const MIN_W: f32 = 170.;
 pub const MIN_H: f32 = 120.;
 pub const GAP: f32 = 8.;
-const CARDS: Mins<ViewId> = Mins {
+const CARDS: Mins<Card> = Mins {
     w: |_| MIN_W as f64,
     h: |_| MIN_H as f64,
     gap: GAP as f64,
@@ -22,12 +22,12 @@ pub struct Gutter {
 
 #[derive(Debug, Clone, Default, PartialEq)]
 pub struct CardLayout {
-    pub cards: Vec<(ViewId, Rect)>,
+    pub cards: Vec<(Card, Rect)>,
     pub gutters: Vec<Gutter>,
 }
 
 impl CardLayout {
-    pub fn rect(&self, id: ViewId) -> Option<Rect> {
+    pub fn rect(&self, id: Card) -> Option<Rect> {
         self.cards.iter().find(|(c, _)| *c == id).map(|(_, r)| *r)
     }
 }
@@ -36,8 +36,8 @@ const AWAY_KEPT: usize = 64;
 
 #[derive(Debug, Default, Clone, PartialEq)]
 pub struct CardTree {
-    pub tree: Option<TileTree<ViewId>>,
-    pub away: Vec<AwayTile<ViewId>>,
+    pub tree: Option<TileTree<Card>>,
+    pub away: Vec<AwayTile<Card>>,
 }
 
 impl CardTree {
@@ -74,14 +74,14 @@ impl CardTree {
         }
     }
 
-    fn ids(&self) -> Vec<ViewId> {
+    fn ids(&self) -> Vec<Card> {
         (self.tree.iter())
             .flat_map(|t| t.leaves())
             .copied()
             .collect()
     }
 
-    pub fn settle(&mut self, open: &[ViewId], window: Rect) {
+    pub fn settle(&mut self, open: &[Card], window: Rect) {
         for id in self.ids().into_iter().filter(|id| !open.contains(id)) {
             self.forget(id);
         }
@@ -97,7 +97,7 @@ impl CardTree {
         self.away.drain(..old);
     }
 
-    fn forget(&mut self, id: ViewId) {
+    fn forget(&mut self, id: Card) {
         let Some(t) = self.tree.take() else {
             return;
         };
@@ -107,7 +107,7 @@ impl CardTree {
         self.away.extend(away);
     }
 
-    fn recall(&mut self, id: ViewId) -> bool {
+    fn recall(&mut self, id: Card) -> bool {
         let Some(i) = self.away.iter().position(|a| a.tile == id) else {
             return false;
         };
@@ -117,13 +117,13 @@ impl CardTree {
             .is_some_and(|t| split_tree::recall(t, &m))
     }
 
-    fn join(&mut self, id: ViewId, window: Rect) {
+    fn join(&mut self, id: Card, window: Rect) {
         let Some(t) = self.tree.take() else {
             self.tree = Some(TileTree::Leaf(id));
             return;
         };
         let laid = split_tree::lay(&t, area(window), &CARDS);
-        let mut best: Option<(ViewId, Area)> = None;
+        let mut best: Option<(Card, Area)> = None;
         for &(k, a) in &laid.tiles {
             if best.is_none_or(|(_, b)| a.w * a.h > b.w * b.h + 1.) {
                 best = Some((k, a));

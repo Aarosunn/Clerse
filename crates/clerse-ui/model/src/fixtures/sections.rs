@@ -1,8 +1,8 @@
 use super::*;
 use clerse_protocol::{
-    Allow, Call, CanvasLayout, Event, FileChange, FilePatch, NodeId, PatchHunk, PermissionRequest,
-    PlanTask, RpcError, SectionLayout, SectionTile, TaskStatus, TileSide, ToolCall, View,
-    ViewsWindow,
+    Allow, Call, CanvasLayout, Card, Event, FileChange, FilePatch, NodeId, PatchHunk,
+    PermissionRequest, PlanTask, RpcError, SectionLayout, SectionTile, TaskStatus, TileSide,
+    ToolCall, View, ViewsWindow,
 };
 use serde_json::json;
 
@@ -540,7 +540,7 @@ pub(crate) fn card_abroad() -> (crate::state::Model, crate::derive::UiState) {
     to.windows = vec![ViewsWindow {
         id: 1,
         number: 1,
-        cards: vec![1, 2, 3],
+        cards: [1, 2, 3].map(Card::View).to_vec(),
         ..Default::default()
     }];
     let saved = CanvasLayout {

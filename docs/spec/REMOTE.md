@@ -99,7 +99,7 @@ Words: **far** is the other machine, **here** the one with the window. A **place
 | `lean?: bool` | echo of the param `lean` (§6): this connection leaves pictures out. Only with `files` |
 
     {"id":51,"method":"daemon.version","params":{"key":"clerse-key-…","client":"5f0c…e1","lean":true}}
-    {"id":51,"result":{"version":"0.2.7","protocol":5,"started_at":1798900000000,"pid":4711,"turns":1,
+    {"id":51,"result":{"version":"0.2.7","protocol":6,"started_at":1798900000000,"pid":4711,"turns":1,
       "can":["numbers","once"],
       "machine":{"id":"9b1d…07"},"at":{"run":"c41a…9e","n":88120},"now":1798900012345}}
 
@@ -179,7 +179,7 @@ Rows of things that are gone are dropped after 30 days **[C]**, and the floor go
 
 **Whose row.** `project_id` is 0 for `project:`, `project_activity:`, `usage:`, `chat_wiped:` and the rows that are a name alone; for all others it is the canvas of the thing, also when the event of today goes to every connection (`emit_to_all`: `canvas_chats_updated`, `chat_inbox_updated`, `saved_prompts_updated`, and `agent_updated` at times, `features/spawned.rs`). Else this is lost: a client hears such an event of a canvas that it has not open, drops it because it lacks the chat, and moves its `common` past it. With the row at the canvas, catching up with that canvas brings it.
 
-**Not sent afterwards:** `control_request` and `permission_deadline` (in `permissions`), `copies_updated`, `error` without a node. Changes without an event today (`canvas.set`, `settings.set`) have none here either, and some lists across all canvases have no event for all that ends in them. So after each connection the app still reads `settings.get`, `canvas.get` of the open canvas, `agent.waiting`, `message.waiting`, `wipe.list` and, once a daemon names `terminals`, `terminal.list`; `copy.list` when it shows copies, and `shell.running` when Settings shows them. They are small, and nothing waits for them.
+**Not sent afterwards:** `control_request` and `permission_deadline` (in `permissions`), `copies_updated`, `terminal_updated` and `terminal_closed` (in `terminal.list`, which the app reads after each connection), `error` without a node. Changes without an event today (`canvas.set`, `settings.set`) have none here either, and some lists across all canvases have no event for all that ends in them. So after each connection the app still reads `settings.get`, `canvas.get` of the open canvas, `agent.waiting`, `message.waiting`, `wipe.list` and, once a daemon names `terminals`, `terminal.list`; `copy.list` when it shows copies, and `shell.running` when Settings shows them. They are small, and nothing waits for them.
 
 **/wipe and deleting.** No row holds a word. What was wiped or erased is no longer there to be sent, and its rows say `node_deleted`.
 
