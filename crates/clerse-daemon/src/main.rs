@@ -1,7 +1,10 @@
 use clerse_daemon::{Config, DB_FILE, GUARD_ARG, RELAY_ARG, eprintln, run};
 use clerse_protocol::{BRIDGE_ARG, FORCE_ARG, INSTALL_ARG};
+use clerse_sprig::{TextHalf, switched_off};
 use std::path::PathBuf;
 use std::process::ExitCode;
+
+const BUNDLED_SPRIGS: [TextHalf; 0] = [];
 
 fn main() -> ExitCode {
     clerse_daemon::log::panics_without_words();
@@ -10,12 +13,17 @@ fn main() -> ExitCode {
     }
     match std::env::args_os().nth(1) {
         Some(arg) if arg == GUARD_ARG => clerse_daemon::guard(),
-        Some(arg) if arg == BRIDGE_ARG => clerse_daemon::connect(),
+        Some(arg) if arg == BRIDGE_ARG => {
+            clerse_daemon::memory::stay_off_the_disk();
+            clerse_daemon::connect()
+        }
         #[cfg(target_os = "linux")]
         Some(arg) if arg == INSTALL_ARG => {
+            clerse_daemon::memory::stay_off_the_disk();
             clerse_daemon::install(std::env::args_os().nth(2).is_some_and(|a| a == FORCE_ARG))
         }
         None => {
+            clerse_daemon::memory::stay_off_the_disk();
             clerse_daemon::memory::keep_little();
             daemon()
         }
@@ -58,9 +66,12 @@ async fn daemon() -> ExitCode {
     if let Some(program) = &program {
         clerse_daemon::guard_with(program.clone());
     }
+    let data_dir = clerse_protocol::data_dir();
+    let off = switched_off(&data_dir, |why| eprintln!("clerse-daemon: {why}"));
+    clerse_sprig::start(BUNDLED_SPRIGS, &off);
     let config = Config {
         socket: clerse_protocol::socket_path(),
-        db_path: clerse_protocol::data_dir().join(DB_FILE),
+        db_path: data_dir.join(DB_FILE),
         clerse_home: clerse_protocol::clerse_home(),
         claude_bin: std::env::var_os("CLERSE_CLAUDE_BIN")
             .map_or_else(|| "claude".into(), PathBuf::from),

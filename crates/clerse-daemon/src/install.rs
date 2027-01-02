@@ -131,7 +131,7 @@ impl Place {
         match lock.try_lock() {
             Ok(()) => {}
             Err(TryLockError::WouldBlock) => {
-                tell.doing("Another laptop is installing Clerse there");
+                tell.doing("Clerse is being installed there already");
                 lock.lock().map_err(&no)?;
             }
             Err(TryLockError::Error(e)) => return Err(no(e)),
@@ -214,6 +214,11 @@ impl Place {
             let socket = socket_in(data);
             Some(Old { program, socket })
         });
+        if running.is_some() && old.is_none() {
+            let why = "Clerse can't tell which program runs there, so it could not bring it back. \
+                       End clerse-daemon there by hand, then try again.";
+            return Err(why.to_owned().into());
+        }
         let schema = trial::schema(&db);
         if let Some(daemon) = running {
             tell.doing("Ending the old version");

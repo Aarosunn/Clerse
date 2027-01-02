@@ -338,7 +338,8 @@ fn a_newer_daemon_there_is_left_alone() {
     let mut window = installed(&laptop, &far, &of_release("9.9.9"));
     let (release, pid) = answers(&mut window);
     assert_eq!(release, "9.9.9");
-    let before = in_root(&far);
+    let current = || on(&far, "readlink .local/lib/clerse/current");
+    let before = current();
     let programs = shipped(None);
     let mut finder = to(&laptop, &far, &programs);
     Window::of(finder.find());
@@ -359,10 +360,7 @@ fn a_newer_daemon_there_is_left_alone() {
         assert!(matches!(end, End::Newer));
         assert_eq!(runs_there(&laptop, &far), ("9.9.9".into(), pid));
     }
-    assert_eq!(
-        on(&far, "readlink .local/lib/clerse/current").trim(),
-        before[0]
-    );
+    assert_eq!(current(), before);
 }
 
 const LOOKED: &str = "echo 'clerse_system Linux x86_64'; echo 'clerse_glibc glibc 9.9'; \

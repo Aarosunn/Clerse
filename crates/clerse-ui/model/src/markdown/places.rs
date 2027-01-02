@@ -2,6 +2,7 @@ use super::addresses::{InCode, events_with_address_marks, hide_address_marks};
 use super::containers::{Container, marks_len};
 use super::{Block, Builder, Head, Inline, Place, fence_len, head_of_file, options};
 use crate::terminal_text::each_shown;
+use clerse_theme::sprig::Piece;
 use pulldown_cmark::{Event, Parser, Tag, TagEnd};
 use std::ops::Range;
 
@@ -14,7 +15,9 @@ pub fn texts(blocks: &[Block]) -> Vec<Vec<&str>> {
                     out.push(runs(v));
                 }
                 Block::List { items, .. } => items.iter().for_each(|i| walk(&i.blocks, out)),
-                Block::CodeBlock { text, .. } | Block::Formula(text) => out.push(vec![text]),
+                Block::CodeBlock { text, .. }
+                | Block::Formula(text)
+                | Block::Sprig(Piece { source: text, .. }) => out.push(vec![text]),
                 Block::Quote(inner) => walk(inner, out),
                 Block::Table(t) => {
                     out.extend(t.header.iter().chain(t.rows.iter().flatten()).map(runs));

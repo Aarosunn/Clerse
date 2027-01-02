@@ -205,7 +205,7 @@ class Soak:
             status = dict(line.split(":", 1) for line in Path(f"/proc/{pid}/status").read_text().splitlines())
             row[f"{who}_kb"] = int(status["RssAnon"].split()[0])
             row[f"{who}_threads"] = int(status["Threads"])
-            row[f"{who}_files"] = len(os.listdir(f"/proc/{pid}/fd"))
+            row[f"{who}_files"] = open_files(pid)
             row[f"{who}_cpu_ms"] = cpu_ticks(pid) * 1000 // CLK
         me = str(self.pids["daemon"])
         row["daemon_children"] = 0
@@ -325,6 +325,13 @@ class Soak:
         (self.out / name).write_text("\n".join(out) + "\n")
         print("\n".join(out))
         return bad
+
+
+def open_files(pid):
+    count = os.stat(f"/proc/{pid}/fd").st_size
+    if not count:
+        sys.exit("soak: the system does not say how many files a process has open: that takes Linux 6.2")
+    return count
 
 
 def line_slope(points):

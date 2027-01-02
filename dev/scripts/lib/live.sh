@@ -161,7 +161,7 @@ live_stop_ui() {
 
 live_stop() {
   [ -n "$live_work" ] || return 0
-  local rc=0 hung= pid i
+  local rc=0 hung= stays= pid i
   if [ -n "$live_sampler_pid" ]; then
     : >"$live_work/sampler.stop"
     wait "$live_sampler_pid" 2>/dev/null ||
@@ -171,12 +171,13 @@ live_stop() {
   [ -z "$live_frames_pid" ] || kill "$live_frames_pid" 2>/dev/null || true
   live_stop_ui
   live_stop_daemon term
-  stop_daemon_at "$CLERSE_SOCKET"
+  stop_daemon_of "$CLERSE_DATA_DIR" || stays=1
   for i in $(seq 15); do
     live_sampler left "$live_work" >"$live_out/leftover.txt" || { echo "? they could not be counted" >"$live_out/leftover.txt"; break; }
     [ -s "$live_out/leftover.txt" ] || break
     sleep 0.2
   done
+  [ -z "$stays" ] || echo "? the daemon of the app did not stop, or could not be told" >>"$live_out/leftover.txt"
   while read -r pid _; do [ "$pid" = '?' ] || kill "$pid" 2>/dev/null || true; done <"$live_out/leftover.txt"
   sway_stop || hung=1
   mkdir -p "$live_out/logs"

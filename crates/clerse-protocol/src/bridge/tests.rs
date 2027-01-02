@@ -44,3 +44,15 @@ fn who_holds_the_data_is_read_without_making_or_keeping_anything() {
     lock.set_len(0).unwrap();
     assert_eq!(holder(&db).unwrap(), Held::NotNamedYet);
 }
+
+#[test]
+fn a_window_finds_the_daemon_where_it_says_it_listens() {
+    let dir = tempfile::tempdir().unwrap();
+    let db = dir.path().join("canvas.db");
+    assert_eq!(socket_of_holder(&db), None);
+    let lock = File::create(lock_path(&db)).unwrap();
+    std::fs::write(lock_path(&db), r#"{"pid":7,"socket":"/data/clerse.sock"}"#).unwrap();
+    assert_eq!(socket_of_holder(&db), None, "it has ended");
+    lock.try_lock().unwrap();
+    assert_eq!(socket_of_holder(&db), Some("/data/clerse.sock".into()));
+}

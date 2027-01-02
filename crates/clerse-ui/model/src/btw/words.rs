@@ -1,6 +1,6 @@
-use clerse_math::doc::as_typed;
 use clerse_protocol::{Aside, AsideId, NodeStatus};
 use clerse_theme::components as ui;
+use clerse_theme::sprig::{Piece, plain_words};
 
 use crate::markdown::{Block, Inline};
 
@@ -54,7 +54,7 @@ fn first_line(s: &str, max: usize) -> String {
 }
 
 pub fn pinned_name(question: &str) -> String {
-    first_line(&as_typed(question), 40)
+    first_line(&plain_words(question), 40)
 }
 
 pub fn answer_blocks(text: &str, plain: bool, streaming: bool) -> Vec<Block> {
@@ -77,7 +77,9 @@ pub(crate) fn answer_start(answer: &str, plain: bool, max: usize) -> String {
     let line = (blocks.iter())
         .map(|b| match b {
             b if is_drawing(b) => String::new(),
-            Block::CodeBlock { text, .. } | Block::Formula(text) => text.clone(),
+            Block::CodeBlock { text, .. }
+            | Block::Formula(text)
+            | Block::Sprig(Piece { source: text, .. }) => text.clone(),
             _ if plain => ui::block_text(b),
             _ => ui::block_text(b).replace('\n', " "),
         })

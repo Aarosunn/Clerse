@@ -1,3 +1,4 @@
+use clerse_theme::sprig::{self, AppHalf};
 use clerse_ui::app::Workbench;
 use clerse_ui::app::machines::{self, Machine};
 use clerse_ui::args::{self, Asked};
@@ -65,6 +66,8 @@ const OPENS: &[(&str, Open)] = &[
     }),
 ];
 
+const BUNDLED_SPRIGS: &[AppHalf] = &[];
+
 fn wrong(why: &str) -> ! {
     eprintln!("clerse: {why}");
     std::process::exit(2);
@@ -111,6 +114,9 @@ fn main() {
         Some(_) => args::Start::Home,
         None => start,
     };
+    let data_dir = clerse_protocol::data_dir();
+    let off = sprig::switched_off(&data_dir, |why| eprintln!("clerse: {why}"));
+    sprig::start(BUNDLED_SPRIGS, &off);
     clerse_ui::app::gpu::narrow_drivers();
     clerse_ui::app::ui_map::from_env();
     let mut gallery_page = None;

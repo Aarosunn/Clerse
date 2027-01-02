@@ -9,8 +9,10 @@ use rustix::io::{Errno, retry_on_intr};
 use rustix::process::{Pid, PidfdFlags, pidfd_open};
 use serde_json::Value;
 use std::cmp::Ordering;
+use std::ffi::OsStr;
 use std::io::{self, BufRead, BufReader, ErrorKind, Write};
 use std::os::fd::OwnedFd;
+use std::os::unix::ffi::OsStrExt;
 use std::os::unix::net::UnixStream;
 use std::path::{Path, PathBuf};
 use std::time::Duration;
@@ -57,8 +59,10 @@ impl Running {
     }
 
     pub(super) fn old(&self) -> Option<Old> {
-        let program = std::fs::read_link(format!("/proc/{}/exe", self.version.pid)).ok()?;
-        program.is_file().then(|| Old {
+        // Not the link `exe`: a daemon hides it (`stay_off_the_disk`), its command line it does not.
+        let words = std::fs::read(format!("/proc/{}/cmdline", self.version.pid)).ok()?;
+        let program = PathBuf::from(OsStr::from_bytes(words.split(|b| *b == 0).next()?));
+        (program.is_absolute() && program.is_file()).then(|| Old {
             program,
             socket: self.socket.clone(),
         })

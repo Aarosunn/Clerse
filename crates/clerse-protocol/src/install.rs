@@ -46,3 +46,26 @@ pub fn release(version: &str) -> Vec<u32> {
     let numbers = numbers.split('.').map(|n| n.parse().unwrap_or(0));
     numbers.collect()
 }
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn a_line_of_an_install_reads_as_the_design_has_it() {
+        let busy = r#"{"clerse_install":1,"is":"busy","work":{"turns":2}}"#;
+        let busy: InstallLine = serde_json::from_str(busy).unwrap();
+        assert_eq!(busy.work.unwrap().turns, 2);
+        let newer = r#"{"clerse_install":1,"is":"asleep","why":"w","x":1}"#;
+        let newer: InstallLine = serde_json::from_str(newer).unwrap();
+        assert_eq!(newer.is, Installing::Unknown);
+        let done = serde_json::to_string(&InstallLine::new(Installing::Done)).unwrap();
+        assert_eq!(done, r#"{"clerse_install":1,"is":"done"}"#);
+    }
+
+    #[test]
+    fn releases_are_compared_by_their_numbers() {
+        assert!(release("0.10.0") > release("0.9.9"));
+        assert_eq!(release("0.2.7-beta+5"), release("0.2.7"));
+    }
+}

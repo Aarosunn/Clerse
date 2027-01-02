@@ -250,6 +250,7 @@ impl ThreadWindow {
                         .iter()
                         .map(|s| (s.text.clone(), s.state.into()))
                         .collect(),
+                    reply_runs: self.win.turn_time.is_some(),
                     open: self.plan_open,
                     on_toggle: Rc::new(move |_, cx| {
                         if let Some(m) = me.as_ref().and_then(gpui::WeakEntity::upgrade) {

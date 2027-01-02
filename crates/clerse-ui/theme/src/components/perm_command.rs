@@ -67,7 +67,7 @@ struct Wrapped {
 }
 
 impl Wrapped {
-    fn follow(&mut self, texts: &[AskedText], command: f32, k: f32) -> bool {
+    fn follow(&mut self, texts: &[AskedText], place: CommandPlace, command: f32, k: f32) -> bool {
         let width = |text: &AskedText| f32::from(text.layout.bounds().size.width) / k;
         let width = texts.first().map_or(0., width);
         if !self.line_ends.is_empty() && self.width == width {
@@ -83,8 +83,12 @@ impl Wrapped {
         for ((text, start), next) in texts.iter().zip(starts).zip(next) {
             let mut end = start.round() as usize;
             for line in text.layout.line_layouts() {
+                let above = end;
                 end += line.wrap_boundaries().len() + 1;
-                ends.push(end);
+                match place {
+                    CommandPlace::Quote => ends.extend(above + 1..=end),
+                    CommandPlace::Beside | CommandPlace::Below => ends.push(end),
+                }
             }
             if let Some(risk) = text.risk {
                 let with_mark = end.max(next.round() as usize);
@@ -229,7 +233,7 @@ impl PermRoom {
         self.command.kept.borrow().settled
     }
 
-    pub(super) fn probe(self, texts: Vec<AskedText>) -> impl IntoElement {
+    pub(super) fn probe(self, texts: Vec<AskedText>, place: CommandPlace) -> impl IntoElement {
         canvas(
             move |in_border, window, cx| {
                 let k = scale(window);
@@ -247,7 +251,7 @@ impl PermRoom {
                     rest_of_card: of(in_border.size.height) + 2. * PERM_BORDER - shown - foot,
                     command: shown.max(all),
                 };
-                let wrapped = kept.wrapped.follow(&texts, now.command, k);
+                let wrapped = kept.wrapped.follow(&texts, place, now.command, k);
                 let reshaped = kept.measured(now, ROUNDING_PX / k);
                 let recounted = wrapped && matches!(kept.shape, Shape::Cut { .. });
                 let changed = reshaped || recounted;

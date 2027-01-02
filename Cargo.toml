@@ -1,5 +1,5 @@
 [workspace]
-members = ["crates/clerse-protocol", "crates/clerse-daemon", "crates/clerse-far", "crates/clerse-genui", "crates/clerse-math", "crates/clerse-shells", "crates/clerse-term", "crates/clerse-ui", "crates/clerse-ui/model", "dev/clerse-tape", "crates/clerse-ui/theme", "dev/genui"]
+members = ["crates/clerse-protocol", "crates/clerse-daemon", "crates/clerse-far", "crates/clerse-genui", "crates/clerse-math", "crates/clerse-shells", "crates/clerse-sprig", "crates/clerse-term", "crates/clerse-ui", "crates/clerse-ui/model", "dev/clerse-tape", "crates/clerse-ui/theme", "dev/genui"]
 resolver = "3"
 # Vendored dependencies, not members (their own lints and tests stay out of the workspace checks).
 exclude = ["crates/vendor/blade-graphics", "crates/vendor/gpui", "crates/vendor/gpui-0.3", "crates/vendor/taffy"]
@@ -14,6 +14,7 @@ clerse-genui = { path = "crates/clerse-genui" }
 clerse-math = { path = "crates/clerse-math" }
 clerse-model = { path = "crates/clerse-ui/model" }
 clerse-protocol = { path = "crates/clerse-protocol" }
+clerse-sprig = { path = "crates/clerse-sprig" }
 clerse-tape = { path = "dev/clerse-tape" }
 clerse-term = { path = "crates/clerse-term" }
 clerse-theme = { path = "crates/clerse-ui/theme" }

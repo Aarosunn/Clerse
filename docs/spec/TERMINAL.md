@@ -123,7 +123,8 @@ Somebody may type a password. What is typed and what a shell shows stays in the 
 - The type that carries these bytes shows only its length in `Debug`, and an error about it names no content. This holds in all three programs.
 - The recorder for developers (`dev/clerse-tape`) writes all that passes the socket to a file. It leaves out `data` and `start`.
 - The keeper has no log. What fails is said in the answer to a call. What it says that the daemon cannot read is skipped or answered with a fixed sentence, never quoted.
-- Keeper and daemon switch off their core dumps with `prctl(PR_SET_DUMPABLE, 0)`: no crash report then gets their memory, and programs of the same user cannot read it. Tried on 2026-12-30: no core is written, a program started from it is normal again, and the parents in `/proc/<pid>/stat`, by which ADR 0040 goes, can still be read. The app needs it too. The job that draws terminals must try it with the system's file dialog, which looks at the program that asks. Not tried.
+- Keeper and daemon switch off their core dumps with `prctl(PR_SET_DUMPABLE, 0)`: no crash report then gets their memory, and programs of the same user cannot read it. Tried on 2026-12-30: no core is written, a program started from it is normal again, and the parents in `/proc/<pid>/stat`, by which ADR 0040 goes, can still be read. If the system refuses the switch, the daemon says so in its log and goes on. `clerse-daemon connect`, through which a window on another machine reaches the daemon (`REMOTE.md`), does the same. The daemon's guard and the agents' relay are the same program but hold nothing of a terminal: they stay normal **[C]**.
+- **The app does not switch them off, so a crash of the app can still write its memory to a file.** Tried on 2027-01-02, on Ubuntu 26.04 (Linux 7.0) with xdg-desktop-portal 1.21.1 and its GTK dialog, under a headless sway: with the switch on, no file dialog opens. The portal looks at `/proc/<pid>/root` of whoever asks, may not, and answers "Portal operation not allowed: Unable to open /proc/<pid>/root". Without the switch the same click opens the dialog. Opening a link was not tried.
 
 Once the user presses "Send to chat", the text is part of an unsent message: it is kept like any unsent text (ADR 0036). What the system does is not in our hands: swap, and hibernation.
 
@@ -137,7 +138,7 @@ Once the user presses "Send to chat", the text is part of an unsent message: it 
 | The keeper crashes | end: the system closes their terminals. What ignores SIGHUP goes on without one | the card stays: "This shell is gone: the process that kept it, or the computer, stopped." A click starts a new one in the same folder **[C]** |
 | The computer restarts | are gone, with their text | the cards in their places, empty, with the same words and the same click **[C]**. Nothing starts by itself |
 | The user logs out | as the system decides: it may end all that belongs to the login, as with tmux | then as after a restart |
-| The keeper does not answer | are not touched | "Clerse can't reach this terminal right now." The daemon tries again with each call of a window, and a late answer counts as soon as it comes |
+| The keeper does not answer | are not touched | "Clerse can't reach this terminal right now." The daemon tries again with each call of a window and every 5 s, and a late answer counts as soon as it comes |
 
 ## Old and new meet
 
@@ -172,6 +173,8 @@ The formats are in `clerse-protocol` and `PROTOCOL.md`. The protocol number is 6
 |---|---|---|
 | `terminal_updated` | `terminal` | opened, renamed, a new shell; its state, size or `busy` changed |
 | `terminal_closed` | `project_id, terminal_id` | the card is closed |
+
+They go to every window of that canvas. One task of the daemon sends them all, by comparing how each card is now with what it told last: a call about a card, and news from the keeper, only make it look **[C]**. So a change is told once, and no older state comes after a newer one. An answer that showed something else than was told last makes it tell that card anew. While a card is `away` it looks every 5 s **[C]**, because a keeper that answers again tells nobody of it.
 
 Neither goes into the event log **[C]**: what counts is in the table, and `busy` would write down when somebody ran something. So `App::emit` leaves both out, as it does text deltas.
 
@@ -228,10 +231,12 @@ Nothing is readable by itself, because somebody may type a password. An agent ne
 | The table `terminals` (`migrations/0018_terminals.sql`, `data/store/terminals.rs` in `crates/clerse-daemon`) | built |
 | The formats of all calls, between app and daemon and between daemon and keeper (`records/terminals.rs`, `messages.rs` and `keeper.rs` in `clerse-protocol`) | built |
 | What is behind these calls, and the daemon's side of the keeper (`features/terminals.rs`; `keeper.rs`, `shell.rs` and `watch.rs` beside it in `terminals/`) | built |
-| The two events. Each change of a card already passes one function, `tell` in `features/terminals.rs`; it only tells the daemon that it worked, after which memory is given back | the format is built and the app reads them; nothing sends one yet |
+| The two events (`take_news` in `features/terminals/watch.rs`) | built: the daemon sends them and the app reads them, but does nothing with them yet |
+| Keeper and daemon together, with the real programs (`tests/with_daemon.rs` in `crates/clerse-shells`) | tested, on Linux |
 | Terminals in the canvas layout, free ones too, checked by the daemon and kept by the app (`records/canvas.rs` in `clerse-protocol`) | built; nothing of them is drawn |
-| `/wipe` with `keep_window` `false` counts them as cards | designed, not ordered |
-| The daemon and the app switch off their core dumps | designed; the job `terminal-no-dumps` builds it, with our scripts that read `/proc` |
+| `/wipe` with `keep_window` `false` counts an open one as a card, so an empty chat stays with it (`data/store/wipe/with_window.rs`) | built |
+| The daemon switches off its core dumps (`memory::stay_off_the_disk` in `crates/clerse-daemon`) | built, on Linux |
+| The app switches off its core dumps | not built: the system's file dialog then refuses it (see "What is stored, and what never is") |
 | The app starts the daemon in a session of its own | built |
 | The package installs `clerse-shells` beside the daemon (`dev/packaging/PKGBUILD`) | built |
 | The engine: build, screen, keys, selection (`crates/clerse-term`) | built; the app shows none of it yet |

@@ -293,6 +293,7 @@ impl Keeper {
             state.asked.push(asked);
             state.holds.take_if(|(call, _)| *call == asked)
         };
+        let listed_before_the_hold = self.lists();
         if let Some((_, hold)) = held {
             hold.has_the_call().await;
             hold.lets_it_go_on().await;
@@ -302,11 +303,7 @@ impl Keeper {
                 protocol: self.state().protocol,
                 release: "0.0.0".into(),
             })),
-            Call::List {} => {
-                let state = self.state();
-                let all: Vec<_> = state.shells.iter().map(|held| &held.shell).collect();
-                Ok(json!(all))
-            }
+            Call::List {} => Ok(listed_before_the_hold),
             Call::Open(open) => self.opens(open),
             Call::Read {
                 shell, from, wait, ..
@@ -345,6 +342,12 @@ impl Keeper {
                 Ok(Value::Null)
             }
         }
+    }
+
+    fn lists(&self) -> Value {
+        let state = self.state();
+        let all: Vec<_> = state.shells.iter().map(|held| &held.shell).collect();
+        json!(all)
     }
 
     fn opens(&self, open: Open) -> Result<Value, RpcError> {

@@ -726,6 +726,61 @@ fn the_foot_counts_a_wrapped_line_once(cx: &mut TestAppContext) {
 }
 
 #[gpui::test]
+fn the_foot_of_a_first_message_counts_the_rows_one_sees(cx: &mut TestAppContext) {
+    use clerse_protocol::{ChatOpening, OpeningKind, OpeningOutcome};
+    use clerse_theme::tokens::*;
+    let paragraph = |letters: usize| {
+        let words = (1..).map(|n| format!("word{n} "));
+        let words: String = words.take(letters / 8).collect();
+        words.trim_end().to_string()
+    };
+    let several = format!("{}\n\nshort\n{}", paragraph(3000), paragraph(2000));
+    for (window, text) in [
+        ((1600., 1000.), paragraph(6000)),
+        ((896., 561.), paragraph(3000)),
+        ((1600., 1000.), several),
+    ] {
+        let (wb, cx) = open_live(cx);
+        cx.simulate_resize(gpui::size(px(window.0), px(window.1)));
+        let mut ask = permission("r1", 1);
+        ask.opens = Some(ChatOpening {
+            kind: OpeningKind::New,
+            text,
+            outcome: OpeningOutcome::Starts {
+                folder: Some("/tmp/shop".into()),
+                repos: vec![],
+                account: "Claude".into(),
+            },
+        });
+        let event = ServerMsg::event(Event::ControlRequest(ask));
+        incoming(&wb, cx, Incoming::msg(event));
+        zoomed(&wb, cx, 1.);
+        for chat in [(860., 900.), (390., 900.)] {
+            size_chat(&wb, cx, chat);
+            zoomed(&wb, cx, 1.);
+            let rows = |h: Pixels, around: f32| {
+                ((f32::from(h) - around) / PERM_COMMAND_LINE).round() as usize
+            };
+            let all = rows(drawn(cx, "perm-command").size.height, 2. * PERM_CODE_PAD_Y);
+            let frame = drawn(cx, "perm-box");
+            let shown = rows(frame.size.height, PERM_MORE_H + PERM_CODE_PAD_Y);
+            let hidden = all - shown;
+            assert!(hidden > 10, "{hidden} rows hidden in {chat:?}");
+            let foot = |words: String| -> &'static str { Box::leak(words.into_boxed_str()) };
+            drawn(cx, foot(format!("\u{2026} {hidden} more lines")));
+            let at = frame.origin + point(px(PERM_COMMAND_LINE), px(PERM_COMMAND_LINE));
+            wheel(cx, at, -3. * PERM_COMMAND_LINE);
+            drawn(cx, foot(format!("\u{2026} {} more lines", hidden - 3)));
+            wheel(cx, at, -90_000.);
+            drawn(cx, foot(format!("\u{2026} {hidden} lines above")));
+            wheel(cx, at, PERM_COMMAND_LINE);
+            drawn(cx, "\u{2026} 1 more line");
+            wheel(cx, at, 90_000.);
+        }
+    }
+}
+
+#[gpui::test]
 fn a_request_asked_again_opens_at_its_first_line(cx: &mut TestAppContext) {
     let (wb, cx) = open_live(cx);
     cx.simulate_resize(gpui::size(px(1600.), px(1000.)));

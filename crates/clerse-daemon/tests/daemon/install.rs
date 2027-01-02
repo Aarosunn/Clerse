@@ -54,7 +54,18 @@ struct Daemon {
 
 impl Home {
     fn new() -> Home {
-        Home(tempfile::tempdir().unwrap())
+        let home = Home(tempfile::tempdir().unwrap());
+        let claude = format!(
+            "#!/bin/sh\n(echo; env) > '{}/environment'\nexec '{FAKE_CLAUDE}' \"$@\"\n",
+            home.0.path().display()
+        );
+        fs::write(home.claude(), claude).unwrap();
+        fs::set_permissions(home.claude(), fs::Permissions::from_mode(0o700)).unwrap();
+        home
+    }
+
+    fn claude(&self) -> PathBuf {
+        self.0.path().join("claude")
     }
 
     fn with(build: &str, program: &[u8]) -> Home {
@@ -90,7 +101,7 @@ impl Home {
             .env("PATH", "/usr/bin:/bin")
             .env("HOME", self.0.path())
             .env("SSH_CONNECTION", "127.0.0.1 1 127.0.0.1 2")
-            .env("CLERSE_CLAUDE_BIN", FAKE_CLAUDE)
+            .env("CLERSE_CLAUDE_BIN", self.claude())
             .env("FAKE_CLAUDE_FIXTURE", fixture)
             .envs(["CLERSE_CODEX_BIN", "CLERSE_AGY_BIN"].map(|name| (name, "none")))
             .current_dir(self.0.path());
@@ -236,14 +247,16 @@ fn a_first_install_starts_a_daemon_of_its_own_session_on_the_usual_data() {
     assert_eq!(data, home.data());
     let pid = home.pid();
     assert_eq!(field(pid, 6), pid.to_string(), "its own session");
-    let environment = fs::read(format!("/proc/{pid}/environ")).unwrap();
-    assert!(!String::from_utf8_lossy(&environment).contains("SSH_"));
+    home.daemon().reply_that_waits(home.0.path());
+    let environment = fs::read_to_string(home.0.path().join("environment")).unwrap();
+    assert!(
+        environment.contains("\nHOME=") && !environment.contains("SSH_"),
+        "{environment}"
+    );
     assert_eq!(
         home.holder().unwrap().socket,
         home.data().join("clerse.sock")
     );
-    let clerse_home = home.0.path().join(".clerse");
-    assert!(String::from_utf8_lossy(&environment).contains(&*clerse_home.to_string_lossy()));
     let log = home.data().join("daemon.log");
     assert_eq!(fs::metadata(log).unwrap().mode() & 0o777, 0o600);
 
@@ -412,7 +425,7 @@ fn two_laptops_install_one_after_the_other() {
     for installer in &mut both {
         let waits = std::iter::from_fn(|| installer.next()).find(|line| {
             let why = line.why.as_deref().unwrap_or_default();
-            why.starts_with("Another laptop")
+            why.contains("being installed there already")
         });
         assert!(waits.is_some(), "it waits and says so");
     }
@@ -444,5 +457,9 @@ fn an_installer_outside_of_its_folder_does_nothing() {
     let last = said.lines().last().expect("it says something");
     let line: InstallLine = serde_json::from_str(last).unwrap();
     assert_eq!(line.is, Installing::Failed);
-    assert_eq!(fs::read_dir(home.0.path()).unwrap().count(), 0);
+    assert_eq!(
+        fs::read_dir(home.0.path()).unwrap().count(),
+        1,
+        "only the CLI"
+    );
 }
