@@ -156,7 +156,7 @@ fn reads_the_requests(
 ) {
     let read = Call::EventsSubscribe { project_id: 1 };
     wb.update_in(cx, |t, w, cx| {
-        t.with_live(w, cx, |l| l.send_all(vec![read]))
+        t.with_live(w, cx, |l| l.send_all(vec![read]));
     });
     let read = loop {
         let request = daemon.hears();
@@ -210,7 +210,7 @@ fn who_types_a_no_has_taken_back_a_yes_that_was_lost(cx: &mut TestAppContext) {
             cx.simulate_input(typed);
         }
         if late {
-            wb.update_in(cx, |t, w, cx| t.on_late(w, cx));
+            wb.update_in(cx, Workbench::on_late);
             draw(cx);
         }
         let mut daemon = Daemon::meets(&wb, cx, 4);
