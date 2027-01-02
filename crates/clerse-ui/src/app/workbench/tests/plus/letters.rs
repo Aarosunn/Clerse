@@ -140,21 +140,23 @@ fn out_of_view(wb: &Entity<Workbench>, cx: &mut VisualTestContext) {
     draw(cx);
 }
 
-fn a_long_draft(wb: &Entity<Workbench>, cx: &mut VisualTestContext, caret: fn(usize) -> usize) {
+fn a_long_draft() -> String {
     let lines = (1..=30).map(|n| format!("line {n}")).collect::<Vec<_>>();
-    let text = lines.join("\n");
-    let at = caret(text.len());
+    lines.join("\n")
+}
+
+fn stands_in_the_box(wb: &Entity<Workbench>, cx: &mut VisualTestContext, text: &str, caret: usize) {
     let input = wb.read_with(cx, |t, _| t.input.clone());
-    input.update(cx, |i, _| i.fill_at(text, at));
+    input.update(cx, |i, _| i.fill_at(text.into(), caret));
 }
 
 #[gpui::test]
 fn a_long_draft_comes_back_into_view_with_its_caret(cx: &mut TestAppContext) {
     let (wb, cx) = five(cx, LARGE);
     goes_to(cx, 1);
-    let carets: [(f32, fn(usize) -> usize); 2] = [(0.5, |end| end / 2), (1.6, |end| end)];
-    for (zoom, at) in carets {
-        a_long_draft(&wb, cx, at);
+    let draft = a_long_draft();
+    for (zoom, caret) in [(0.5, draft.len() / 2), (1.6, draft.len())] {
+        stands_in_the_box(&wb, cx, &draft, caret);
         look_at(&wb, cx, 1, zoom);
         out_of_view(&wb, cx);
         cx.simulate_input("ab");
@@ -171,17 +173,18 @@ fn a_long_draft_comes_back_into_view_with_its_caret(cx: &mut TestAppContext) {
 fn a_long_draft_scrolled_up_comes_back_into_view_as_it_was(cx: &mut TestAppContext) {
     let (wb, cx) = five(cx, LARGE);
     goes_to(cx, 1);
+    let draft = a_long_draft();
     for (zoom, down) in [(0.5, 0.), (0.9, 0.), (1.6, 400.)] {
         let look_at_the_box = |cx: &mut VisualTestContext| {
             look_at(&wb, cx, 1, zoom);
             wb.update(cx, |t, cx| t.pan_by(0., -down, cx));
             draw(cx);
         };
-        a_long_draft(&wb, cx, |end| end);
+        stands_in_the_box(&wb, cx, &draft, draft.len());
         look_at_the_box(cx);
         let over = cx.debug_bounds("note-field").expect("in view").center();
         cx.simulate_mouse_move(over, None, Modifiers::default());
-        cx.simulate_event(gpui::ScrollWheelEvent {
+        cx.simulate_event(gpui::ScrollEvent {
             position: over,
             delta: gpui::ScrollDelta::Pixels(point(px(0.), px(200. * zoom))),
             ..Default::default()
@@ -203,8 +206,8 @@ fn a_long_draft_scrolled_up_comes_back_into_view_as_it_was(cx: &mut TestAppConte
 fn no_button_of_a_box_out_of_view_stands_at_the_edge(cx: &mut TestAppContext) {
     let (wb, cx) = five(cx, LARGE);
     goes_to(cx, 1);
-    let input = wb.read_with(cx, |t, _| t.input.clone());
-    input.update(cx, |i, _| i.fill("a few plain words ".repeat(60)));
+    let words = "a few plain words ".repeat(60);
+    stands_in_the_box(&wb, cx, &words, words.len());
     look_at(&wb, cx, 1, 0.9);
     cx.simulate_keystrokes("ctrl-a");
     draw(cx);
