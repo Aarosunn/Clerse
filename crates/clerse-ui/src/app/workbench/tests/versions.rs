@@ -1253,7 +1253,7 @@ fn a_jump_to_another_workspace_shows_the_docked_branch_it_is_for(cx: &mut TestAp
         let l = t.live_ref().unwrap();
         assert_eq!(l.model.selected, Some(26));
         assert_eq!(l.docks.len(), 1);
-        assert!(!l.hidden.contains(&26), "its version shows");
+        assert!(!l.model.hidden.contains(&26), "its version shows");
     });
 }
 
