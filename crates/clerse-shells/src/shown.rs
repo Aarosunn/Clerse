@@ -30,7 +30,7 @@ pub struct Piece {
 impl Kept {
     pub fn new(limit: usize, cols: u16, rows: u16) -> Self {
         Self {
-            bytes: VecDeque::new(),
+            bytes: VecDeque::with_capacity(limit),
             sizes: VecDeque::from([(0, Size { cols, rows })]),
             limit,
             next: 0,
@@ -75,14 +75,19 @@ impl Kept {
     }
 
     pub fn since(&self, from: u64) -> Since {
+        self.part(from, usize::MAX)
+    }
+
+    pub fn part(&self, from: u64, most: usize) -> Since {
         let first = from.clamp(self.first_held(), self.next);
+        let next = self.next.min(first.saturating_add(most as u64));
         let ends = self.sizes.iter().skip(1).map(|&(start, _)| start);
         let pieces = self
             .sizes
             .iter()
             .zip(ends.chain([self.next]))
             .filter_map(|(&(start, size), end)| {
-                let start = start.max(first);
+                let (start, end) = (start.max(first), end.min(next));
                 (start < end).then(|| Piece {
                     size,
                     bytes: self.copy(start, end),
@@ -91,10 +96,14 @@ impl Kept {
             .collect();
         Since {
             first,
-            next: self.next,
+            next,
             is_cut: from < self.first_held(),
             pieces,
         }
+    }
+
+    pub fn end(&self) -> u64 {
+        self.next
     }
 
     pub fn len(&self) -> usize {
@@ -278,6 +287,25 @@ mod tests {
         };
         assert_eq!(kept.since(read.next), more);
         assert_eq!(kept.since(5).pieces, [piece(90, b"f")]);
+    }
+
+    #[test]
+    fn a_part_ends_where_the_next_one_begins() {
+        let mut kept = kept(6);
+        kept.add(b"abcdef");
+        kept.resized(90, 24);
+        kept.add(b"gh");
+        let part = |first, next, pieces| Since {
+            first,
+            next,
+            is_cut: first == 2,
+            pieces,
+        };
+        let pieces = vec![piece(80, b"cdef"), piece(90, b"g")];
+        assert_eq!(kept.part(0, 5), part(2, 7, pieces));
+        assert_eq!(kept.part(7, 5), part(7, 8, vec![piece(90, b"h")]));
+        assert_eq!(kept.part(4, 1), part(4, 5, vec![piece(80, b"e")]));
+        assert_eq!(kept.end(), 8);
     }
 
     #[test]

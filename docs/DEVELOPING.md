@@ -152,9 +152,9 @@ GitHub's machines do the same in `dev/scripts/ci/tools.sh`. On any other machine
 
 ## The shells of the terminal
 
-`crates/clerse-shells` runs one shell in a pseudo terminal (pty) of its own. `open` gives a `Shell` (write, resize, close, `is_busy`) and an `Output`, whose `next` gives the bytes, then the end of the shell once, then nothing. It needs a tokio runtime, and Linux 5.11: it finds a session in `/proc` and hears the end of a process through its pidfd. On other systems the crate is empty.
+`crates/clerse-shells` runs one shell in a pseudo terminal (pty) of its own. `open` gives a `Shell` (write, resize, close, `is_busy`) and an `Output`, whose `next` gives the bytes, then the end of the shell once, then nothing. It needs a tokio runtime, and Linux 5.11: it finds a session in `/proc` and hears the end of a process through its pidfd. On other systems the library is empty.
 
-`Kept` holds the last bytes a shell showed, up to a limit, each with its number and the size it was shown at, so a window that opens later can have them (`src/shown.rs`). Nothing feeds it yet.
+`Kept` holds the last bytes a shell showed, up to a limit, each with its number and the size it was shown at, so a window that opens later can have them (`src/shown.rs`). The keeper feeds it.
 
 - **The environment is all of what is given.** Nothing is inherited, no ignored or blocked signal either, and no open descriptor but the terminal, also none that we were started with ourselves (`close_range`, which gives the Linux version above).
 - **The end is that of the shell's process**, not of the terminal: a background program can hold the terminal longer, and a shell can close it and open `/dev/tty` again. So we hold the shell's side open too, and a read that fails with `EIO` only comes after a `vhangup` (`login` makes one). After the end, `next` still gives what the system held, 64 KB at most: Linux holds less (`drivers/tty/pty.c`, `n_tty.c`), and a background program that prints on and on cannot put the end off.
@@ -164,7 +164,30 @@ GitHub's machines do the same in `dev/scripts/ci/tools.sh`. On any other machine
 - **Where `/proc` hides processes** (`hidepid`, a security module), sessions are still found, because `getsid` tells them and not a file. A program in the background whose state may not be read counts as stopped, so `is_busy` says yes. With `hidepid=2` the system does not even list a program of another user, or one that lets nobody look into it: `close` then does not wait for it. The shell itself is always waited for.
 - Only `src/pty.rs` holds unsafe code. Between fork and exec it makes only system calls and what signal-safety(7) allows.
 
-`cargo nextest run -p clerse-shells` takes about 4 s: one test waits for the 3 s after which `close` kills.
+### The keeper
+
+The program `clerse-shells` (`src/keeper.rs`) holds these shells for the daemon. What it must do is in [TERMINAL.md](spec/TERMINAL.md), its messages in `keeper.rs` of `clerse-protocol`. Nothing starts it yet.
+
+| File in `src/keeper/` | |
+|---|---|
+| `lock.rs` | `shells.start.lock` and `shells.lock`, the wait for a keeper that is there already, the socket |
+| `leave.rs` | the second process: what the first one hands it, and the pipe on which the first one hears that it is ready, or why not |
+| `door.rs` | who holds `canvas.db.lock`, from `/proc/locks`. It takes no lock and reads nothing in the file |
+| `shells.rs` | which shells there are, the limit of 32, and when the keeper ends |
+| `held.rs` | one shell: its last bytes, its size, whether something runs in it, what is typed |
+| `connection.rs` | one connection: its calls, its answers, the changes it is told |
+
+- **The lock outlives the first process** because `flock` belongs to the open file, and the second process gets that same open file as its stdin; the socket comes as its stdout. So nothing may unlock it by hand. It is a fresh start of the program and not a bare fork: then no thread, signal setting or descriptor of the first one is left in it. Who starts the program with `--second-process` by hand is refused, because he has no such lock.
+- **The system names the first process, which is gone, as the one that listens.** So who connects cannot learn the keeper's number from the connection.
+- **A start that has to wait has helper threads**, one that blocks on the lock and one that asks the socket; the first process waits for the word of either. They are only in the first process. It starts the second one with `Command`, and between fork and exec `clean_in_its_own_session` makes only system calls, so it does not matter in what state another thread was. The umask, which counts for the whole process, is changed only for `bind`: no helper creates a file. Without a wait there is no helper.
+- **The listening socket is an `AsyncFd`** and not tokio's `UnixListener`: that one stays ready after an error and would fail again at once, here the readiness is cleared and the next connection sets it. `door.rs` looks before the connection is accepted, so that a missing descriptor is never taken for a no, and closes what it opened, so one free descriptor is enough. It looks only once somebody is in the queue: who connects as the daemon had the lock before, so the look cannot come too early for him.
+- **`/proc/locks` names a file by device and inode.** On btrfs that device is not the one `stat` gives but that of the whole file system, which `/proc/self/mountinfo` has. The list is read in pieces and can miss a line when another lock ends in between; so it is read up to three times before the answer is no.
+- **One thread runs all of the keeper.** Only the start of a shell gets a thread of its own, because a folder on a network that hangs would stop all others. State is changed between two `await`s, never across one, so two calls never see it half changed.
+- **A shell that is being opened has its place already.** It counts for the limit and keeps the keeper alive, and a call that names it waits until it is open; a `read` with `wait` only for its 30 s.
+- **What waits for a connection that does not read holds no shell**, only a weak pointer to it. Otherwise a closed one would keep its 2 MB and its descriptors until that connection ends.
+- **When the keeper itself cannot read a terminal any more**, its shell is told as ended without a reason.
+
+`cargo nextest run -p clerse-shells` takes about 12 s: some tests wait for a time the program has to keep, such as the 3 s after which `close` kills. It builds the terminal engine too, because one test compares pictures. The tests of the keeper start the real program in short folders `/tmp/ks*` and end it by its number.
 
 ## A far machine in a test
 
@@ -197,7 +220,7 @@ line.cut_at_random(Way::Back, 0..50_000);     // or cut_after(way, bytes)
 | `crates/clerse-genui` | The figures an agent draws in a reply: reads the text of a `ui` block, lays it out, forms it and paints it. Knows neither the daemon nor the app; tried out in `dev/genui`. In the app: `crates/clerse-ui/src/figures/` puts them in the place of their code blocks. |
 | `crates/clerse-ui` | The window (GPUI, program `clerse`), one folder per feature. State logic is kept apart from drawing so that it can be unit tested. |
 | `crates/clerse-math` | Math that is typed and drawn inside a text: what a key changes, reading and writing LaTeX, and where each sign and the cursor go. In an open bracket of a formula every key belongs to the formula, words too, until the bracket is closed or a new line, a backtick or a dollar ends it; the switch gives the typed text back. Between two dollar signs, as in code, no formula begins: a formula there turns back into the letters that were typed. It knows no window and no app; it holds the font STIX Two Math. |
-| `crates/clerse-shells` | One shell in a pseudo terminal of its own: open, type, read, resize, close, hear its end, ask whether something runs in it. Raw bytes only; it knows neither the daemon nor the app. Nothing uses it yet; see [The shells of the terminal](#the-shells-of-the-terminal). The design is [TERMINAL.md](spec/TERMINAL.md). |
+| `crates/clerse-shells` | One shell in a pseudo terminal of its own: open, type, read, resize, close, hear its end, ask whether something runs in it. Raw bytes only. And the program `clerse-shells`, the keeper, which holds such shells for the daemon and goes on without it. Nothing starts it yet; see [The shells of the terminal](#the-shells-of-the-terminal). The design is [TERMINAL.md](spec/TERMINAL.md). |
 | `crates/clerse-term` | The terminal engine: takes the bytes a shell prints and gives the rows of the screen, which of them changed, the history, the last command with its output, the selected text, what a chat takes of it all, the answers for the program, and the bytes it gets for keys, pastes, the mouse and focus, with Ghostty's `libghostty-vt`. In the app `crates/clerse-ui/src/terminal/` turns its cells into rows to draw, and `TerminalCardView` there is one card with keys, mouse and pastes; only the fixture `terminal-card` opens it yet. See [The terminal engine](#the-terminal-engine). |
 | `crates/clerse-ui/theme` | Design tokens, bundled Geist fonts, components, shape painters. Formulas in replies: before Markdown reads the text, `src/markdown/formulas.rs` of `clerse-ui` puts a heading of the same length in the place of each one, and `reply_formula.rs` here draws them with RaTeX. |
 | `crates/vendor/gpui-0.3` | What the app is built with: gpui 0.3.0, its Linux part, its renderer over wgpu, and wgpu-hal, with our patches (`CLERSE.md` there; state: `docs/status/gpui-0.3.md`). |
