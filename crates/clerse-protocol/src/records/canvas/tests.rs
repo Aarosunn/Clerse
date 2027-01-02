@@ -117,19 +117,13 @@ fn view_3_and_terminal_3_both_stay() {
 #[test]
 fn a_terminal_in_two_places_stays_in_one() {
     let (t, other) = (terminal(3), terminal(4));
+    let only = std::slice::from_ref(&t);
     let in_section = |root| section(root, &[&[other.clone(), t.clone()]]);
-    let sections =
-        || read(json!({"sections": [section(1, &[&[t.clone()]]), section(2, &[&[t.clone()]])]}));
-    let window =
-        || read(json!({"sections": [in_section(1)], "free": [free(1, std::slice::from_ref(&t))]}));
+    let sections = || read(json!({"sections": [section(1, &[only]), section(2, &[only])]}));
+    let window = || read(json!({"sections": [in_section(1)], "free": [free(1, only)]}));
     let card = || read(json!({"sections": [in_section(1)], "free_cards": [free_card(3)]}));
-    let free_both =
-        || read(json!({"free": [free(1, std::slice::from_ref(&t))], "free_cards": [free_card(3)]}));
-    let free_windows = || {
-        read(
-            json!({"free": [free(1, std::slice::from_ref(&t)), free(2, std::slice::from_ref(&t))]}),
-        )
-    };
+    let free_both = || read(json!({"free": [free(1, only)], "free_cards": [free_card(3)]}));
+    let free_windows = || read(json!({"free": [free(1, only), free(2, only)]}));
     let free_cards = || read(json!({"free_cards": [free_card(3), free_card(3)]}));
     let kept = |mut layout: CanvasLayout, first: &[i64]| {
         layout.one_place(first);

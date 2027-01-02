@@ -201,7 +201,7 @@ fn views_and_terminals_count_by_themselves() {
         "Terminals 3",
     ];
     assert_eq!(names(&d.layout), all);
-    let mut less = o.clone();
+    let mut less = o;
     less.views.retain(|c| *c != terminals([1])[0]);
     let mut s = drawn(&d.layout, &less).layout;
     let id = make(&mut s);
