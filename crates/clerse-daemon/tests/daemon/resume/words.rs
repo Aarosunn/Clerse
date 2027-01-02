@@ -13,7 +13,7 @@ const ABOUT_THE_CHAT: &str = "
         VALUES (70, :project, :reply, 'done', 'zanzibar', '{\"text\":\"zanzibar\"}', 1, 1);
     INSERT INTO plans (node_id, tasks_json, updated_at) VALUES (:reply, '[{\"id\":\"1\",\"subject\":\"zanzibar\",\"status\":\"pending\"}]', 1);
     INSERT OR REPLACE INTO event_changes (what, project_id, n, at)
-        SELECT value, :project, :n, 1 FROM json_each('[\"agent:71\",\"node:900\",\"shell:72\",
+        SELECT value, :project, :n, :now FROM json_each('[\"agent:71\",\"node:900\",\"shell:72\",
             \"aside:70\",\"plan::reply\",\"chat_inbox::chat\",\"saved_prompts::chat\",
             \"chat_repos::chat\",\"chat_mode::chat\",\"chat_cleared::chat\",\"context_usage::reply\",
             \"chat_commands::chat:1\",\"chat_remote_control::chat\"]');";
@@ -42,6 +42,7 @@ async fn world() -> World {
         (":project", project),
         (":chat", chat),
         (":reply", reply),
+        (":now", clerse_now()),
         (":n", n),
     ];
     let about = ids

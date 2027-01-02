@@ -148,7 +148,10 @@ async fn a_client_that_was_away_gets_each_changed_thing_once_as_it_is_now() {
     works.ask("view.delete", json!({"view_id": second})).await;
     let new = note(&mut works, project, "four").await;
     for (method, params) in [
-        ("chat.update", json!({"node_id": chat, "title": "Plans", "by": "owner"})),
+        (
+            "chat.update",
+            json!({"node_id": chat, "title": "Plans", "by": "owner"}),
+        ),
         ("inbox.save", json!({"node_id": chat, "text": "later"})),
         ("chat.set_mode", json!({"node_id": chat, "mode": "bypass"})),
     ] {

@@ -135,6 +135,7 @@ async fn rows_of_things_long_gone_go_and_older_places_are_too_old() {
     ];
     let before = stands_at(&env).await;
     c.ask("view.delete", json!({"view_id": goes})).await;
+    note(&mut c, project, "one change later").await;
     let after = stands_at(&env).await;
     let rows = |env: &Env| -> BTreeSet<String> {
         let all = "SELECT what FROM event_changes WHERE what LIKE 'view:%'";
