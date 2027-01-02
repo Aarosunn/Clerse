@@ -1,6 +1,3 @@
-//! Which file a window on another machine may have read and saved (REMOTE.md §7). Each folder on the way
-//! is opened from the one before and no link is followed unseen, so what was looked at is what is used.
-
 use crate::App;
 use crate::errors::{bad_request, internal, not_found};
 use crate::features::{accounts, copies};
@@ -18,8 +15,7 @@ use std::sync::Arc;
 use std::time::{Duration, Instant};
 
 const COPIES_HOLD: Duration = Duration::from_secs(10);
-/// Linux follows as many links in one path: path_resolution(7).
-const MAX_LINKS: usize = 40;
+const MAX_LINKS_AS_LINUX: usize = 40;
 
 #[cfg(target_os = "linux")]
 const ENTER: OFlags = OFlags::PATH;
@@ -191,7 +187,7 @@ impl Allowed {
                     folders.push(walk.enter(here, &name)?);
                     names.push(name);
                 }
-                FileType::Symlink if !self.only_this_file && links < MAX_LINKS => {
+                FileType::Symlink if !self.only_this_file && links < MAX_LINKS_AS_LINUX => {
                     links += 1;
                     let to = readlinkat(here, &name, vec![]).map_err(|e| match e {
                         Errno::INVAL => NoFile::Refused,

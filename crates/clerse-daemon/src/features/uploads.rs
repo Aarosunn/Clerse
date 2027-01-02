@@ -1,5 +1,3 @@
-//! Files on their way from a window on another machine (REMOTE.md §7).
-
 use crate::App;
 use crate::errors::{bad_request, internal};
 use crate::in_time;

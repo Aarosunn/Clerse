@@ -1,5 +1,3 @@
-//! Pictures on cards, for a window that fetches them by themselves (REMOTE.md §6).
-
 use crate::App;
 use crate::data::store::PictureOf;
 use crate::errors::{bad_request, internal, not_found};

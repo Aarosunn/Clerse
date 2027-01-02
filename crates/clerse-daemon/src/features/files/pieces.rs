@@ -62,8 +62,6 @@ fn stamp(meta: &Metadata) -> [i64; 6] {
     ]
 }
 
-/// A clock of the file system is too coarse to tell two quick changes apart, so what can be saved is
-/// known by its content too.
 fn mark(meta: &Metadata, whole: Option<&[u8]>) -> String {
     let mut sum = Sha256::new();
     for n in stamp(meta) {

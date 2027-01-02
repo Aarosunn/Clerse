@@ -702,19 +702,17 @@ async fn a_permission_is_answered_within_a_second_while_a_large_upload_runs() {
     c.ask("upload.begin", json!({"upload": id(1), "bytes": bytes}))
         .await;
     let data = STANDARD.encode(pattern(PIECE));
+    let no = json!({"request_id": asked.request_id, "decision": "deny"});
     let mut lines = String::new();
     for n in 0..30 {
+        if n == 15 {
+            let no = json!({"id": 99, "method": "permission.respond", "params": no});
+            lines += &format!("{no}\n");
+        }
         let piece = json!({"upload": id(1), "from": n * PIECE, "data": data});
-        lines += &format!(
-            "{}\n",
-            json!({"id": 100 + n, "method": "upload.piece", "params": piece})
-        );
+        let piece = json!({"id": 100 + n, "method": "upload.piece", "params": piece});
+        lines += &format!("{piece}\n");
     }
-    let no = json!({"request_id": asked.request_id, "decision": "deny"});
-    lines += &format!(
-        "{}\n",
-        json!({"id": 99, "method": "permission.respond", "params": no})
-    );
     let since = Instant::now();
     let mut answer = c.raw(&lines).await;
     let mut pieces = 0;
@@ -729,6 +727,7 @@ async fn a_permission_is_answered_within_a_second_while_a_large_upload_runs() {
         since.elapsed()
     );
     assert!(matches!(answer.outcome, Outcome::Result(_)), "{answer:?}");
+    assert!(pieces < 30, "the upload still runs");
     while pieces < 30 {
         let piece = c.raw("").await;
         assert!(matches!(piece.outcome, Outcome::Result(_)), "{piece:?}");

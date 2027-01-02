@@ -66,8 +66,7 @@ pub(crate) enum PictureOf {
     Attachment(AttachmentId),
 }
 
-/// Of a picture in base64.
-pub(crate) struct PicturePart {
+pub(crate) struct Base64Part {
     pub in_all: u64,
     pub padding: u64,
     pub text: String,
@@ -79,7 +78,7 @@ impl Store {
         of: PictureOf,
         from: u64,
         most: u64,
-    ) -> DbResult<Option<PicturePart>> {
+    ) -> DbResult<Option<Base64Part>> {
         let (data, id) = match of {
             PictureOf::View(id) => (
                 "SELECT item_json ->> '$.data' AS data FROM views
@@ -98,7 +97,7 @@ impl Store {
         );
         (self.snapshot()?.db)
             .query_row(&part, params![id, from as i64, most as i64], |r| {
-                Ok(PicturePart {
+                Ok(Base64Part {
                     in_all: r.get::<_, i64>(0)? as u64,
                     padding: r.get::<_, String>(1)?.matches('=').count() as u64,
                     text: r.get(2)?,

@@ -1,5 +1,3 @@
-//! What a window on another machine asks for because it cannot look at this disk (REMOTE.md §6, §7).
-
 use crate::App;
 use crate::errors::{bad_request, internal};
 use crate::features::uploads::{MAX_PIECE, Owner};
