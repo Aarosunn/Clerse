@@ -90,6 +90,10 @@ fn answers(window: &mut Window) -> (String, i64) {
     (release, version["pid"].as_i64().unwrap())
 }
 
+fn runs_there(laptop: &Laptop, far: &clerse_far::Machine) -> (String, i64) {
+    answers(&mut Window::of(laptop.to("Server", far).find()))
+}
+
 fn in_root(far: &clerse_far::Machine) -> Vec<String> {
     let all = on(far, "ls -A .local/lib/clerse 2>/dev/null; :");
     all.lines().map(str::to_owned).collect()
@@ -175,20 +179,20 @@ fn an_update_waits_for_a_running_reply_and_then_comes_without_a_question() {
     let far = bare("deny", |far| far);
     let laptop = Laptop::with(&["Server"]);
     let mut window = installed(&laptop, &far, &of_release("0.0.1"));
-    let (release, old) = answers(&mut window);
-    assert_eq!(release, "0.0.1");
     let (_, chat) = window.new_chat();
     let sent = window.ask("turn.send", json!({"node_id": chat, "prompt": "write"}));
 
     let programs = shipped(None);
     let mut finder = to(&laptop, &far, &programs);
-    let mut second = Window::of(finder.find());
+    let mut window = Window::of(finder.find());
+    let (release, old) = answers(&mut window);
+    assert_eq!(release, "0.0.1");
     let updater = finder.updater().expect("the daemon there is older");
     let Updated::Waits(what) = updater.update() else {
         panic!("it does not wait");
     };
     assert_eq!(what, "An update waits: 1 reply runs.");
-    assert_eq!(answers(&mut second), ("0.0.1".into(), old));
+    assert_eq!(answers(&mut window), ("0.0.1".into(), old));
 
     let reply = &sent["assistant_node"]["id"];
     window.ask("turn.cancel", json!({"node_id": reply}));
@@ -210,7 +214,6 @@ fn an_update_waits_for_a_running_reply_and_then_comes_without_a_question() {
 struct Updates {
     far: clerse_far::Machine,
     laptop: Laptop,
-    window: Window,
     pid: i64,
 }
 
@@ -220,12 +223,7 @@ impl Updates {
         let laptop = Laptop::with(&["Server"]);
         let mut window = installed(&laptop, &far, &of_release("0.0.1"));
         let (_, pid) = answers(&mut window);
-        Updates {
-            far,
-            laptop,
-            window,
-            pid,
-        }
+        Updates { far, laptop, pid }
     }
 
     fn updater(&self, programs: &TempDir) -> Updater {
@@ -234,15 +232,16 @@ impl Updates {
         finder.updater().expect("the daemon there is older")
     }
 
-    fn the_old_one_runs_on(&mut self) {
-        assert_eq!(answers(&mut self.window), ("0.0.1".into(), self.pid));
+    fn the_old_one_runs_on(&self) {
+        let runs = runs_there(&self.laptop, &self.far);
+        assert_eq!(runs, ("0.0.1".into(), self.pid));
         assert_eq!(in_root(&self.far).len(), 4, "no part is left");
     }
 }
 
 #[test]
 fn a_copy_that_is_cut_changes_nothing_and_the_next_one_works() {
-    let mut there = Updates::on(|far| far);
+    let there = Updates::on(|far| far);
     let programs = shipped(None);
     let mut updater = there.updater(&programs);
     let road = Road::to(there.far.at());
@@ -250,13 +249,14 @@ fn a_copy_that_is_cut_changes_nothing_and_the_next_one_works() {
     road.cut_after(Way::There, 400_000);
     let why = why(updater.update());
     assert!(why.starts_with("Can't reach Server"), "{why}");
-    assert_eq!(answers(&mut there.window), ("0.0.1".into(), there.pid));
+    let runs = runs_there(&there.laptop, &there.far);
+    assert_eq!(runs, ("0.0.1".into(), there.pid));
     assert!(matches!(updater.update(), Updated::Done));
 }
 
 #[test]
 fn a_copy_with_another_checksum_is_thrown_away() {
-    let mut there = Updates::on(|far| far);
+    let there = Updates::on(|far| far);
     let programs = shipped(None);
     let updater = there.updater(&programs);
     updater.shipped.programs().unwrap().unwrap();
@@ -278,7 +278,7 @@ fn a_full_disk_stops_the_copy_and_nothing_else() {
     let one = fs::metadata(clerse_far::daemon()).unwrap().len();
     let lies = "#!/bin/sh\necho disk 9999999 1 9999998 1% /\n";
     let small = |far: Bare| far.room(one * 3 / 2).stand_in("/usr/bin/df", lies);
-    let mut there = Updates::on(small);
+    let there = Updates::on(small);
     let why = why(there.updater(&shipped(None)).update());
     assert!(why.contains("No space left on device"), "{why}");
     there.the_old_one_runs_on();
@@ -293,8 +293,7 @@ fn a_new_version_that_does_not_start_leaves_the_old_one_answering() {
         why.contains("does not start") && why.contains("runs again"),
         "{why}"
     );
-    let mut window = Window::of(there.laptop.to("Server", &there.far).find());
-    assert_eq!(answers(&mut window).0, "0.0.1");
+    assert_eq!(runs_there(&there.laptop, &there.far).0, "0.0.1");
 }
 
 #[test]
@@ -350,6 +349,7 @@ fn a_newer_daemon_there_is_left_alone() {
             machine: Machine::new("Server", "far"),
             ssh: ssh_with(options(&far, far.at())),
             version: None,
+            patience: Patience::default(),
         };
         let programs = Shipped::in_folder(programs.path().into())
             .programs()
@@ -357,7 +357,7 @@ fn a_newer_daemon_there_is_left_alone() {
             .unwrap();
         let end = reach.install(&What::Put { programs, force }, &|_| {});
         assert!(matches!(end, End::Newer));
-        assert_eq!(answers(&mut window), ("9.9.9".into(), pid));
+        assert_eq!(runs_there(&laptop, &far), ("9.9.9".into(), pid));
     }
     assert_eq!(
         on(&far, "readlink .local/lib/clerse/current").trim(),
@@ -367,6 +367,8 @@ fn a_newer_daemon_there_is_left_alone() {
 
 const LOOKED: &str = "echo 'clerse_system Linux x86_64'; echo 'clerse_glibc glibc 9.9'; \
                       echo 'clerse_sha256sum /bin/x'; echo clerse_looked yes";
+
+const SOON: Duration = Duration::from_secs(1);
 
 #[test]
 fn a_far_side_that_answers_nonsense_or_without_end_is_given_up() {
@@ -378,7 +380,9 @@ fn a_far_side_that_answers_nonsense_or_without_end_is_given_up() {
         "yes".to_owned(),
         format!("{LOOKED}; yes"),
         format!("{LOOKED}; echo '{nonsense}'; cat >/dev/null"),
+        "exec sleep 600".into(),
         "exec yes clerse_system".into(),
+        "exec yes '{\"clerse_install\":1,\"is\":\"doing\"}'".into(),
         "echo '{\"clerse_install\":1,\"is\":5}'".into(),
         "exec yes '{\"clerse_install\":2,\"is\":\"done\"}'".into(),
     ];
@@ -387,6 +391,10 @@ fn a_far_side_that_answers_nonsense_or_without_end_is_given_up() {
             machine: Machine::new("Server", "far"),
             ssh: laptop.fake_ssh(&does),
             version: None,
+            patience: Patience {
+                silent: SOON,
+                longest: 2 * SOON,
+            },
         };
         let force = false;
         let programs = programs.clone();
@@ -408,6 +416,7 @@ fn what_the_far_side_says_is_never_part_of_a_command() {
         machine: Machine::new("Server", "far"),
         ssh: laptop.fake_ssh(&format!("{does}{LOOKED}")),
         version: None,
+        patience: Patience::default(),
     };
     let force = false;
     reach.install(&What::Put { programs, force }, &|_| {});

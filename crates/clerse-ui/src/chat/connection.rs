@@ -1,16 +1,20 @@
 use std::collections::VecDeque;
+use std::pin::pin;
 use std::task::Poll;
 use std::time::{Duration, Instant};
 
-use clerse_protocol::{Event, ServerMsg, socket_path};
+use clerse_protocol::{Event, ServerMsg, daemon_socket};
 use futures::StreamExt;
 use futures::channel::{mpsc::UnboundedReceiver, oneshot};
+use futures::future::select;
 use gpui::{AsyncWindowContext, BackgroundExecutor, Context, Task, WeakEntity, Window};
 
 use crate::app::client::remote;
 use crate::app::client::{Connection, Finder, Incoming};
 use crate::app::workbench::Workbench;
 use crate::state::no_daemon::{FarState, NoDaemon, Press};
+
+mod updates;
 
 const MAX_BATCH: usize = 256;
 
@@ -100,13 +104,17 @@ enum Next {
     Looks,
     After(Duration),
     OnPress,
+    OnPressOrAfter(Duration),
 }
 
 impl Way {
     fn find(&mut self, pressed: Option<Press>) -> Result<Connection, NoDaemon> {
         match self {
-            Way::Here(finder) => finder.find(&socket_path(), pressed),
-            Way::Far(finder) => finder.find(),
+            Way::Here(finder) => finder.find(&daemon_socket(), pressed),
+            Way::Far(finder) => {
+                pressed.into_iter().for_each(|press| finder.press(press));
+                finder.find()
+            }
         }
     }
 
@@ -121,6 +129,7 @@ impl Way {
         match (self, no) {
             (Way::Here(_), _) => Next::After(SECOND),
             (_, NoDaemon::Far { is, .. }) if *is == FarState::Opening => Next::Looks,
+            (_, NoDaemon::Old { .. }) => Next::OnPressOrAfter(updates::AGAIN),
             _ => Next::OnPress,
         }
     }
@@ -129,7 +138,7 @@ impl Way {
 async fn wait_for(mut finder: Finder, wait: Duration) -> Option<Way> {
     let (done, waited) = oneshot::channel();
     std::thread::spawn(move || {
-        finder.wait(&socket_path(), wait);
+        finder.wait(&daemon_socket(), wait);
         done.send(Way::Here(finder)).ok()
     });
     waited.await.ok()
@@ -184,6 +193,7 @@ pub fn run_connection(way: Way, window: &Window, cx: &mut Context<Workbench>) ->
     cx.spawn_in(window, async move |this, cx| {
         let mut last = None;
         let mut _late = Task::ready(());
+        let mut _updates = Task::ready(());
         loop {
             let (mut way, result) = looking.await;
             match result {
@@ -202,6 +212,7 @@ pub fn run_connection(way: Way, window: &Window, cx: &mut Context<Workbench>) ->
                     if ok.is_err() {
                         return;
                     }
+                    _updates = updates::keep_up(&mut way, &this, cx);
                     if !pump(&this, cx, rx).await {
                         return;
                     }
@@ -235,6 +246,10 @@ pub fn run_connection(way: Way, window: &Window, cx: &mut Context<Workbench>) ->
                         Next::Looks => {}
                         Next::After(wait) => cx.background_executor().timer(wait).await,
                         Next::OnPress => pressed(&this, cx).await,
+                        Next::OnPressOrAfter(wait) => {
+                            let waited = cx.background_executor().timer(wait);
+                            select(pin!(pressed(&this, cx)), waited).await;
+                        }
                     }
                 }
             }

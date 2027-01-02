@@ -1,23 +1,24 @@
-mod first_line;
+pub(super) mod first_line;
 pub(super) mod ssh;
-mod words;
+pub(super) mod words;
 
 use self::first_line::{First, Skipped};
 pub(super) use self::ssh::Line;
 use self::ssh::Running;
-use super::install::Updater;
+use super::install::{self, End, Reach, Shipped, Step, Updater, What};
 use super::{Connection, Link};
 use crate::app::machines::{self, Machine};
 use crate::state::no_daemon::{FarState, NoDaemon, Press};
 use crate::state::unix_ms;
 use clerse_protocol::{
     BridgeSays, Call, Can, ClientId, DaemonVersion, ErrorCode, Hex32, MachineId, NoBridge,
-    PROTOCOL, Place, new_key,
+    PROTOCOL, Place, new_key, release,
 };
 use std::io::BufReader;
 use std::os::unix::net::UnixStream;
 use std::path::PathBuf;
 use std::process::Command;
+use std::sync::mpsc::Receiver;
 use std::sync::{Arc, OnceLock};
 use std::time::{Duration, Instant};
 
@@ -57,6 +58,11 @@ pub struct Finder {
     last: Option<Arc<Running>>,
     met: Option<MachineId>,
     daemon: i64,
+    shipped: Arc<Shipped>,
+    installing: Option<Receiver<Step>>,
+    has_installed: bool,
+    is_behind: bool,
+    news: Option<String>,
 }
 
 struct Opening {
@@ -74,7 +80,14 @@ impl Finder {
             crate::app::gpu::own_environment(&mut ssh);
             ssh
         };
-        Finder::with(machine, list, Arc::new(ssh), Patience::default())
+        let mut finder = Finder::with(machine, list, Arc::new(ssh), Patience::default());
+        finder.shipped = Arc::new(Shipped::beside_the_app());
+        finder
+    }
+
+    pub fn that_installs_from(mut self, folder: PathBuf) -> Finder {
+        self.shipped = Arc::new(Shipped::in_folder(folder));
+        self
     }
 
     pub fn with(machine: Machine, list: PathBuf, ssh: Ssh, patience: Patience) -> Finder {
@@ -88,6 +101,11 @@ impl Finder {
             last: None,
             met: None,
             daemon: 0,
+            shipped: Arc::default(),
+            installing: None,
+            has_installed: false,
+            is_behind: false,
+            news: None,
         }
     }
 
@@ -103,17 +121,32 @@ impl Finder {
         words::out_of_reach(self.name(), None)
     }
 
-    pub fn that_installs_from(self, _folder: PathBuf) -> Finder {
-        self
+    pub fn take_news(&mut self) -> Option<String> {
+        self.news.take()
     }
 
-    pub fn press(&mut self, _press: Press) {}
-
     pub fn updater(&mut self) -> Option<Updater> {
-        None
+        let is_behind = self.is_behind;
+        is_behind.then(|| Updater {
+            reach: self.reach(),
+            shipped: self.shipped.clone(),
+        })
+    }
+
+    pub fn press(&mut self, press: Press) {
+        self.has_installed = false;
+        let force = press == Press::RestartNow;
+        if (force || press == Press::Install)
+            && let Some(Ok(programs)) = self.shipped.programs()
+        {
+            self.begin(What::Put { programs, force });
+        }
     }
 
     pub fn find(&mut self) -> Result<Connection, NoDaemon> {
+        if let Some(steps) = self.installing.take() {
+            self.go_on_installing(steps)?;
+        }
         let mut opening = match self.opening.take() {
             Some(opening) => opening,
             None => self.open()?,
@@ -135,7 +168,15 @@ impl Finder {
                 opening.line.end();
                 return Err(words::waits(FarState::NeedsYou));
             }
-            First::Ended => return Err(self.why_it_ended(&opening.line)),
+            First::Ended => {
+                return Err(match self.why_it_ended(&opening.line) {
+                    NoDaemon::Far {
+                        is: FarState::NoClerse,
+                        why,
+                    } => self.may_install(why),
+                    no => no,
+                });
+            }
             First::NoBridge => {
                 opening.line.end();
                 return Err(words::no_clerse_answered(self.name()));
@@ -146,7 +187,7 @@ impl Finder {
             BridgeSays::No { no, why } => {
                 opening.line.end();
                 Err(match no {
-                    NoBridge::NoDaemon => words::no_daemon(self.name()),
+                    NoBridge::NoDaemon => self.start(),
                     _ => words::needs_you(words::shown(&why)),
                 })
             }
@@ -158,9 +199,7 @@ impl Finder {
             last.end();
         }
         machines::check_ssh_name(&self.machine.ssh).map_err(words::needs_you)?;
-        let version = *(self.version).get_or_insert_with(|| ssh::version((self.ssh)()));
-        let command = ssh::to_run((self.ssh)(), &self.machine.ssh, version, ssh::THE_BRIDGE);
-        let (line, ours) = Line::start(command).map_err(|e| words::cannot_start(&e))?;
+        let (line, ours) = self.reach().start(ssh::THE_BRIDGE)?;
         self.last = Some(line.running());
         Ok(Opening {
             line,
@@ -169,6 +208,80 @@ impl Finder {
             since: Instant::now(),
             said_it_waits: false,
         })
+    }
+
+    fn reach(&mut self) -> Reach {
+        let version = *(self.version).get_or_insert_with(|| ssh::version((self.ssh)()));
+        Reach {
+            machine: self.machine.clone(),
+            ssh: self.ssh.clone(),
+            version,
+            patience: Default::default(),
+        }
+    }
+
+    fn begin(&mut self, what: What) {
+        self.installing = Some(install::begin(self.reach(), what));
+    }
+
+    fn go_on_installing(&mut self, steps: Receiver<Step>) -> Result<(), NoDaemon> {
+        match steps.recv() {
+            Ok(Step::Doing(what)) => {
+                self.installing = Some(steps);
+                Err(words::far(FarState::Opening, what))
+            }
+            Ok(Step::Ended(End::Done(news))) => {
+                self.has_installed = true;
+                self.news = news;
+                Ok(())
+            }
+            Ok(Step::Ended(End::Busy(work))) => Err(NoDaemon::Old {
+                work,
+                restarting: false,
+            }),
+            Ok(Step::Ended(End::Newer)) => Err(words::is_newer(self.name())),
+            Ok(Step::Ended(End::Failed(no))) => Err(no),
+            Err(_) => Err(words::no_clerse_answered(self.name())),
+        }
+    }
+
+    fn may_install(&mut self, why: String) -> NoDaemon {
+        let programs = match self.shipped.programs() {
+            None => return words::far(FarState::NoClerse, why),
+            Some(Err(why)) => return words::nothing_to_copy(self.name(), &why),
+            Some(Ok(programs)) => programs,
+        };
+        match self.reach().look(&programs) {
+            Ok(_) => words::may_install(
+                self.name(),
+                &programs.names().join(" and "),
+                programs.bytes(),
+            ),
+            Err(no) => no,
+        }
+    }
+
+    fn start(&mut self) -> NoDaemon {
+        if self.has_installed {
+            return words::no_daemon(self.name());
+        }
+        self.begin(What::Start);
+        words::far(
+            FarState::Opening,
+            format!("Starting Clerse on {}…", self.name()),
+        )
+    }
+
+    fn update(&mut self) -> NoDaemon {
+        match self.shipped.programs() {
+            Some(Ok(programs)) if !self.has_installed => {
+                let force = false;
+                self.begin(What::Put { programs, force });
+                let doing = format!("Updating Clerse on {}…", self.name());
+                words::far(FarState::Opening, doing)
+            }
+            _ => words::is_older(self.name()),
+        }
     }
 
     fn why_it_ended(&self, line: &Line) -> NoDaemon {
@@ -204,7 +317,7 @@ impl Finder {
             Ok(Err(e)) => {
                 line.end();
                 return Err(match e.code {
-                    ErrorCode::BadRequest => words::is_older(self.name()),
+                    ErrorCode::BadRequest => self.update(),
                     _ => words::needs_you(words::shown(&e.message)),
                 });
             }
@@ -226,7 +339,7 @@ impl Finder {
             return Err(words::is_newer(self.name()));
         }
         let (PROTOCOL, Some(machine)) = (far.protocol, far.machine) else {
-            return Err(words::is_older(self.name()));
+            return Err(self.update());
         };
         if self.met.as_ref().is_some_and(|met| *met != machine.id) {
             return Err(words::is_another());
@@ -234,6 +347,8 @@ impl Finder {
         machines::met(&self.list, self.name(), &machine.id).map_err(words::needs_you)?;
         self.met = Some(machine.id.clone());
         self.daemon = far.started_at;
+        self.has_installed = false;
+        self.is_behind = release(&far.version) < release(env!("CARGO_PKG_VERSION"));
         Ok(Met {
             machine: machine.id,
             can: far.can,

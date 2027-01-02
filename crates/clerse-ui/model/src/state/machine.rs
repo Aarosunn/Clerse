@@ -1,6 +1,7 @@
+use std::collections::HashSet;
 use std::path::{Path, PathBuf};
 
-use clerse_protocol::{MachineId, data_dir};
+use clerse_protocol::{MachineId, ProjectId, data_dir};
 
 use super::{Model, unix_ms};
 use crate::app::client::remote::Met;
@@ -53,6 +54,11 @@ impl Model {
     pub fn meet(&mut self, met: &Met) {
         self.of.key = MachineKey::Far(met.machine.clone());
         self.of.clock_ahead = met.clock_ahead;
+    }
+
+    pub fn working_projects(&self) -> HashSet<ProjectId> {
+        let working = self.activity.iter().filter(|(_, since)| since.is_some());
+        working.map(|(project, _)| *project).collect()
     }
 
     pub fn machine(&self) -> &MachineKey {

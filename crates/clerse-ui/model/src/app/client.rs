@@ -382,7 +382,7 @@ fn start_daemon(socket: &Path) -> Result<Started, String> {
     let note = PathBuf::from(note);
     new_note(&note).map_err(|e| format!("Clerse can't write {}: {e}", note.display()))?;
     Ok(Started {
-        child: Some(spawn_daemon(&log, &note)?),
+        child: Some(spawn_daemon(socket, &log, &note)?),
         since: Instant::now(),
         note,
         log,
@@ -650,7 +650,8 @@ fn open_log(path: &Path) -> std::io::Result<File> {
         .open(path)
 }
 
-fn spawn_daemon(log: &Path, note: &Path) -> Result<Child, String> {
+fn spawn_daemon(socket: &Path, log: &Path, note: &Path) -> Result<Child, String> {
+    let elsewhere = (socket != clerse_protocol::socket_path()).then_some(("CLERSE_SOCKET", socket));
     let beside = std::env::current_exe()
         .ok()
         .and_then(|exe| exe.parent().map(|d| d.join("clerse-daemon")))
@@ -660,6 +661,7 @@ fn spawn_daemon(log: &Path, note: &Path) -> Result<Child, String> {
         open_log(log).map_err(|e| format!("Clerse can't write {}: {e}", log.display()))?;
     in_own_session(super::gpu::own_environment(&mut Command::new(&program)))
         .env("CLERSE_START_NOTE", note)
+        .envs(elsewhere)
         .stdin(Stdio::null())
         .stdout(Stdio::null())
         .stderr(messages)
