@@ -90,6 +90,7 @@ mod stream;
 mod suggest;
 mod tab_row;
 mod tables;
+mod terminal_windows;
 mod text_box;
 mod text_chips;
 mod tips;
