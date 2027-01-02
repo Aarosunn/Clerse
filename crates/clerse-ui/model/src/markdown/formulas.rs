@@ -1,7 +1,8 @@
 use super::options;
+use clerse_theme::sprig::{self, Piece};
 use pulldown_cmark::{Event, Parser, Tag, TagEnd};
 use std::borrow::Cow;
-use std::collections::VecDeque;
+use std::collections::{HashMap, VecDeque};
 use std::iter::repeat_n;
 
 pub(super) const MASK: char = '\u{1}';
@@ -10,6 +11,7 @@ const LEAST_READ: usize = 2048;
 #[derive(Debug, PartialEq)]
 pub(super) enum Found {
     Formula(String),
+    Piece(Piece),
     Unfinished(String),
 }
 
@@ -17,7 +19,7 @@ pub(super) fn headings_for_formulas(
     text: &str,
     streaming: bool,
 ) -> (Cow<'_, str>, VecDeque<Found>) {
-    let has_sign = text.contains("$$") || text.contains("\\[");
+    let has_sign = signs().any(|signs| text.contains(signs.open));
     if !has_sign || text.contains(MASK) {
         return (text.into(), VecDeque::new());
     }
@@ -36,7 +38,7 @@ struct Reader<'a> {
     outermost_block: usize,
     done: usize,
     found: VecDeque<Found>,
-    closed_dollar: Option<usize>,
+    closing: Closing,
 }
 
 struct Next {
@@ -45,11 +47,20 @@ struct Next {
     formula: Found,
 }
 
-#[derive(Default)]
+#[derive(Clone, Copy)]
+struct Signs {
+    open: &'static str,
+    close: &'static str,
+    sprig: Option<&'static str>,
+}
+
 struct FailedSearch {
     quotes: usize,
     to: usize,
 }
+
+type Unclosed = HashMap<&'static str, FailedSearch>;
+type Closing = HashMap<&'static str, usize>;
 
 #[derive(Clone, Copy)]
 struct Lines {
@@ -67,7 +78,7 @@ impl<'a> Reader<'a> {
             outermost_block: 0,
             done: 0,
             found: VecDeque::new(),
-            closed_dollar: None,
+            closing: Closing::new(),
         }
     }
 
@@ -79,7 +90,7 @@ impl<'a> Reader<'a> {
         let mut unsettled = None;
         let mut depth = 0;
         let (mut quotes, mut starts_line) = (0, false);
-        let mut no_bracket = FailedSearch::default();
+        let mut unclosed = Unclosed::new();
         let mut lines: Option<Lines> = None;
         let mut starts_lines = None;
         let parser = Parser::new_ext(&self.masked[start..end], options());
@@ -98,8 +109,8 @@ impl<'a> Reader<'a> {
                     from,
                     quotes,
                     self.streaming,
-                    &mut no_bracket,
-                    &mut self.closed_dollar,
+                    &mut unclosed,
+                    &mut self.closing,
                 )
             {
                 self.done = next.to;
@@ -230,10 +241,24 @@ fn ends_in_heading(text: &str) -> bool {
     })
 }
 
-fn signs_at(text: &str) -> Option<&'static str> {
-    [("$$", "$$"), ("\\[", "\\]")]
-        .into_iter()
-        .find_map(|(open, close)| text.starts_with(open).then_some(close))
+fn signs() -> impl Iterator<Item = Signs> {
+    let own = [("$$", "$$"), ("\\[", "\\]")].map(|(open, close)| Signs {
+        open,
+        close,
+        sprig: None,
+    });
+    let of_sprigs = sprig::on().iter().flat_map(|half| {
+        half.signs.iter().map(|signs| Signs {
+            open: signs.open,
+            close: signs.close,
+            sprig: Some(half.text.about.name),
+        })
+    });
+    own.into_iter().chain(of_sprigs)
+}
+
+fn signs_at(text: &str) -> Option<Signs> {
+    signs().find(|signs| text.starts_with(signs.open))
 }
 
 fn read(
@@ -241,14 +266,15 @@ fn read(
     from: usize,
     quotes: usize,
     streaming: bool,
-    no_bracket: &mut FailedSearch,
-    closed_dollar: &mut Option<usize>,
+    unclosed: &mut Unclosed,
+    closing: &mut Closing,
 ) -> Option<Next> {
-    let close = signs_at(&text[from..])?;
-    if close == "\\]" && from < no_bracket.to && quotes >= no_bracket.quotes {
+    let Signs { open, close, sprig } = signs_at(&text[from..])?;
+    let opens_as_it_closes = open == close;
+    if (unclosed.get(close)).is_some_and(|known| from < known.to && quotes >= known.quotes) {
         return None;
     }
-    let closes_another = *closed_dollar == Some(from);
+    let closes_another = closing.get(close) == Some(&from);
     let column = from - line_start(text, from);
     let mut source = String::new();
     let mut to = from;
@@ -260,19 +286,21 @@ fn read(
         if own.trim().is_empty() {
             break;
         }
-        let inner = if source.is_empty() { 2 } else { 0 };
+        let inner = if source.is_empty() { open.len() } else { 0 };
         if let Some(at) = find(&own[inner..], close) {
             let end = inner + at + close.len();
             source.push_str(&own[..end]);
-            let has_code = !source[2..source.len() - 2].trim().is_empty();
+            let code = &source[open.len()..source.len() - close.len()];
+            let has_code = !code.trim().is_empty();
             let is_formula = has_code && own[end..].trim().is_empty();
-            if close == "$$" && !is_formula && !closes_another {
-                *closed_dollar = Some(to + line.len() - own.len() + inner + at);
+            if opens_as_it_closes && !is_formula && !closes_another {
+                closing.insert(close, to + line.len() - own.len() + inner + at);
             }
             to += line.trim_end_matches(['\n', '\r']).len();
-            let formula = match streaming && !line.ends_with('\n') {
-                true => Found::Unfinished(source),
-                false => Found::Formula(source),
+            let formula = match sprig {
+                _ if streaming && !line.ends_with('\n') => Found::Unfinished(source),
+                Some(sprig) => Found::Piece(Piece { sprig, source }),
+                None => Found::Formula(source),
             };
             return is_formula.then_some(Next { from, to, formula });
         }
@@ -284,8 +312,8 @@ fn read(
         let formula = Found::Unfinished(source);
         return Some(Next { from, to, formula });
     }
-    if close == "\\]" {
-        *no_bracket = FailedSearch { quotes, to };
+    if !opens_as_it_closes {
+        unclosed.insert(close, FailedSearch { quotes, to });
     }
     None
 }

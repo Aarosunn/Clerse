@@ -601,7 +601,7 @@ pub const QUEUE_EDIT_TIP: &str = "Edit (\u{2191} in an empty box)";
 pub const QUEUE_REMOVE_TIP: &str = "Remove";
 
 fn paragraphs(text: &str) -> Vec<SharedString> {
-    let text = clerse_math::doc::as_typed(text);
+    let text = crate::sprig::plain_words(text);
     let lines: Vec<&str> = text.lines().map(str::trim).collect();
     let paragraphs = lines.split(|l| l.is_empty()).filter(|p| !p.is_empty());
     paragraphs.map(|p| p.join(" ").into()).collect()
@@ -1314,6 +1314,12 @@ mod tests {
     fn a_queued_formula_shows_as_it_was_typed() {
         let rows = paragraphs("so \\(x^2\\)\nis\n\nnext $5");
         assert_eq!(rows, ["so x^2 is", "next $5"]);
+    }
+
+    #[test]
+    fn a_queued_piece_of_a_sprig_shows_as_plain_words() {
+        crate::sprig::start(&[crate::sprig::tiny::TINY], &[]);
+        assert_eq!(paragraphs("so {{a}}\nis\n\n{{b}}"), ["so a! is", "b!"]);
     }
 
     #[test]

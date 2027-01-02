@@ -1106,6 +1106,11 @@ impl Model {
         self.wipes.replaced.clear();
     }
 
+    pub(super) fn wipes_are_open(&self) -> bool {
+        let w = &self.wipes;
+        !(w.out.is_empty() && w.gos.is_empty() && w.open.is_empty() && w.replaced.is_empty())
+    }
+
     pub(super) fn wipes_lost(&mut self) {
         for Renamed { from, to, .. } in self.take_renames_to_swap_back().into_iter().rev() {
             self.undo.renumber(to, from);

@@ -25,6 +25,12 @@ impl Model {
         }
     }
 
+    pub(super) fn ask_for_unknown_chats_here(&mut self) {
+        if let Some(canvas) = self.canvas.chats().cloned() {
+            self.ask_for_unknown_chats(&canvas);
+        }
+    }
+
     pub(super) fn chat_answered(
         &mut self,
         call: &Call,

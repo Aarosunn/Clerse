@@ -3,6 +3,7 @@
 
 pub mod again;
 pub mod remote;
+pub mod updates;
 mod writer;
 
 use self::again::Open;
@@ -28,6 +29,7 @@ use std::time::{Duration, Instant};
 pub enum Incoming {
     Msg(Box<ServerMsg>),
     Nodes(u64, Vec<Node>),
+    Unread,
     Stuck(bool),
     Closed(String),
 }
@@ -44,7 +46,7 @@ impl Incoming {
                 ServerMsg::Event(_) => None,
             },
             Incoming::Nodes(id, _) => Some(*id),
-            Incoming::Stuck(_) | Incoming::Closed(_) => None,
+            Incoming::Unread | Incoming::Stuck(_) | Incoming::Closed(_) => None,
         }
     }
 }
@@ -59,13 +61,19 @@ pub struct Conn {
     place: Option<Place>,
     line: Option<remote::Line>,
     pub met: Option<remote::Met>,
+    pub told: updates::Told,
 }
 
 type Lists = Arc<Mutex<HashSet<u64>>>;
 
 impl Conn {
     pub fn send(&mut self, call: Call) -> std::io::Result<u64> {
-        let open = self.open(call);
+        let line = call.clone();
+        self.send_as(call, line)
+    }
+
+    pub fn send_as(&mut self, call: Call, line: Call) -> std::io::Result<u64> {
+        let open = self.open(call, line);
         self.write(&open)?;
         let id = open.id;
         self.pending.insert(id, (self.sent, open));
@@ -442,6 +450,7 @@ struct Link {
     started_at: i64,
     place: Option<Place>,
     line: Option<remote::Line>,
+    told: updates::Told,
 }
 
 impl Link {
@@ -460,6 +469,7 @@ impl Link {
             started_at: 0,
             place: None,
             line: None,
+            told: Default::default(),
         })
     }
 
@@ -508,6 +518,7 @@ impl Link {
                 self.put_aside = version.put_aside.take();
                 self.started_at = version.started_at;
                 self.place = again::place_of(&version);
+                self.told = updates::Told::by(&version);
                 Ok(version)
             }
             Err(e) if e.code == ErrorCode::NotAllowed => {
@@ -579,6 +590,7 @@ impl Link {
             place: self.place,
             line: self.line,
             met: None,
+            told: self.told,
         };
         Ok((conn, rx))
     }
@@ -604,10 +616,15 @@ fn read_loop(
                 }
             }
             // Its size only: a folder's variables stand in no log (ADR 0032).
-            Err(e) => eprintln!(
-                "clerse: a daemon line of {} bytes does not read: {e}",
-                line.len()
-            ),
+            Err(e) => {
+                eprintln!(
+                    "clerse: a daemon line of {} bytes does not read: {e}",
+                    line.len()
+                );
+                if is_event(&line) && !deliver(Incoming::Unread) {
+                    return "window closed".into();
+                }
+            }
         }
     }
     "socket closed".into()
@@ -625,6 +642,10 @@ fn read(line: &str, lists: &Lists) -> serde_json::Result<Incoming> {
         return Ok(Incoming::Nodes(id, result));
     }
     serde_json::from_str(line).map(Incoming::msg)
+}
+
+fn is_event(line: &str) -> bool {
+    serde_json::from_str::<serde_json::Value>(line).is_ok_and(|v| v.get("event").is_some())
 }
 
 fn response_id(line: &str) -> Option<u64> {
@@ -705,7 +726,9 @@ pub fn pair() -> (Connection, UnixStream) {
 
 #[cfg(any(test, feature = "test-support"))]
 pub fn pair_with(version: &DaemonVersion) -> (Connection, UnixStream) {
-    pair_from(first_id(), again::place_of(version))
+    let ((mut conn, said), daemon) = pair_from(first_id(), again::place_of(version));
+    conn.told = updates::Told::by(version);
+    ((conn, said), daemon)
 }
 
 #[cfg(any(test, feature = "test-support"))]
@@ -721,6 +744,7 @@ fn pair_from(next_id: u64, place: Option<Place>) -> (Connection, UnixStream) {
         started_at: 0,
         place,
         line: None,
+        told: Default::default(),
     };
     (link.run().unwrap(), daemon)
 }

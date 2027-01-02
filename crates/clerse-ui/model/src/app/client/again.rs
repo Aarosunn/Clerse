@@ -1,8 +1,8 @@
 use std::collections::HashMap;
 
 use clerse_protocol::{
-    Call, Can, DaemonVersion, ErrorCode, NodeId, Once, PermissionRequest, Place, Request, Resumed,
-    RpcError, encode,
+    Call, Can, DaemonVersion, ErrorCode, MachineId, NodeId, Once, PermissionRequest, Place,
+    Request, Resumed, RpcError, encode,
 };
 use serde::Deserialize;
 use serde_json::Value;
@@ -16,6 +16,7 @@ use crate::state::{same_request, sets_a_value};
 pub struct Open {
     pub id: u64,
     pub call: Call,
+    line: Call,
     pub written: bool,
     since: Option<Place>,
     only_asks: bool,
@@ -186,14 +187,14 @@ impl Open {
         let drop = self.only_asks;
         encode(&Request {
             id: self.id,
-            call: self.call.clone(),
+            call: self.line.clone(),
             once: (self.since.clone()).map(|since| Once { since, drop }),
         })
     }
 }
 
 impl Conn {
-    pub(super) fn open(&mut self, call: Call) -> Open {
+    pub(super) fn open(&mut self, call: Call, line: Call) -> Open {
         loop {
             self.next_id += 1;
             if !self.pending.contains_key(&self.next_id) {
@@ -204,6 +205,7 @@ impl Conn {
         Open {
             id: self.next_id,
             call,
+            line,
             written: false,
             since: self.place.clone().filter(|_| counts),
             only_asks: false,
@@ -242,6 +244,7 @@ pub struct Unsettled {
     answers: Vec<(Open, PermissionRequest)>,
     stops: HashMap<u64, NodeId>,
     stops_lost: Vec<(Call, NodeId)>,
+    machine: Option<MachineId>,
 }
 
 fn waiting_in(call: &Call, answer: &Value) -> Option<Vec<PermissionRequest>> {
@@ -258,17 +261,24 @@ fn waiting_in(call: &Call, answer: &Value) -> Option<Vec<PermissionRequest>> {
 impl Live {
     pub fn connected(&mut self, mut conn: Conn) {
         let held = std::mem::take(&mut self.unsettled.held);
-        if conn.place.is_some() {
+        let knows_them = conn.place.is_some() && conn.told.machine == self.unsettled.machine;
+        if knows_them {
             held.into_iter().for_each(|open| conn.repeat(open));
         } else if !held.is_empty() {
             held.iter().for_each(|open| self.is_lost(open));
             self.model.in_flight_ends(&[]);
         }
-        if conn.place.is_none() {
+        if let (Some(was), Some(is)) = (&self.unsettled.machine, &conn.told.machine)
+            && was != is
+        {
+            self.model.forgets_values_set();
+        }
+        if !knows_them {
             self.unsettled = Unsettled::default();
         }
+        let told = conn.told.clone();
         self.conn = Some(conn);
-        let calls = self.model.on_connected();
+        let calls = self.model.connects(told);
         self.send_all(calls);
     }
 
@@ -280,7 +290,11 @@ impl Live {
     }
 
     pub(crate) fn loses_the_connection(&mut self, why: &str) {
-        let open = self.conn.take().map_or_else(Vec::new, |mut c| c.drain());
+        let mut open = vec![];
+        if let Some(mut conn) = self.conn.take() {
+            self.unsettled.machine = conn.told.machine.take();
+            open = conn.drain();
+        }
         for open in open {
             let after = after_a_loss(&open.call, self.model.holds_words(&open.call));
             let is_ours = open.since.is_some() && !self.model.goes_out_anew(open.id, &open.call);
@@ -369,7 +383,7 @@ impl Live {
         let Some(conn) = &mut self.conn else { return };
         let new = Open {
             is_renewed: true,
-            ..conn.open(open.call)
+            ..conn.open(open.call, open.line)
         };
         self.model.undo.sent_as(open.id, new.id);
         self.unsettled
@@ -449,6 +463,7 @@ impl Live {
             self.model.sent_by_an_older_app(&call, stood, newest, card);
             conn.repeat(Open {
                 id: request,
+                line: call.clone(),
                 call,
                 written: true,
                 since: Some(since),

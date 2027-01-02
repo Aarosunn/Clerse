@@ -5,7 +5,6 @@ use crate::state::IdMap;
 use std::collections::{HashMap, HashSet};
 use std::rc::Rc;
 
-use clerse_math::doc::as_typed;
 use clerse_protocol::{
     Aside, AsideId, Call, Node, NodeId, NodeStatus, ViewId, ViewItem, ViewKind, ViewState,
 };
@@ -13,6 +12,7 @@ use clerse_theme::components::{
     self as ui, AgentLook, BtwAction, DrawFigure, LeftPopupLook, RingHandler,
 };
 use clerse_theme::motion::FLASH_MS;
+use clerse_theme::sprig::plain_words;
 use clerse_theme::tokens::*;
 use gpui::{
     AnyElement, App, AppContext, Context, Entity, InteractiveElement, IntoElement, ParentElement,
@@ -856,7 +856,7 @@ fn history_el(
 fn history_row(r: &HistoryRow, is_open: bool, figures: Option<DrawFigure>) -> ui::BtwRow {
     ui::BtwRow {
         id: r.id,
-        question: as_typed(&r.question).into_owned().into(),
+        question: plain_words(&r.question).into_owned().into(),
         answer: answer_line(r).into(),
         full: if is_open {
             answer_blocks(&r.answer, r.failed, !r.done)
@@ -1041,6 +1041,15 @@ mod tests {
         assert_eq!(pin_item(&a).title, "is 1/2 > x?");
         let row = history_row(&history_rows(&[&a], 0)[0], false, None);
         assert_eq!(row.question, "is 1/2 > x?");
+    }
+
+    #[test]
+    fn a_question_with_a_piece_of_a_sprig_is_listed_as_plain_words() {
+        clerse_theme::sprig::start(&[clerse_theme::sprig::tiny::TINY], &[]);
+        let mut a = aside(5, 2);
+        a.question = "is {{a}} so?".into();
+        let row = history_row(&history_rows(&[&a], 0)[0], false, None);
+        assert_eq!(row.question, "is a! so?");
     }
 
     #[test]

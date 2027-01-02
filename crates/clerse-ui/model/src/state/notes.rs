@@ -373,6 +373,21 @@ impl Model {
         self.change_cards_again();
     }
 
+    pub(super) fn cards_differ(&self) -> bool {
+        let mut others = self.other_texts.iter();
+        !self.unsaved.is_empty()
+            || !self.cards_again.is_empty()
+            || others.any(|p| Some(p.project) == self.project)
+    }
+
+    pub(super) fn views_stand(&mut self) {
+        for i in 0..self.views.len() {
+            self.card_seen(&self.views[i].clone());
+        }
+        self.docked_cards_listed();
+        self.figures_read();
+    }
+
     fn make_other_texts(&mut self) {
         let mut i = 0;
         while let Some(p) = self.other_texts.get(i) {

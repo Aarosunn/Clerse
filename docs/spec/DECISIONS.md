@@ -863,7 +863,7 @@ Before, every new process copied the session. So the terminal listed old copies,
 - Rejected: a port of our own with pairing tokens (study 111): a second door and encryption to keep right, where `ssh` is there and trusted. `ssh -L` to the socket: a socket here for every program of the user, and a right that servers switch off. Keeping the last events and sending them again: too many, and words that a /wipe must hunt. Syncing databases: two truths. The copy in SQLite: erased words stay in its pages.
 
 ## ADR 0053: A sprig is an extension, and the core never names one
-2027-01-02 · accepted (owner's job; what the owner did not decide is marked **[C]** in the page). Replaces the line "Plugin host" in SPEC §9; changes no decision of SPEC §4. The whole design: `SPRIGS.md`. Not built.
+2027-01-02 · accepted (owner's job; what the owner did not decide is marked **[C]** in the page). Replaces the line "Plugin host" in SPEC §9; changes no decision of SPEC §4. The whole design: `SPRIGS.md`.
 
 **Why.** Formulas are spread over the message box, the chat, the side questions, the titles, the protocol and a saved field. Not everyone needs them. The next such feature would be woven in the same way, and each makes the core harder to read and to trust.
 
@@ -876,3 +876,4 @@ Before, every new process copied the session. So the terminal listed old copies,
 - Actions, events, panels, agent tools and storage of its own are a direction only.
 - Open, for the owner: sprigs of other people, and new UI from them. The page lists what that would need.
 - Rejected for now: a sandbox, an installer and a library of sprigs. They serve only sprigs of other people.
+- **Built 2027-01-02:** the crate `clerse-sprig`, `sprig.rs` in `clerse-theme`, a list in each `main.rs` (both empty), and the points for plain words, the words for a correction, a piece in a reply, an action with its key, and the editor of a message box. Claude's choices: a sprig is a plain value with functions, set once at the start; the switches are a file, `sprigs.json`, and a broken one turns nothing off; a key that the core has is never taken over; typed math goes through the same trait as the box of a sprig.

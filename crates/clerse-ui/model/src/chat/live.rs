@@ -12,7 +12,7 @@ use gpui::Keystroke;
 use serde_json::Value;
 
 use crate::app::client::again::Unsettled;
-use crate::app::client::{Conn, Incoming};
+use crate::app::client::{Conn, Incoming, updates};
 use crate::app::stats::FrameStats;
 use crate::canvas::scene::{Rect, WinId};
 use crate::canvas::section::{self, Drawn};
@@ -316,6 +316,7 @@ impl Live {
         let mut written = vec![];
         let calls = self.model.hold_for_docked_files(calls);
         calls.iter().for_each(|call| self.is_answered_anew(call));
+        let calls = self.model.updates.holds_back(calls);
         let outbox = cfg!(any(test, feature = "test-support"))
             && self.conn.is_none()
             && self.model.connected;
@@ -331,7 +332,10 @@ impl Live {
                 continue;
             }
             let res = match self.conn.as_mut() {
-                Some(conn) => conn.send(call.clone()),
+                Some(conn) => {
+                    let line = self.model.with_seen(&call);
+                    conn.send_as(call.clone(), line)
+                }
                 None => Err(ErrorKind::NotConnected.into()),
             };
             match res {
@@ -339,6 +343,7 @@ impl Live {
                     written.push(req);
                     self.model.on_sent(req, token);
                     self.was_sent(req, &call);
+                    self.model.updates.sent(req, &call);
                     #[cfg(any(test, feature = "test-support"))]
                     self.outbox.push(call);
                 }
@@ -364,8 +369,16 @@ impl Live {
 
     pub fn on_incoming_at(&mut self, msg: Incoming, now_ms: i64) {
         let mut touched = None;
+        let told = match &msg {
+            Incoming::Msg(m) => match &**m {
+                ServerMsg::Event(event) => Some(event.n),
+                ServerMsg::Response(_) => None,
+            },
+            _ => None,
+        };
         match msg {
             Incoming::Msg(m) => match *m {
+                ServerMsg::Event(msg) if !self.model.takes(&msg) => touched = Some(vec![]),
                 ServerMsg::Event(msg) => {
                     self.conn.iter_mut().for_each(|c| c.heard(msg.n));
                     touched = self.model.touches(&msg);
@@ -427,7 +440,9 @@ impl Live {
                     };
                     let read = result.is_ok();
                     let call = open.call.clone();
+                    let reads = (result.as_ref()).is_ok_and(|v| updates::reads(&call, v));
                     let next = self.is_answered(open, result);
+                    self.model.list_answered(r.id, &call, reads);
                     self.model.hear_running(now_ms);
                     if read && next.is_empty() {
                         touched = answer_touches(&call);
@@ -440,14 +455,26 @@ impl Live {
                     return;
                 };
                 let next = self.model.on_nodes(id, &call, nodes);
+                self.model.list_answered(id, &call, true);
                 self.model.hear_running(now_ms);
                 self.ask(next);
             }
+            Incoming::Unread => self.model.updates.not_read(),
             Incoming::Stuck(on) => self.model.on_stuck(on),
             Incoming::Closed(why) => {
                 self.loses_the_connection(&why);
                 self.looks = Default::default();
             }
+        }
+        if let Some(n) = told {
+            self.model.updates.taken(n);
+        }
+        if let Some(next) = self.model.all_in() {
+            self.ask(next);
+            touched = None;
+        }
+        while let Some(call) = self.model.updates.next_large() {
+            self.ask(vec![call]);
         }
         self.stops_again();
         self.sync_guard();

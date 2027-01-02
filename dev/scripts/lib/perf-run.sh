@@ -45,7 +45,7 @@ cleanup() {
     kill "$daemon_pid" 2>/dev/null || true
     wait "$daemon_pid" 2>/dev/null || true
   fi
-  stop_daemon_at "$work/clerse.sock"
+  stop_daemon_of "$work/data" || rc=$((rc > 0 ? rc : 1))
   rm -rf "$work"
   exit "$rc"
 }

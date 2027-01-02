@@ -6,6 +6,7 @@ use self::first_line::{First, Skipped};
 pub(super) use self::ssh::Line;
 use self::ssh::Running;
 use super::again::place_of;
+use super::updates::Told;
 use super::{Connection, Link};
 use crate::app::machines::{self, Machine};
 use crate::state::no_daemon::{FarState, NoDaemon};
@@ -181,6 +182,7 @@ impl Finder {
             started_at: 0,
             place: None,
             line: None,
+            told: Default::default(),
         };
         let asked_at = unix_ms();
         let answer = link.ask(Call::DaemonVersion {
@@ -204,6 +206,7 @@ impl Finder {
         let met = match version {
             Ok(version) => {
                 link.place = place_of(&version);
+                link.told = Told::by(&version);
                 self.meet(version, here)
             }
             Err(_) => Err(words::no_clerse_answered(self.name())),
