@@ -70,8 +70,8 @@ else
 fi
 
 if [ "$need_build" = 1 ] && [ "${PERF_NO_BUILD:-0}" != 1 ]; then
-  echo "perf.sh: building release binaries (clerse-ui, clerse-daemon)..." >&2
-  build_cmd=(cargo build --manifest-path "$root/Cargo.toml" --release -j 6 -p clerse-ui -p clerse-daemon
+  echo "perf.sh: building release binaries (clerse-ui, clerse-daemon, clerse-shells)..." >&2
+  build_cmd=(cargo build --manifest-path "$root/Cargo.toml" --release -j 6 -p clerse-ui -p clerse-daemon -p clerse-shells
     --features clerse-ui/perf-counters)
   if [ -n "$cap_build" ]; then
     "$cap_build" "${build_cmd[@]}"

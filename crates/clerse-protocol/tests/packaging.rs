@@ -1,8 +1,11 @@
 use std::fs;
+use std::os::unix::fs::PermissionsExt;
 use std::path::Path;
 use std::process::Command;
 
 const READY: &str = "CLERSE_VT_LIBRARY";
+
+const PROGRAMS: [&str; 3] = ["clerse", "clerse-daemon", "clerse-shells"];
 
 const TEXTS: [(&str, &str); 14] = [
     ("LICENSE", "Aaron Sun"),
@@ -77,4 +80,34 @@ fn packaging_asks_for_zig_only_without_a_ready_library() {
     };
     assert_eq!(asked(None), "cargo zig");
     assert_eq!(asked(Some("/ready/libghostty-vt.a")), "cargo");
+}
+
+#[test]
+fn packaging_builds_all_programs() {
+    let folder = tempfile::tempdir().unwrap();
+    let said = with_the_recipe(
+        "cargo() { printf '%s\\n' \"$@\"; }\nbuild",
+        folder.path(),
+        None,
+    );
+    let words: Vec<_> = said.lines().collect();
+    let after_bin = words.windows(2).filter(|pair| pair[0] == "--bin");
+    let built: Vec<_> = after_bin.map(|pair| pair[1]).collect();
+    assert_eq!(built, PROGRAMS, "cargo {words:?}");
+}
+
+#[test]
+fn packaging_installs_all_programs() {
+    let pkgdir = tempfile::tempdir().unwrap();
+    with_the_recipe(PACKAGE, pkgdir.path(), None);
+    let installed = fs::read_dir(pkgdir.path().join("usr/bin")).unwrap();
+    let mut installed: Vec<_> = installed
+        .map(|entry| {
+            let entry = entry.unwrap();
+            let mode = entry.metadata().unwrap().permissions().mode() & 0o7777;
+            (entry.file_name().into_string().unwrap(), mode)
+        })
+        .collect();
+    installed.sort();
+    assert_eq!(installed, PROGRAMS.map(|name| (name.to_owned(), 0o755)));
 }

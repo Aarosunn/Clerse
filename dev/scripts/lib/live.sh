@@ -37,8 +37,9 @@ live_init() {
   live_bin=$(live_programs)
   local b
   for b in clerse clerse-daemon clerse-fake-claude; do
-    [ -x "$live_bin/$b" ] || { echo "live: $live_bin/$b not built (cargo build${LIVE_PROFILE:+ --profile $LIVE_PROFILE} -p clerse-ui -p clerse-daemon)" >&2; return 1; }
+    [ -x "$live_bin/$b" ] || { echo "live: $live_bin/$b not built (cargo build${LIVE_PROFILE:+ --profile $LIVE_PROFILE} -p clerse-ui -p clerse-daemon -p clerse-shells)" >&2; return 1; }
   done
+  [ -x "$live_bin/clerse-shells" ] || echo "live: $live_bin/clerse-shells not built: no terminal can be opened in this session" >&2
   mkdir -p "$live_out" && rm -f "$live_out/FAILED" "$live_out/FAILED.before" || return
   live_work=$(mktemp -d /tmp/live.XXXXXX) || return
   mkdir -p "$live_work/project" "$live_work/data" "$live_work/transcripts" "$live_work/tasks" || return

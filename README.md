@@ -36,7 +36,7 @@ On Arch, download the package from [Releases](https://github.com/Aarosunn/Clerse
 
 ```sh
 git clone https://github.com/Aarosunn/Clerse && cd Clerse
-cargo build --release --bin clerse --bin clerse-daemon && .target/release/clerse
+cargo build --release --bin clerse --bin clerse-daemon --bin clerse-shells && .target/release/clerse
 ```
 
 Run `clerse` in a project folder to open that folder. If you used v0.1.0, read [the first start](docs/INSTALL.md#first-start-after-v010) first. [docs/INSTALL.md](docs/INSTALL.md) also covers a second account, Codex, Antigravity, backup and removal.
