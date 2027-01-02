@@ -9,8 +9,10 @@ use gpui::{
     px,
 };
 
-use crate::canvas::camera::{ALL_ZOOM_MIN, ZOOM_MAX, zoom_by_hand};
+use crate::canvas::camera::{ZOOM_MAX, zoom_by_hand};
+pub use crate::canvas::camera::{quantize_rem, quantize_zoom};
 use crate::canvas::room::Beside;
+pub use crate::canvas::scene::intersects;
 use crate::canvas::scene::{Rect, Scene, Section, SectionId, WinId};
 use crate::chat::note_editor::{KeysOnly, NoteEditor};
 use crate::chat::stream::Lit;
@@ -20,20 +22,6 @@ use crate::chat::window::ThreadWindow;
 pub struct Camera {
     pub pan: Point<f32>,
     pub zoom: f32,
-}
-
-/// To whole percents: gpui (`TextSystem::raster_bounds`) keeps every font size it ever drew, so
-/// there must be few (ADR 0002).
-pub fn quantize_rem(rem_px: f32) -> f32 {
-    const PCT_PX: f32 = 16. / 100.;
-    let pct = (rem_px / PCT_PX)
-        .round()
-        .clamp(ALL_ZOOM_MIN * 100., ZOOM_MAX * 100.);
-    pct * PCT_PX
-}
-
-pub fn quantize_zoom(zoom: f32) -> f32 {
-    quantize_rem(zoom * 16.0) / 16.0
 }
 
 const NESTED_MIN: f32 = 5.;
@@ -99,10 +87,6 @@ impl Camera {
 
 fn centre(r: Rect) -> Point<f32> {
     point(r.x + r.w / 2., r.y + r.h / 2.)
-}
-
-pub fn intersects(a: Rect, b: Rect) -> bool {
-    a.x < b.x + b.w && b.x < a.x + a.w && a.y < b.y + b.h && b.y < a.y + a.h
 }
 
 pub fn section_reach(s: &Section, rect: Rect) -> Rect {
@@ -727,6 +711,7 @@ pub fn size_f(s: Size<Pixels>) -> (f32, f32) {
 #[cfg(test)]
 mod tests {
     use super::*;
+    use crate::canvas::camera::ALL_ZOOM_MIN;
 
     fn rect(x: f32, y: f32, w: f32, h: f32) -> Rect {
         Rect { x, y, w, h }

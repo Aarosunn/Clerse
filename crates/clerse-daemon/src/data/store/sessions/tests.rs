@@ -682,11 +682,15 @@ fn what_the_terminal_said_hangs_below_our_own_turn_in_order_and_once() {
     };
     assert_eq!(c.end(added[3]), end);
 
-    let before = c.all_rows();
+    let of_a_run =
+        |row: &String| row.starts_with("event_runs ") || row.contains("\"events_floor\"");
+    let (runs, before): (Vec<_>, Vec<_>) = c.all_rows().into_iter().partition(of_a_run);
     assert_eq!(c.catch_up(head), NOTHING);
     c = c.started_again();
     assert_eq!(c.catch_up(head), NOTHING);
-    assert_eq!(c.all_rows(), before);
+    let (now, after): (Vec<_>, Vec<_>) = c.all_rows().into_iter().partition(of_a_run);
+    assert_eq!(after, before);
+    assert_eq!(now.len(), runs.len() + 1, "one more start");
 }
 
 #[test]

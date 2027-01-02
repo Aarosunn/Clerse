@@ -206,7 +206,7 @@ by `dev/scripts/tools/perf-gate.sh`):
   `long_rows` lays out only the rows that show, in a tree of their own, and needs it to round them as the whole
   column would be.
 - `Cargo.toml`: `image` is built with the six picture formats `ImageFormat` names, not with its default list (AVIF,
-  EXR and more; 35 crates fewer). `crates/clerse-ui/tests/picture_formats.rs` loads one of each.
+  EXR and more; 35 crates fewer). `crates/clerse-ui/model/tests/picture_formats.rs` loads one of each.
 - `src/draw_counters.rs` (new), `Window::draw_counters`: how many views were rendered or reused,
   elements laid out, lines shaped and primitives painted since the window opened; in builds for tests also
   the batches they are drawn in.

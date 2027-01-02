@@ -1,0 +1,56 @@
+# The rules for packages from outside, for `cargo-deny`. What stops a job and what only tells: docs/DEVELOPING.md,
+# "Packages from outside". Each fault we live with for a while is named here with its reason, one by one.
+
+[graph]
+all-features = true
+
+[sources]
+unknown-registry = "deny"
+unknown-git = "deny"
+
+[licenses]
+include-dev = true
+allow = [
+    "0BSD",
+    "Apache-2.0",
+    "Apache-2.0 WITH LLVM-exception",
+    "BSD-2-Clause",
+    "BSD-3-Clause",
+    "BSL-1.0",
+    "CC0-1.0",
+    "ISC",
+    "MIT",
+    "Unicode-3.0",
+    "Zlib",
+]
+# MPL-2.0 asks for the source of its own files when they are changed. We change none of these.
+exceptions = [
+    { crate = "cbindgen", allow = ["MPL-2.0"] },
+    { crate = "dwrote", allow = ["MPL-2.0"] },
+    { crate = "option-ext", allow = ["MPL-2.0"] },
+]
+
+[advisories]
+yanked = "deny"
+unmaintained = "all"
+unsound = "all"
+ignore = [
+    # Found on 2 January 2027, when this check began. Where a fixed version is out, the entry ends by itself.
+    { id = "RUSTSEC-2026-0649", expiry = "2027-02-01", reason = "serde_json: our code never uses RawValue, gpui does. Fixed in 1.0.157, an update of its own" },
+    { id = "RUSTSEC-2026-0650", expiry = "2027-02-01", reason = "serde_json: a made-up text can overflow the stack, as gpui switches RawValue on. To be mended soon: fixed in 1.0.157, an update of its own" },
+    { id = "RUSTSEC-2026-0659", expiry = "2027-02-01", reason = "serde_json: only for maps with a bool as key, and our code has none. Fixed in 1.0.156, an update of its own" },
+    { id = "RUSTSEC-2026-0724", expiry = "2027-02-01", reason = "zbus: another program on this computer could end gpui's link to the desktop (D-Bus), nobody from outside. Fixed in 5.19.1 and 6.9.0, an update of its own" },
+    { id = "RUSTSEC-2026-0740", expiry = "2027-02-01", reason = "zbus: as RUSTSEC-2026-0724. Fixed in 5.19.2 and 6.10.0" },
+    { id = "RUSTSEC-2026-0741", expiry = "2027-02-01", reason = "zvariant: comes with zbus 5, as RUSTSEC-2026-0740. Fixed in 5.15.2" },
+    { id = "RUSTSEC-2026-0751", expiry = "2027-02-01", reason = "zgvariant: comes with oo7, which gpui uses for saved logins. Fixed in 2.1.0" },
+    { id = "RUSTSEC-2026-0752", expiry = "2027-02-01", reason = "zbus: a service on D-Bus can hang; ours is the one of gpui's package for screen readers. Fixed in 5.19.3 and 6.12.0" },
+    { id = "RUSTSEC-2026-0192", reason = "ttf-parser is not maintained, no known fault: clerse-math, RaTeX and gpui's text read fonts with it" },
+    { id = "RUSTSEC-2026-0370", reason = "zvariant is not maintained, as it is a part of zbus 6 now: gpui's packages still use zbus 5" },
+    { id = "RUSTSEC-2026-0371", reason = "zbus_names: as RUSTSEC-2026-0370" },
+    { id = "RUSTSEC-2026-0372", reason = "zvariant_derive: as RUSTSEC-2026-0370" },
+    { crate = "pin-project-lite@0.2.18", reason = "taken back by its author without a reason given, no known fault. 0.2.19 is out, an update of its own" },
+    { crate = "serde@1.0.229", reason = "taken back by its author without a reason given, no known fault. 1.0.230 is out, an update of its own" },
+    { crate = "serde_core@1.0.229", reason = "as serde 1.0.229" },
+    { crate = "serde_derive@1.0.229", reason = "as serde 1.0.229" },
+    { crate = "sha2@0.11.2", reason = "taken back by its author without a reason given, no known fault. 0.11.3 is out, an update of its own" },
+]

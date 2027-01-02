@@ -1,4 +1,2 @@
-pub mod live;
-pub mod model;
-pub mod picker;
+pub use clerse_model::hub::{live, model, picker};
 pub mod view;

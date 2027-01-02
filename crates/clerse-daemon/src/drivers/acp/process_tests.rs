@@ -611,3 +611,14 @@ async fn a_chat_hears_no_key_in_an_output_nor_that_of_a_closed_chat() {
         assert!(!keys.iter().any(|key| told.contains(&key[56..])), "{told}");
     }
 }
+
+#[tokio::test]
+async fn an_antigravity_conversation_that_clerse_ended_says_so_in_the_log() {
+    let dir = tempfile::tempdir().unwrap();
+    let (app, setup) = told_keys(dir.path(), "never", ":");
+    let mut chat = (super::AcpSession::open(&app, &setup, &Origin::New).await).unwrap();
+    chat.kill();
+    let gone = chat.next().await.unwrap_err();
+    let log = "Crashed: this Antigravity conversation was ended";
+    assert_eq!(gone.for_log(), log);
+}

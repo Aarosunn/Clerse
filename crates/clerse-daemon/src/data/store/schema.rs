@@ -20,6 +20,10 @@ pub(super) const MIGRATIONS: &[&str] = &[
     include_str!("../../../migrations/0015_given_up_sessions.sql"),
     include_str!("../../../migrations/0016_canvas_places.sql"),
     include_str!("../../../migrations/0017_schedules.sql"),
+    include_str!("../../../migrations/0018_terminals.sql"),
+    include_str!("../../../migrations/0019_event_runs.sql"),
+    include_str!("../../../migrations/0020_requests.sql"),
+    include_str!("../../../migrations/0021_event_changes.sql"),
 ];
 
 const APPLICATION_ID: i64 = 0x436C_7273;
@@ -530,7 +534,8 @@ mod tests {
         let tables = stmt.query_map([], |r| r.get(0)).unwrap();
         let tables: Vec<String> = tables.map(Result::unwrap).collect();
         let (named_nowhere, never_deleted) = ("events", "projects");
-        assert_eq!(tables, [named_nowhere, never_deleted]);
+        let given_by_the_client = "requests";
+        assert_eq!(tables, [named_nowhere, never_deleted, given_by_the_client]);
     }
 
     #[test]

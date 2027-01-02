@@ -33,12 +33,45 @@ These variables only reach a daemon that the window starts. If one is already ru
 
 `dev/scripts/real/` runs the real CLI and spends quota. Read [`CLAUDE.md`](../CLAUDE.md) (Hard rules) first.
 
+## Packages from outside
+
+GitHub runs `dev/scripts/ci/new-packages.py` for each job, as the part `packages`. It compares the job with the `dock` it was merged into. At home it is `just packages`, which needs the network and [`cargo-deny`](https://github.com/EmbarkStudios/cargo-deny), in the version that `dev/scripts/ci/tools.sh` names.
+
+| What | A job that brings it | Was there before |
+|---|---|---|
+| a known fault, or a version taken back | stops | only told; before a release (`ci/ready-*`) it stops, unless `deny.toml` names it with its reason |
+| a package nobody maintains | told | told, unless `deny.toml` names it |
+| a source other than crates.io, a licence not in `deny.toml` | stops | stops |
+| a version less than 14 days old | stops | |
+| a new package in a core crate | stops without the owner's yes | |
+| a new package in another crate | stops without a line that says why | |
+
+So a fault that becomes known today turns no job red that has nothing to do with it. If the advisories, crates.io or the base cannot be reached, the check fails after three tries.
+
+- **A new package** is one that a crate newly names in its `Cargo.toml`, also when `Cargo.lock` has it already. What a package brings along needs no yes and no line, but the rest of the table counts for it. A crate that did not exist before may take over, without a yes or a line, what a core crate already used, but not ship what core used only in its tests.
+- **Core** is every crate but those in `NOT_CORE` in the script: the crates for formulas, Gen UI and terminals, and two for development (see [SPRIGS.md](spec/SPRIGS.md)). A new crate is core until the owner puts it there. The copies in `crates/vendor/` are not core.
+- **The line that says why** goes in the `Cargo.toml` of the crate:
+
+  ```toml
+  [package.metadata.why]
+  some-package = "reads the pictures"
+  ```
+- **A fix of a fault may be younger than 14 days.** The top `Cargo.toml` names the fault and the reason. It counts only if this job really removes a version with that fault; a package that the fix needs gets a line of its own with the same fault:
+
+  ```toml
+  [workspace.metadata.young]
+  "some-package@1.2.3" = "RUSTSEC-2027-0001: a message could stop the app"
+  ```
+- **The owner's yes** is a line in `OWNER_SAID_YES` in the script. No job may change that file without him, so nobody gives the yes to himself. It also lets through a young version or one with a known fault.
+
+Each exception that is used is told in the run. Not covered: what `dev/scripts/test/gpui.sh` adds for gpui's own tests, for cargo picks those versions anew.
+
 ## Which Linux systems
 
 A program starts only where glibc is at least as new as the one it needs, and where its libraries are. The oldest system we aim at is Ubuntu 22.04, with glibc 2.35. After a release build:
 
 ```sh
-dev/packaging/needs.sh --at-most 2.35 .target/release/clerse .target/release/clerse-daemon
+dev/packaging/needs.sh --at-most 2.35 .target/release/clerse .target/release/clerse-daemon .target/release/clerse-shells
 ```
 
 It says for each program which glibc it needs. It exits with 1 when that is newer than 2.35 or when the program links a library that the script does not list, and with 2 when it cannot check. A build on a system with a newer glibc may well be refused. A release build in an Ubuntu 24.04 container passed in December 2026. On a system with a glibc older than 2.39 such a build starts with a warning of the loader on stderr (`weak version 'GLIBC_2.39' not found`) and runs.
@@ -84,7 +117,7 @@ On 25 Dec 2026 a test of new drawing code hung the laptop's Intel chip, and the 
 
 ## The words about commands
 
-`derive/command_words.rs` in `crates/clerse-ui` tells in one line what a part of a shell command does, without a network. The open row of a command and a permission card show it when the pointer rests on a part (`derive/command_parts.rs`).
+`derive/command_words.rs` in `crates/clerse-ui/model` tells in one line what a part of a shell command does, without a network. The open row of a command and a permission card show it when the pointer rests on a part (`derive/command_parts.rs`).
 
 - Our own words are in `command_words/own.txt`, for the basic Unix commands and for gaps in the other list. Each flag was checked against its manual on Linux, except the two of `kubectl apply`. One that means something else on macOS is left out. A command that stands there without a `+` is told from there alone.
 - All others come from Fig's list (MIT, `theme/assets/commands.LICENSE`), packed into `theme/assets/commands.bin` by `dev/scripts/tools/pack-commands.py`.
@@ -119,9 +152,9 @@ GitHub's machines do the same in `dev/scripts/ci/tools.sh`. On any other machine
 
 ## The shells of the terminal
 
-`crates/clerse-shells` runs one shell in a pseudo terminal (pty) of its own. `open` gives a `Shell` (write, resize, close, `is_busy`) and an `Output`, whose `next` gives the bytes, then the end of the shell once, then nothing. It needs a tokio runtime, and Linux 5.11: it finds a session in `/proc` and hears the end of a process through its pidfd. On other systems the crate is empty.
+`crates/clerse-shells` runs one shell in a pseudo terminal (pty) of its own. `open` gives a `Shell` (write, resize, close, `is_busy`) and an `Output`, whose `next` gives the bytes, then the end of the shell once, then nothing. It needs a tokio runtime, and Linux 5.11: it finds a session in `/proc` and hears the end of a process through its pidfd. On other systems the library is empty.
 
-`Kept` holds the last bytes a shell showed, up to a limit, each with its number and the size it was shown at, so a window that opens later can have them (`src/shown.rs`). Nothing feeds it yet.
+`Kept` holds the last bytes a shell showed, up to a limit, each with its number and the size it was shown at, so a window that opens later can have them (`src/shown.rs`). The keeper feeds it.
 
 - **The environment is all of what is given.** Nothing is inherited, no ignored or blocked signal either, and no open descriptor but the terminal, also none that we were started with ourselves (`close_range`, which gives the Linux version above).
 - **The end is that of the shell's process**, not of the terminal: a background program can hold the terminal longer, and a shell can close it and open `/dev/tty` again. So we hold the shell's side open too, and a read that fails with `EIO` only comes after a `vhangup` (`login` makes one). After the end, `next` still gives what the system held, 64 KB at most: Linux holds less (`drivers/tty/pty.c`, `n_tty.c`), and a background program that prints on and on cannot put the end off.
@@ -131,7 +164,58 @@ GitHub's machines do the same in `dev/scripts/ci/tools.sh`. On any other machine
 - **Where `/proc` hides processes** (`hidepid`, a security module), sessions are still found, because `getsid` tells them and not a file. A program in the background whose state may not be read counts as stopped, so `is_busy` says yes. With `hidepid=2` the system does not even list a program of another user, or one that lets nobody look into it: `close` then does not wait for it. The shell itself is always waited for.
 - Only `src/pty.rs` holds unsafe code. Between fork and exec it makes only system calls and what signal-safety(7) allows.
 
-`cargo nextest run -p clerse-shells` takes about 4 s: one test waits for the 3 s after which `close` kills.
+### The keeper
+
+The program `clerse-shells` (`src/keeper.rs`) holds these shells for the daemon. What it must do is in [TERMINAL.md](spec/TERMINAL.md), its messages in `keeper.rs` of `clerse-protocol`. The daemon starts it with the first terminal, from beside itself. Without it the daemon runs as ever, and only a terminal says that it is not installed. `cargo build -p clerse-daemon` alone does not build it; `cargo build`, the package and our scripts do.
+
+**To end a keeper of your own** by its number, which also ends its shells: each one names its data folder, so look for that and never end them all by name.
+
+```sh
+pgrep -a clerse-shells    # 12345 clerse-shells /path/of/the/data/folder ...
+kill 12345
+```
+
+| File in `src/keeper/` | |
+|---|---|
+| `lock.rs` | `shells.start.lock` and `shells.lock`, the wait for a keeper that is there already, the socket |
+| `leave.rs` | the second process: what the first one hands it, and the pipe on which the first one hears that it is ready, or why not |
+| `door.rs` | who holds `canvas.db.lock`, from `/proc/locks`. It takes no lock and reads nothing in the file |
+| `shells.rs` | which shells there are, the limit of 32, and when the keeper ends |
+| `held.rs` | one shell: its last bytes, its size, whether something runs in it, what is typed |
+| `connection.rs` | one connection: its calls, its answers, the changes it is told |
+
+- **The lock outlives the first process** because `flock` belongs to the open file, and the second process gets that same open file as its stdin; the socket comes as its stdout. So nothing may unlock it by hand. It is a fresh start of the program and not a bare fork: then no thread, signal setting or descriptor of the first one is left in it. Who starts the program with `--second-process` by hand is refused, because he has no such lock.
+- **The system names the first process, which is gone, as the one that listens.** So who connects cannot learn the keeper's number from the connection.
+- **A start that has to wait has helper threads**, one that blocks on the lock and one that asks the socket; the first process waits for the word of either. They are only in the first process. It starts the second one with `Command`, and between fork and exec `clean_in_its_own_session` makes only system calls, so it does not matter in what state another thread was. The umask, which counts for the whole process, is changed only for `bind`: no helper creates a file. Without a wait there is no helper.
+- **The listening socket is an `AsyncFd`** and not tokio's `UnixListener`: that one stays ready after an error and would fail again at once, here the readiness is cleared and the next connection sets it. `door.rs` looks before the connection is accepted, so that a missing descriptor is never taken for a no, and closes what it opened, so one free descriptor is enough. It looks only once somebody is in the queue: who connects as the daemon had the lock before, so the look cannot come too early for him.
+- **`/proc/locks` names a file by device and inode.** On btrfs that device is not the one `stat` gives but that of the whole file system, which `/proc/self/mountinfo` has. The list is read in pieces and can miss a line when another lock ends in between; so it is read up to three times before the answer is no.
+- **One thread runs all of the keeper.** Only the start of a shell gets a thread of its own, because a folder on a network that hangs would stop all others. State is changed between two `await`s, never across one, so two calls never see it half changed.
+- **A shell that is being opened has its place already.** It counts for the limit and keeps the keeper alive, and a call that names it waits until it is open; a `read` with `wait` only for its 30 s.
+- **What waits for a connection that does not read holds no shell**, only a weak pointer to it. Otherwise a closed one would keep its 2 MB and its descriptors until that connection ends.
+- **When the keeper itself cannot read a terminal any more**, its shell is told as ended without a reason.
+
+`cargo nextest run -p clerse-shells` takes about 12 s: some tests wait for a time the program has to keep, such as the 3 s after which `close` kills. It builds the terminal engine too, because one test compares pictures. The tests of the keeper start the real program in short folders `/tmp/ks*` and end it by its number.
+
+## A far machine in a test
+
+`crates/clerse-far` is for tests only (`architecture.rs` refuses it elsewhere): another machine behind `ssh`, and a line to it that is slow and cut at will. Name it under `[dev-dependencies]`: `clerse-far = { path = "../clerse-far" }`.
+
+```rust
+let machine = Machine::with_daemon("allow");  // or Machine::start(), without a daemon
+let line = Line::to(machine.at());
+line.delay(Duration::from_millis(200));       // there and back; also bandwidth(bytes per second)
+let out = machine.ssh(line.at()).arg("ls").output();
+line.swallow();                               // nothing arrives, nobody is told; carry_on() ends it
+line.cut();                                   // ends the open connections; new ones go through
+line.cut_at_random(Way::Back, 0..50_000);     // or cut_after(way, bytes)
+```
+
+- **The machine** is an `sshd` in `bwrap`, on a free port of 127.0.0.1, with keys of its own and the user `far`. Its home is in memory. Of this computer it has `/usr` and the network, no other file and no process, so a path of one side means nothing on the other. It ends with the value, or with the test's process: `src/init.sh` is process 1 there and waits for its input to close, and with process 1 the kernel ends all others.
+- **Its daemon** replays `dev/fixtures/claude/<name>.ndjson` and listens on `SOCKET`, the key beside it, both paths of the far machine. Its log is `/tmp/daemon.log` there. The first test that asks builds the daemon, in a folder `clerse-far/` of its own in cargo's target folder, so that no program another test runs is replaced. That took three minutes and 900 MB in January 2027; later only what changed is built.
+- **`machine.ssh(..)`** reads neither `~/.ssh` nor an agent nor the system's settings. Add options first, then the command.
+- **The line** is a proxy without root. What is set holds for open connections too; the bandwidth is that of each connection and each way. What was swallowed arrives after `carry_on()`, as TCP would send it again. `cut_after` counts over all connections; the receiver gets exactly that many bytes and then the end, also while it still sends; everything else is shut at once. A cut closes with a reset, because a sender that waits for room would learn of a normal close only seconds later. A connection the line has not accepted yet is not cut.
+- **Random cuts** are numbers of bytes, so they come again when the same is sent. Each is printed with its seed: run the test again with `CLERSE_FAR_SEED=<seed>`, or begin with `Line::seeded`.
+- **Needed:** Linux, `bwrap`, `ssh` and `sshd`. When one is missing the test fails and names it.
 
 ## Repository layout
 
@@ -139,12 +223,14 @@ GitHub's machines do the same in `dev/scripts/ci/tools.sh`. On any other machine
 |---|---|
 | `crates/clerse-protocol` | Every message, record and event of the socket (serde types), socket and data paths. No I/O but the key file (`key.rs`), which whoever opens or shares the socket uses. |
 | `crates/clerse-daemon` | SQLite store, permission bridge, session pool, socket server, the drivers for `claude`, `codex` and `agy`, features (side questions, chat, plan, context, views, …), and the stand-in CLIs. |
+| `crates/clerse-far` | For tests only: another machine behind `ssh`, with a daemon and the fake CLI, and a line to it with delay, little bandwidth and cuts. See [A far machine in a test](#a-far-machine-in-a-test). |
 | `crates/clerse-genui` | The figures an agent draws in a reply: reads the text of a `ui` block, lays it out, forms it and paints it. Knows neither the daemon nor the app; tried out in `dev/genui`. In the app: `crates/clerse-ui/src/figures/` puts them in the place of their code blocks. |
-| `crates/clerse-ui` | The window (GPUI, program `clerse`), one folder per feature. State logic is kept apart from drawing so that it can be unit tested. |
+| `crates/clerse-ui` | The window (GPUI, program `clerse`), one folder per feature: what is drawn, and what takes keys and clicks. It names the modules of `clerse-model` as its own, so `crate::state` is found in both. |
+| `crates/clerse-ui/model` | `clerse-model`, what the window shows and why, without drawing it: the state, what one screen holds (`derive/`), undo, Markdown, the places on the canvas. It knows neither `clerse-ui` nor the daemon; its tests run without either. Helpers that tests of `clerse-ui` borrow are behind the feature `test-support`. |
 | `crates/clerse-math` | Math that is typed and drawn inside a text: what a key changes, reading and writing LaTeX, and where each sign and the cursor go. In an open bracket of a formula every key belongs to the formula, words too, until the bracket is closed or a new line, a backtick or a dollar ends it; the switch gives the typed text back. Between two dollar signs, as in code, no formula begins: a formula there turns back into the letters that were typed. It knows no window and no app; it holds the font STIX Two Math. |
-| `crates/clerse-shells` | One shell in a pseudo terminal of its own: open, type, read, resize, close, hear its end, ask whether something runs in it. Raw bytes only; it knows neither the daemon nor the app. Nothing uses it yet; see [The shells of the terminal](#the-shells-of-the-terminal). The design is [TERMINAL.md](spec/TERMINAL.md). |
+| `crates/clerse-shells` | One shell in a pseudo terminal of its own: open, type, read, resize, close, hear its end, ask whether something runs in it. Raw bytes only. And the program `clerse-shells`, the keeper, which holds such shells for the daemon and goes on without it. The daemon starts it and the package installs it; see [The shells of the terminal](#the-shells-of-the-terminal). The design is [TERMINAL.md](spec/TERMINAL.md). |
 | `crates/clerse-term` | The terminal engine: takes the bytes a shell prints and gives the rows of the screen, which of them changed, the history, the last command with its output, the selected text, what a chat takes of it all, the answers for the program, and the bytes it gets for keys, pastes, the mouse and focus, with Ghostty's `libghostty-vt`. In the app `crates/clerse-ui/src/terminal/` turns its cells into rows to draw, and `TerminalCardView` there is one card with keys, mouse and pastes; only the fixture `terminal-card` opens it yet. See [The terminal engine](#the-terminal-engine). |
-| `crates/clerse-ui/theme` | Design tokens, bundled Geist fonts, components, shape painters. Formulas in replies: before Markdown reads the text, `src/markdown/formulas.rs` of `clerse-ui` puts a heading of the same length in the place of each one, and `reply_formula.rs` here draws them with RaTeX. |
+| `crates/clerse-ui/theme` | Design tokens, bundled Geist fonts, components, shape painters. Formulas in replies: before Markdown reads the text, `src/markdown/formulas.rs` of `clerse-model` puts a heading of the same length in the place of each one, and `reply_formula.rs` here draws them with RaTeX. |
 | `crates/vendor/gpui-0.3` | What the app is built with: gpui 0.3.0, its Linux part, its renderer over wgpu, and wgpu-hal, with our patches (`CLERSE.md` there; state: `docs/status/gpui-0.3.md`). |
 | `crates/vendor/{gpui,taffy,blade-graphics}` | Not used any more, kept as the way back: gpui 0.2.2, its layout engine taffy 0.9.0 and what it draws through, blade-graphics 0.7.1, with a few patches, listed in the `CLERSE.md` of each. |
 | `dev/clerse-tape` | Record and replay of the daemon socket. The window links it only with `--features replay` (`just replay <tape>`). |

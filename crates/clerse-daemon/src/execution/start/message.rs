@@ -167,6 +167,7 @@ fn note(name: &str, data: String) -> NewAttachment {
         name: name.into(),
         media_type: None,
         data,
+        upload: None,
     };
     new_attachment(input, None)
 }

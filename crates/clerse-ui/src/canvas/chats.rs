@@ -10,7 +10,7 @@ impl Workbench {
         let Some(l) = self.live_ref() else {
             return win;
         };
-        crate::btw::root_of(&l.model, win as NodeId) as WinId
+        crate::state::root_of(&l.model, win as NodeId) as WinId
     }
 
     pub(crate) fn toggle_pin(&mut self, chat: NodeId, window: &mut Window, cx: &mut Context<Self>) {
@@ -70,7 +70,7 @@ impl Workbench {
         self.switcher = None;
         let root = self.live_ref().and_then(|l| {
             let win = (self.scene.selected).map(|w| w as NodeId);
-            Some(crate::btw::root_of(&l.model, win.or(l.model.selected)?))
+            Some(crate::state::root_of(&l.model, win.or(l.model.selected)?))
         });
         if let Some(root) = root {
             self.start_chat_rename(root, FieldAt::Crumb, window, cx);
@@ -153,8 +153,7 @@ impl Workbench {
             return cx.notify();
         };
         self.with_live(window, cx, |l| {
-            let pick =
-                crate::btw::pick_node(&l.model.nodes, &l.win_of_node, l.model.selected, row.win);
+            let pick = l.picked_or_newest(row.win);
             l.model.select(pick.or(Some(row.win as NodeId)));
             l.model.opened_by_user = true;
             l.dirty = true;

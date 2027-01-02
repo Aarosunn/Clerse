@@ -3,7 +3,7 @@
 //! A tape is NDJSON, one message per line, `t` in ms since the first; `dir` is `c2d` (client to daemon)
 //! or `d2c`:
 //! `{"t": 120, "dir": "c2d", "msg": {"id":1,"method":"project.list","params":{}}}`
-//! `msg` is unchanged but for what the files of a folder hold (`folder.get`): that can be a secret.
+//! `msg` is unchanged but for what can be a secret: a folder's files (`folder.get`), a terminal's bytes.
 
 mod drive;
 mod play;

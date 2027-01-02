@@ -1,14 +1,15 @@
 //! Views (ADR 0011).
 
 use crate::App;
-use crate::data::store::Step;
+use crate::data::store::{Kind, Step, Thing};
 use crate::drivers::claude::truncate;
 use crate::errors::{bad_request, internal, not_found};
 use crate::features::attachments::{MAX_TEXT_BYTES, check_image_data};
+use crate::features::{missed, pictures};
 use clerse_protocol::{
     AttachmentInput, AttachmentKind, ErrorCode, Event, LeftOutView, MAX_FIGURE_VERSIONS, Node,
-    NodeId, NodeStatus, ProjectId, Role, RpcError, TaskStatus, View, ViewId, ViewItem, ViewKind,
-    ViewPlace, ViewState,
+    NodeId, NodeStatus, Place, ProjectId, Role, RpcError, TaskStatus, View, ViewId, ViewItem,
+    ViewKind, ViewPlace, ViewState,
 };
 use std::collections::{HashMap, HashSet};
 
@@ -149,6 +150,7 @@ pub(crate) fn create(
     for n in node_id.iter().chain(linked_id.iter()) {
         check_node(app, project_id, *n)?;
     }
+    pictures::keep(&mut item, None)?;
     check_item(&item)?;
     if let Some(n) = item.node_id {
         check_node(app, project_id, n)?;
@@ -163,6 +165,9 @@ pub(crate) fn create(
             }
             v.state = state;
             app.store.save_view(&mut v).map_err(internal)?;
+            if newer {
+                app.note(Thing::of(Kind::Item, v.id), project_id);
+            }
             app.emit(project_id, Event::ViewUpdated { view: v.clone() });
             *written.entry(v.id).or_default() += u64::from(newer);
         }
@@ -187,6 +192,7 @@ pub(crate) struct Patch {
     pub unlink: bool,
     pub place: Option<ViewPlace>,
     pub tile: bool,
+    pub seen: Option<Place>,
 }
 
 pub(crate) type Seen = HashMap<ViewId, u64>;
@@ -203,19 +209,27 @@ pub(crate) fn update(
     if patch.tile && patch.place.is_some() {
         return Err(bad_request("give place or tile, not both"));
     }
+    let item_changed = patch.item.is_some();
+    let counts = patch
+        .seen
+        .filter(|_| item_changed && !seen.contains_key(&id));
+    let _rewrites = counts.is_some().then(|| app.clear_changes());
     let mut written = app.view_changes();
     let times = written.get(&id).copied();
     let as_it_was_made = times == Some(0);
     let times = times.unwrap_or(0);
-    let item_changed = patch.item.is_some();
+    let its = Thing::of(Kind::Item, id);
     let mut v = app
         .store
         .get_view(id)
         .map_err(internal)?
         .ok_or_else(|| not_found(format!("no view {id}")))?;
-    let is_stale = match seen.get(&id) {
-        Some(read) => *read != times,
-        None => matches!(v.item.kind, ViewKind::Figure | ViewKind::Progress) && !as_it_was_made,
+    let is_stale = match (seen.get(&id), counts) {
+        (Some(read), _) => *read != times,
+        (None, Some(seen)) => !missed::has_not_changed(app, its, &seen)?,
+        (None, None) => {
+            matches!(v.item.kind, ViewKind::Figure | ViewKind::Progress) && !as_it_was_made
+        }
     };
     if item_changed && is_stale {
         return Err(RpcError::new(
@@ -228,6 +242,7 @@ pub(crate) fn update(
         v.state = s;
     }
     if let Some(mut t) = patch.item {
+        pictures::keep(&mut t, Some(&v.item))?;
         check_item(&t)?;
         if (t.kind == ViewKind::Figure) != (v.item.kind == ViewKind::Figure) {
             return Err(bad_request(
@@ -258,6 +273,7 @@ pub(crate) fn update(
     if item_changed {
         written.insert(id, times + 1);
         seen.insert(id, times + 1);
+        app.note(its, v.project_id);
     }
     app.emit(v.project_id, Event::ViewUpdated { view: v.clone() });
     Ok(v)
@@ -274,6 +290,14 @@ pub(crate) fn list(
         seen.insert(v.id, written.get(&v.id).copied().unwrap_or(0));
     }
     Ok(views)
+}
+
+pub(crate) fn get(app: &App, id: ViewId, seen: &mut Seen) -> Result<View, RpcError> {
+    let written = app.view_changes();
+    let view = app.store.get_view(id).map_err(internal)?;
+    let view = view.ok_or_else(|| not_found(format!("no view {id}")))?;
+    seen.insert(id, written.get(&id).copied().unwrap_or(0));
+    Ok(view)
 }
 
 pub(crate) fn delete(app: &App, id: ViewId) -> Result<(), RpcError> {
@@ -314,6 +338,16 @@ pub(crate) fn announce_plan(app: &App, project_id: ProjectId, node: NodeId) {
     match app.store.views_with_the_plan_of(project_id, node) {
         Ok(views) => announce(app, views),
         Err(e) => could_not_read(project_id, &e),
+    }
+}
+
+pub(crate) fn note_rewritten(app: &App, views: &[ViewId]) {
+    for &id in views {
+        match app.store.get_view(id) {
+            Ok(Some(view)) => app.note(Thing::of(Kind::Item, id), view.project_id),
+            Ok(None) => {}
+            Err(_) => app.lose_places(),
+        }
     }
 }
 
@@ -522,6 +556,7 @@ fn render(
         name: name.clone(),
         media_type: None,
         data: truncate(data, MAX_TEXT_BYTES as usize),
+        upload: None,
     };
     Ok(match t.kind {
         ViewKind::Unknown => None,
@@ -538,6 +573,7 @@ fn render(
                     name,
                     media_type: t.media_type.clone(),
                     data: data.to_owned(),
+                    upload: None,
                 })
         }
         kind @ (ViewKind::Diff | ViewKind::File | ViewKind::Output) => {
@@ -554,6 +590,7 @@ fn render(
                 name,
                 media_type: None,
                 data: truncate(text, MAX_TEXT_BYTES as usize),
+                upload: None,
             })
         }
     })

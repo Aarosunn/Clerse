@@ -1,4 +1,4 @@
-use super::{DbResult, Store, enum_str, to_json};
+use super::{DbResult, Store, done_on, enum_str, to_json};
 use clerse_protocol::{AccountId, AccountUsage, Driver, Model};
 use rusqlite::{OptionalExtension, Row, params};
 use serde::{Deserialize, Serialize};
@@ -57,23 +57,28 @@ impl Store {
     }
 
     pub(crate) fn add_account(&self, a: &AccountRow) -> DbResult<AccountId> {
-        let db = self.db();
-        db.execute(
-            "INSERT INTO accounts (driver, name, bin, config_dir) VALUES (?1, ?2, ?3, ?4)",
-            params![enum_str(&a.driver), a.name, a.bin, a.config_dir],
-        )?;
-        Ok(db.last_insert_rowid())
+        self.in_one(|db| {
+            db.execute(
+                "INSERT INTO accounts (driver, name, bin, config_dir) VALUES (?1, ?2, ?3, ?4)",
+                params![enum_str(&a.driver), a.name, a.bin, a.config_dir],
+            )?;
+            let id = db.last_insert_rowid();
+            done_on(db, &["account.add"], &[id])?;
+            Ok(id)
+        })
     }
 
     pub(crate) fn save_account(&self, a: &AccountRow) -> DbResult<()> {
-        self.db().execute(
-            "UPDATE accounts SET name = ?2, bin = ?3, config_dir = ?4,
-                 usage_json = CASE WHEN config_dir IS ?4 THEN usage_json END,
-                 models_json = CASE WHEN config_dir IS ?4 THEN models_json END
-             WHERE id = ?1",
-            params![a.id, a.name, a.bin, a.config_dir],
-        )?;
-        Ok(())
+        self.in_one(|db| {
+            db.execute(
+                "UPDATE accounts SET name = ?2, bin = ?3, config_dir = ?4,
+                     usage_json = CASE WHEN config_dir IS ?4 THEN usage_json END,
+                     models_json = CASE WHEN config_dir IS ?4 THEN models_json END
+                 WHERE id = ?1",
+                params![a.id, a.name, a.bin, a.config_dir],
+            )?;
+            done_on(db, &["account.update"], &[])
+        })
     }
 
     pub(crate) fn usage_limits(&self) -> DbResult<Vec<AccountUsage>> {

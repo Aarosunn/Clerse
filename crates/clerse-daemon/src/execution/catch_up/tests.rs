@@ -196,3 +196,22 @@ fn a_session_without_a_file_is_gone_and_one_without_a_real_id_is_not_looked_for(
     chat.app.store.save_node(&reply).unwrap();
     assert_eq!(catch_up(&chat.app, &chat.project, &reply), None);
 }
+
+#[tokio::test]
+async fn the_log_of_a_look_for_more_that_died_has_the_replys_number_and_no_words() {
+    let chat = Chat::new();
+    let reply = chat.reply;
+    crate::log::take_said();
+    assert!(may_hold_more_by(&chat.app, reply, |_| panic!("cut inside quokka")).await);
+    let line = format!(
+        "clerse-daemon: what was added after node {reply} is not known: the task that reads the \
+         session died"
+    );
+    assert_eq!(crate::log::take_said(), [line]);
+
+    let closed = |_: &SessionFile| Err(io::Error::other("the drive is gone"));
+    assert!(may_hold_more_by(&chat.app, reply, closed).await);
+    let line =
+        format!("clerse-daemon: what was added after node {reply} is not known: the drive is gone");
+    assert_eq!(crate::log::take_said(), [line]);
+}

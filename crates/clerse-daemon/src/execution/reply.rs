@@ -18,7 +18,14 @@ pub(crate) fn save(app: &App, node: &Node) {
 
 pub(crate) fn tell(app: &App, node: &Node, event: Event) {
     let from_agent = node.content.agent_id;
-    app.emit(node.project_id, EventMsg { from_agent, event });
+    app.emit(
+        node.project_id,
+        EventMsg {
+            from_agent,
+            event,
+            n: None,
+        },
+    );
 }
 
 pub(crate) fn thought_over(node: &mut Node) {
@@ -308,15 +315,9 @@ pub(crate) fn answer_tool(app: &App, node: &mut Node, u: &PermUpdate) -> bool {
     let found = set_answer(node, u);
     if found {
         save(app, node);
-        if is_question(node, &u.tool_use_id) {
-            tell(app, node, Event::NodeUpdated { node: node.clone() });
-        }
+        tell(app, node, Event::NodeUpdated { node: node.clone() });
     }
     found
-}
-
-fn is_question(node: &Node, tool_id: &str) -> bool {
-    (node.content.tools.iter()).any(|t| t.id == tool_id && t.kind == ToolKind::Question)
 }
 
 fn set_answer(node: &mut Node, u: &PermUpdate) -> bool {

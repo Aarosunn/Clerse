@@ -15,7 +15,8 @@ steps() {
     daemon) cargo nextest run -p clerse-daemon --no-fail-fast ;;
     ui-?) cargo nextest run -p clerse-ui --no-fail-fast --partition "hash:${1#ui-}/3" ;;
     gpui) dev/scripts/test/gpui.sh ;;
-    *) echo "usage: part.sh lint|small|daemon|ui-1|ui-2|ui-3|gpui"; exit 2 ;;
+    packages) dev/scripts/ci/new-packages.py ;;
+    *) echo "usage: part.sh lint|small|daemon|ui-1|ui-2|ui-3|gpui|packages"; exit 2 ;;
   esac
 }
 (steps "$1") 2>&1 | tee "$log"

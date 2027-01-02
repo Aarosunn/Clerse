@@ -1,5 +1,5 @@
 use crate::App;
-use crate::data::store::{DbResult, FirstRepos, Step, Store, works_in};
+use crate::data::store::{DbResult, FirstRepos, Kind, Step, Store, Thing, works_in};
 use crate::drivers::Folders;
 use crate::errors::{bad_request, internal};
 use crate::execution::start::not_hidden;
@@ -60,6 +60,18 @@ impl Look {
         Ok(())
     }
 
+    pub(crate) fn now(mut self, app: &App) -> Result<Vec<ChatRepos>, RpcError> {
+        loop {
+            if let Some(chats) = self.if_all_seen(app)? {
+                return Ok(chats);
+            }
+            for path in self.lists(app)?.into_iter().flat_map(|(_, paths)| paths) {
+                let look = |path: &String| folder_at(&app.looking, path).is_ok();
+                self.there.entry(path).or_insert_with_key(look);
+            }
+        }
+    }
+
     pub(crate) fn if_all_seen(&self, app: &App) -> Result<Option<Vec<ChatRepos>>, RpcError> {
         let (Of::Project(project) | Of::Chat(project, _)) = self.of;
         let links = links::of(app, project)?;
@@ -103,6 +115,12 @@ pub(crate) fn first(
     Ok(FirstRepos::These(repos.collect::<Result<_, _>>()?))
 }
 
+pub(crate) fn look_at(app: &App, node: NodeId) -> Result<Look, RpcError> {
+    let project = in_a_chat(app, node)?.project_id;
+    let (chat, _) = app.store.repos(node).map_err(internal)?;
+    Ok(Look::new(Of::Chat(project, chat)))
+}
+
 pub(crate) struct Changed {
     project: ProjectId,
     chat: NodeId,
@@ -128,6 +146,7 @@ fn change(
     let is_news = make(&app.store).map_err(internal)?;
     let (chat, _) = app.store.repos(node).map_err(internal)?;
     if is_news {
+        app.note(Thing::of(Kind::ChatRepos, chat), project);
         app.inbox_changed.notify_waiters();
     }
     Ok(Changed {

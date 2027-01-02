@@ -18,7 +18,7 @@ use std::path::{Component, Path, PathBuf};
 use std::process::Output;
 use std::sync::Arc;
 use std::time::Duration;
-use tokio::task::{JoinHandle, spawn_blocking};
+use tokio::task::{JoinError, JoinHandle, spawn_blocking};
 use tokio::time::{Instant, timeout_at};
 
 mod merge;
@@ -30,8 +30,44 @@ const MOST_FILES: usize = 200;
 
 type Dirs = BTreeSet<PathBuf>;
 
+#[derive(Debug)]
+enum NotKnown {
+    Died(JoinError),
+    Failed(RpcError),
+}
+
+impl NotKnown {
+    fn for_log(&self) -> &str {
+        match self {
+            Self::Died(_) => "the task that looks who worked there died",
+            Self::Failed(e) => &e.message,
+        }
+    }
+}
+
+impl From<JoinError> for NotKnown {
+    fn from(e: JoinError) -> Self {
+        Self::Died(e)
+    }
+}
+
+impl From<RpcError> for NotKnown {
+    fn from(e: RpcError) -> Self {
+        Self::Failed(e)
+    }
+}
+
+impl From<NotKnown> for RpcError {
+    fn from(e: NotKnown) -> Self {
+        match e {
+            NotKnown::Died(e) => internal(e),
+            NotKnown::Failed(e) => e,
+        }
+    }
+}
+
 pub(crate) async fn list(app: &Arc<App>, project: ProjectId) -> Result<ProjectCopies, RpcError> {
-    read(app, project, &mut *app.copies_read.lock().await).await
+    Ok(read(app, project, &mut *app.copies_read.lock().await).await?)
 }
 
 pub(crate) async fn after_reply(app: &Arc<App>, own: ProjectId, folder: &Path, worked_in: Dirs) {
@@ -51,12 +87,17 @@ pub(crate) async fn after_reply(app: &Arc<App>, own: ProjectId, folder: &Path, w
 async fn tell(app: &Arc<App>, projects: Vec<ProjectId>) {
     for project in projects {
         let mut last = app.copies_read.lock().await;
-        match read(app, project, &mut last).await {
-            Ok(copies) => app.emit_to_all(Event::CopiesUpdated(copies)),
-            Err(e) => {
-                let why = e.message;
-                eprintln!("clerse-daemon: the copies of project {project} are not told: {why}");
-            }
+        let copies = read(app, project, &mut last).await;
+        tell_one(app, project, copies);
+    }
+}
+
+fn tell_one(app: &App, project: ProjectId, copies: Result<ProjectCopies, NotKnown>) {
+    match copies {
+        Ok(copies) => app.emit_to_all(Event::CopiesUpdated(copies)),
+        Err(e) => {
+            let why = e.for_log();
+            eprintln!("clerse-daemon: the copies of project {project} are not told: {why}");
         }
     }
 }
@@ -507,7 +548,7 @@ struct Known {
     first_failed: Option<RpcError>,
 }
 
-async fn known(app: &Arc<App>, project_id: ProjectId) -> Result<Known, RpcError> {
+async fn known(app: &Arc<App>, project_id: ProjectId) -> Result<Known, NotKnown> {
     let project = app.store.get_project(project_id).map_err(internal)?;
     let project = project.ok_or_else(|| not_found(format!("no project {project_id}")))?;
     let (mut all, mut first_failed) = (vec![], None);
@@ -520,23 +561,30 @@ async fn known(app: &Arc<App>, project_id: ProjectId) -> Result<Known, RpcError>
             }
         }
     }
-    let silent = add_chats(app, &mut all).await?;
+    let silent = add_chats(app, &mut all, work).await?;
     Ok(Known {
         repos: all,
         first_failed: first_failed.or(silent),
     })
 }
 
+pub(crate) async fn folders(app: &Arc<App>, project: ProjectId) -> Result<Vec<PathBuf>, RpcError> {
+    let copies = (known(app, project).await?.repos.into_iter()).flat_map(|repo| repo.copies);
+    let is_there = |copy: &Copy| copy.on_disk.as_ref().is_some_and(|at| !at.is_gone);
+    let worked_in = copies.filter(|copy| !copy.chats.is_empty() && is_there(copy));
+    Ok(worked_in.map(|copy| copy.tree.path).collect())
+}
+
 async fn read(
     app: &Arc<App>,
     project_id: ProjectId,
     last: &mut i64,
-) -> Result<ProjectCopies, RpcError> {
+) -> Result<ProjectCopies, NotKnown> {
     *last = now_ms().max(*last + 1);
     let read_at = *last;
     let known = known(app, project_id).await?;
     if let Some(failed) = known.first_failed.filter(|_| known.repos.is_empty()) {
-        return Err(failed);
+        return Err(failed.into());
     }
     let mut copies = vec![];
     for repo in known.repos {
@@ -572,7 +620,11 @@ fn work(app: &App, names: &[String]) -> DbResult<Vec<Work>> {
     Ok(all)
 }
 
-async fn add_chats(app: &Arc<App>, repos: &mut [Listed]) -> Result<Option<RpcError>, RpcError> {
+async fn add_chats(
+    app: &Arc<App>,
+    repos: &mut [Listed],
+    work: fn(&App, &[String]) -> DbResult<Vec<Work>>,
+) -> Result<Option<RpcError>, NotKnown> {
     let copies = repos.iter().flat_map(|repo| &repo.copies);
     let name = |copy: &Copy| Some(copy.tree.path.file_name()?.to_string_lossy().into_owned());
     let names: Vec<String> = copies.filter_map(name).collect();
@@ -582,7 +634,7 @@ async fn add_chats(app: &Arc<App>, repos: &mut [Listed]) -> Result<Option<RpcErr
     let app_c = app.clone();
     let work = spawn_blocking(move || work(&app_c, &names)).await;
     let mut in_folder: HashMap<PathBuf, Vec<(CopyChat, Dirs)>> = HashMap::new();
-    for Work { chat, folder, dirs } in work.map_err(internal)?.map_err(internal)? {
+    for Work { chat, folder, dirs } in work?.map_err(internal)? {
         in_folder.entry(folder).or_default().push((chat, dirs));
     }
     let looks: Vec<_> = (in_folder.into_iter())
@@ -930,5 +982,39 @@ mod tests {
         for later in 1..3 {
             assert_eq!(list(&app, project).await.unwrap().read_at, ahead + later);
         }
+    }
+
+    #[tokio::test]
+    async fn the_log_of_a_look_who_worked_in_a_copy_that_died_has_no_words() {
+        let dir = tempfile::tempdir().unwrap();
+        let store = crate::data::store::Store::open(&dir.path().join("a.db")).unwrap();
+        let app = App::for_test(store);
+        let at = |path: &str| Tree {
+            path: path.into(),
+            ..Default::default()
+        };
+        let died = async || {
+            let copy = Copy {
+                tree: at("/p/copy"),
+                on_disk: None,
+                chats: BTreeMap::new(),
+            };
+            let mut repos = [Listed {
+                common: "/p/main/.git".into(),
+                root: "/p/main".into(),
+                main: at("/p/main"),
+                copies: vec![copy],
+            }];
+            let added = add_chats(&app, &mut repos, |_, _| panic!("cut inside quokka"));
+            added.await.unwrap_err()
+        };
+        crate::log::take_said();
+        tell_one(&app, 7, Err(died().await));
+        let line = "clerse-daemon: the copies of project 7 are not told: the task that looks who \
+                    worked there died";
+        assert_eq!(crate::log::take_said(), [line]);
+        let shown = RpcError::from(died().await).message;
+        let why = " panicked with message \"cut inside quokka\"";
+        assert!(shown.ends_with(why), "{shown}");
     }
 }

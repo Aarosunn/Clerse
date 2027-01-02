@@ -6,13 +6,18 @@ use crate::records::{
     PermissionMode, ProjectId, RulesGo, SavedPromptId, ScheduleId, ShellId, TurnOptions, ViewId,
     ViewItem, ViewPlace, ViewState, When, WipeId,
 };
+use crate::records::{Can, ClientId, Once, Place, ReadUpTo, UploadId};
+use crate::records::{ShellName, TerminalBytes, TerminalId};
 use serde::{Deserialize, Serialize};
 use serde_json::Value;
 use std::collections::BTreeMap;
+use std::fmt;
 
 #[derive(Serialize, Deserialize, Debug, Clone, PartialEq)]
 pub struct Request {
     pub id: u64,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub once: Option<Once>,
     #[serde(flatten)]
     pub call: Call,
 }
@@ -191,6 +196,8 @@ pub enum Call {
     CanvasSet {
         project_id: ProjectId,
         layout: CanvasLayout,
+        #[serde(default, skip_serializing_if = "Option::is_none")]
+        seen: Option<Place>,
     },
     /// → `View[]`, oldest first.
     #[serde(rename = "view.list")]
@@ -225,6 +232,8 @@ pub enum Call {
         /// Put it back inside its chat's Views window.
         #[serde(default, skip_serializing_if = "std::ops::Not::not")]
         tile: bool,
+        #[serde(default, skip_serializing_if = "Option::is_none")]
+        seen: Option<Place>,
     },
     /// → `null`.
     #[serde(rename = "view.delete")]
@@ -454,6 +463,10 @@ pub enum Call {
         key: Option<String>,
         #[serde(default, skip_serializing_if = "std::ops::Not::not")]
         tells_user: bool,
+        #[serde(default, skip_serializing_if = "Option::is_none")]
+        client: Option<ClientId>,
+        #[serde(default, skip_serializing_if = "std::ops::Not::not")]
+        lean: bool,
     },
     /// → `null`, then the daemon stops.
     #[serde(rename = "daemon.stop")]
@@ -498,6 +511,60 @@ pub enum Call {
     /// running one.
     #[serde(rename = "shell.tell")]
     ShellTell { shell_id: ShellId },
+
+    #[serde(rename = "terminal.list")]
+    TerminalList { project_id: ProjectId },
+    #[serde(rename = "terminal.open")]
+    TerminalOpen {
+        project_id: ProjectId,
+        #[serde(default, skip_serializing_if = "Option::is_none")]
+        node_id: Option<NodeId>,
+        cols: u16,
+        rows: u16,
+    },
+    #[serde(rename = "terminal.start")]
+    TerminalStart {
+        terminal_id: TerminalId,
+        cols: u16,
+        rows: u16,
+    },
+    #[serde(rename = "terminal.rename")]
+    TerminalRename {
+        terminal_id: TerminalId,
+        name: String,
+    },
+    #[serde(rename = "terminal.close")]
+    TerminalClose {
+        terminal_id: TerminalId,
+        #[serde(default, skip_serializing_if = "std::ops::Not::not")]
+        anyway: bool,
+    },
+    #[serde(rename = "terminal.read")]
+    TerminalRead {
+        shell: ShellName,
+        #[serde(default)]
+        from: u64,
+        #[serde(default, skip_serializing_if = "std::ops::Not::not")]
+        wait: bool,
+        #[serde(default, skip_serializing_if = "Option::is_none")]
+        most: Option<u32>,
+        #[serde(default, skip_serializing_if = "std::ops::Not::not")]
+        skip: bool,
+    },
+    #[serde(rename = "terminal.write")]
+    TerminalWrite {
+        shell: ShellName,
+        data: TerminalBytes,
+        #[serde(default, skip_serializing_if = "std::ops::Not::not")]
+        answer: bool,
+    },
+    #[serde(rename = "terminal.resize")]
+    TerminalResize {
+        shell: ShellName,
+        cols: u16,
+        rows: u16,
+    },
+
     /// → [`ChatDescribed`], stored on the chat's root as the agent's (ADR 0014).
     #[serde(rename = "chat.describe")]
     ChatDescribe { node_id: NodeId },
@@ -570,6 +637,172 @@ pub enum Call {
         text: String,
         when: When,
     },
+    #[serde(rename = "events.resume")]
+    EventsResume {
+        #[serde(default, skip_serializing_if = "Option::is_none")]
+        project_id: Option<ProjectId>,
+        #[serde(default, skip_serializing_if = "Option::is_none")]
+        common: Option<Place>,
+        #[serde(default, skip_serializing_if = "Vec::is_empty")]
+        projects: Vec<ReadUpTo>,
+    },
+    #[serde(rename = "picture.read")]
+    PictureRead {
+        #[serde(default, skip_serializing_if = "Option::is_none")]
+        view_id: Option<ViewId>,
+        #[serde(default, skip_serializing_if = "Option::is_none")]
+        attachment_id: Option<AttachmentId>,
+        from: u64,
+        most: u32,
+    },
+    #[serde(rename = "dir.list")]
+    DirList {
+        #[serde(default, skip_serializing_if = "Option::is_none")]
+        path: Option<String>,
+        #[serde(default, skip_serializing_if = "std::ops::Not::not")]
+        hidden: bool,
+    },
+    #[serde(rename = "file.read")]
+    FileRead {
+        project_id: ProjectId,
+        path: String,
+        from: u64,
+        most: u32,
+        #[serde(default, skip_serializing_if = "Option::is_none")]
+        mark: Option<String>,
+        #[serde(default, skip_serializing_if = "Option::is_none")]
+        unless: Option<String>,
+    },
+    #[serde(rename = "file.save")]
+    FileSave {
+        project_id: ProjectId,
+        path: String,
+        upload: UploadId,
+        mark: String,
+    },
+    #[serde(rename = "upload.begin")]
+    UploadBegin { upload: UploadId, bytes: u64 },
+    #[serde(rename = "upload.piece")]
+    UploadPiece {
+        upload: UploadId,
+        from: u64,
+        data: String,
+    },
+    #[serde(rename = "upload.drop")]
+    UploadDrop { upload: UploadId },
+}
+
+impl Request {
+    pub fn needs(&self) -> Vec<Can> {
+        let mut needs = self.call.needs();
+        if self.once.is_some() && !(self.call.only_reads() || self.call.may_happen_twice()) {
+            needs.push(Can::Once);
+        }
+        needs
+    }
+}
+
+impl Call {
+    fn only_reads(&self) -> bool {
+        matches!(
+            self,
+            Call::ProjectList { .. }
+                | Call::CollectionList { .. }
+                | Call::NodeList { .. }
+                | Call::ChatNodes { .. }
+                | Call::AsideList { .. }
+                | Call::CanvasGet { .. }
+                | Call::CanvasChats { .. }
+                | Call::RepoList { .. }
+                | Call::ViewList { .. }
+                | Call::AttachmentGet { .. }
+                | Call::ContextUsage { .. }
+                | Call::PlanGet { .. }
+                | Call::InboxList { .. }
+                | Call::InboxListSaved { .. }
+                | Call::MessageInbox { .. }
+                | Call::MessageWaiting { .. }
+                | Call::MessageSent { .. }
+                | Call::ScheduleList { .. }
+                | Call::AllowRuleList { .. }
+                | Call::FolderGet { .. }
+                | Call::FolderList { .. }
+                | Call::SettingsGet { .. }
+                | Call::AccountList { .. }
+                | Call::UsageLimits { .. }
+                | Call::UsageCost { .. }
+                | Call::AgentList { .. }
+                | Call::AgentNodes { .. }
+                | Call::AgentWaiting { .. }
+                | Call::ShellList { .. }
+                | Call::ShellRunning { .. }
+                | Call::ShellOutput { .. }
+                | Call::TerminalList { .. }
+                | Call::TerminalRead { .. }
+                | Call::ToolOutput { .. }
+                | Call::ChatGetMode { .. }
+                | Call::ChatGetRemoteControl { .. }
+                | Call::ProjectFiles { .. }
+                | Call::CopyList { .. }
+                | Call::CopyDiff { .. }
+                | Call::SessionList { .. }
+                | Call::SessionLine { .. }
+                | Call::SessionElsewhere { .. }
+                | Call::WipeList { .. }
+                | Call::PictureRead { .. }
+                | Call::DirList { .. }
+                | Call::FileRead { .. }
+        )
+    }
+
+    fn may_happen_twice(&self) -> bool {
+        matches!(
+            self,
+            Call::DaemonVersion { .. }
+                | Call::DaemonStop { .. }
+                | Call::EventsSubscribe { .. }
+                | Call::EventsResume { .. }
+                | Call::UploadBegin { .. }
+                | Call::UploadPiece { .. }
+                | Call::UploadDrop { .. }
+                | Call::TerminalWrite { .. }
+                | Call::TerminalResize { .. }
+                | Call::CanvasShow { .. }
+                | Call::AccountModels { .. }
+                | Call::ChatCommands { .. }
+                | Call::ContextRefresh { .. }
+                | Call::UsageRefresh { .. }
+        )
+    }
+
+    pub fn needs(&self) -> Vec<Can> {
+        let uploaded = |files: &[AttachmentInput]| files.iter().any(|f| f.upload.is_some());
+        let left_out = |item: &ViewItem| item.data_bytes.is_some();
+        let (numbers, files) = match self {
+            Call::EventsResume { .. } => (true, false),
+            Call::CanvasSet { seen, .. } => (seen.is_some(), false),
+            Call::ViewUpdate { seen, item, .. } => {
+                (seen.is_some(), item.as_ref().is_some_and(left_out))
+            }
+            Call::ViewCreate { item, .. } => (false, left_out(item)),
+            Call::TurnSend { attachments, .. }
+            | Call::MessagePost { attachments, .. }
+            | Call::InboxSave { attachments, .. } => (false, uploaded(attachments)),
+            Call::InboxUpdate { attachments, .. } => {
+                (false, attachments.as_deref().is_some_and(uploaded))
+            }
+            Call::PictureRead { .. }
+            | Call::DirList { .. }
+            | Call::FileRead { .. }
+            | Call::FileSave { .. }
+            | Call::UploadBegin { .. }
+            | Call::UploadPiece { .. }
+            | Call::UploadDrop { .. } => (false, true),
+            _ => (false, false),
+        };
+        let needs = [(numbers, Can::Numbers), (files, Can::Files)];
+        (needs.into_iter().filter_map(|(is, can)| is.then_some(can))).collect()
+    }
 }
 
 fn yes() -> bool {
@@ -643,15 +876,44 @@ pub struct ProjectFiles {
 #[derive(Serialize, Deserialize, Debug, Clone, PartialEq)]
 pub struct Response {
     pub id: u64,
+    #[serde(default, skip_serializing_if = "std::ops::Not::not")]
+    pub again: bool,
     #[serde(flatten)]
     pub outcome: Outcome,
 }
 
-#[derive(Serialize, Deserialize, Debug, Clone, PartialEq)]
+#[derive(Serialize, Deserialize, Clone, PartialEq)]
 #[serde(rename_all = "snake_case")]
 pub enum Outcome {
     Result(Value),
     Error(RpcError),
+}
+
+const NOT_SHOWN: &str = "Result(not shown)";
+
+const TERMINAL_FIELDS: [&str; 8] = [
+    "from", "end", "start", "pieces", "data", "answers", "skipped", "ended",
+];
+
+fn has_a_terminals_field(value: &Value) -> bool {
+    match value {
+        Value::Object(fields) => fields.iter().any(|(name, value)| {
+            TERMINAL_FIELDS.contains(&name.as_str()) || has_a_terminals_field(value)
+        }),
+        Value::Array(all) => all.iter().any(has_a_terminals_field),
+        _ => false,
+    }
+}
+
+impl fmt::Debug for Outcome {
+    fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
+        match self {
+            Self::Result(Value::String(_) | Value::Array(_)) => f.write_str(NOT_SHOWN),
+            Self::Result(value) if has_a_terminals_field(value) => f.write_str(NOT_SHOWN),
+            Self::Result(value) => f.debug_tuple("Result").field(value).finish(),
+            Self::Error(error) => f.debug_tuple("Error").field(error).finish(),
+        }
+    }
 }
 
 #[derive(Serialize, Deserialize, Debug, Clone, PartialEq)]
@@ -729,6 +991,10 @@ pub enum ErrorCode {
     WentOn,
     NotAllowed,
     CanvasFull,
+    UsedId,
+    Dropped,
+    Unsure,
+    NoUpload,
     #[serde(other)]
     Unknown,
 }

@@ -396,7 +396,14 @@ fn emit(app: &App, shell: Shell) {
     match app.store.agent_of_shell(&shell) {
         Ok(from_agent) => {
             let (project, event) = (shell.project_id, Event::ShellUpdated { shell });
-            app.emit(project, EventMsg { from_agent, event });
+            app.emit(
+                project,
+                EventMsg {
+                    from_agent,
+                    event,
+                    n: None,
+                },
+            );
         }
         Err(e) => eprintln!(
             "clerse-daemon: could not read whose shell {} is: {e}",
@@ -519,7 +526,7 @@ pub(crate) fn output(app: &App, id: ShellId, from: u64) -> Result<ShellOutput, R
     Ok(piece(&kept.as_bytes()[from..], from as u64, false, false))
 }
 
-fn get(app: &App, id: ShellId) -> Result<Shell, RpcError> {
+pub(crate) fn get(app: &App, id: ShellId) -> Result<Shell, RpcError> {
     (app.store.shell(id).map_err(internal)?).ok_or_else(|| not_found(format!("no shell {id}")))
 }
 

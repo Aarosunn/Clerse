@@ -676,18 +676,6 @@ impl ui::DiffLines for AskRows {
     }
 }
 
-impl From<crate::canvas::scene::DiffKind> for ui::DiffKind {
-    fn from(kind: crate::canvas::scene::DiffKind) -> Self {
-        use crate::canvas::scene::DiffKind as K;
-        match kind {
-            K::Added => ui::DiffKind::Added,
-            K::Removed => ui::DiffKind::Removed,
-            K::Context => ui::DiffKind::Context,
-            K::Gap => ui::DiffKind::Gap,
-        }
-    }
-}
-
 pub(super) fn decision_key(
     p: &crate::canvas::scene::PermissionCard,
     o: &crate::canvas::scene::PermOption,
@@ -1029,7 +1017,7 @@ mod turn_time_tests {
             finished_at: *to,
             ..Default::default()
         };
-        let mut m = crate::state::tests::model();
+        let mut m = clerse_model::test_support::model();
         m.nodes[1].content.tools = tools.iter().enumerate().map(call).collect();
         let scene = crate::derive::derive(&m, &Default::default(), 0).scene;
         let threads = scene.windows.iter().filter_map(|w| match &w.body {

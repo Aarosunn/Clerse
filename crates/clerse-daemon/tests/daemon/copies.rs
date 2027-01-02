@@ -1,5 +1,6 @@
 use crate::agy_chats::{self, ONE};
 use crate::harness::*;
+use crate::once::{Asked, ID, is_again, is_new};
 use crate::spawned::{HOLD, Mcp, calls, ended, spawn_line};
 use clerse_protocol::Event;
 use serde_json::{Value, json};
@@ -1367,4 +1368,34 @@ async fn agents_have_no_tool_for_copies() {
         }
     }
     assert!(f.state() == before, "an agent merged a copy");
+}
+
+#[tokio::test]
+async fn a_copy_is_merged_once_and_a_repeat_leaves_the_repo_as_it_is() {
+    let mut f = Finished::new("").await;
+    let of = json!({"project_id": f.pid, "path": f.one, "head": head(&f.one)});
+    let merge = Asked::new(&f.c, ID, "copy.merge", of);
+    assert!(is_new(&merge.by(&mut f.c).await)["commit"].is_string());
+    let after = f.state();
+    assert_eq!(is_again(&merge.by(&mut f.c).await), &Value::Null);
+    assert!(f.state() == after, "the repeat changed something");
+}
+
+#[tokio::test]
+async fn a_file_in_a_copy_is_read_by_a_window_elsewhere_once_a_chat_worked_there() {
+    let copies = Copies::of(&["fix"]).await;
+    let mut c = copies.env.client().await;
+    let (project, _) = c.setup(&copies.repo).await;
+    let file = copies.at("fix").join("a.rs");
+    let read = json!({"project_id": project, "path": file, "from": 0, "most": 9});
+    let refused = c.try_ask("file.read", read.clone()).await.unwrap_err();
+    assert_eq!(refused.0, "not_allowed");
+    copies.edits(&mut c, project, &file).await;
+    for _ in 0..2 {
+        let piece = c.ask("file.read", read.clone()).await;
+        assert_eq!(
+            (&piece["path"], &piece["data"]),
+            (&json!(file), &json!("b25lCg=="))
+        );
+    }
 }

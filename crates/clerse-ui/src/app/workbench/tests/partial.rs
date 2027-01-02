@@ -1,7 +1,7 @@
 use super::*;
 use crate::chat::live::answer_touches;
-use crate::chat::shells::tests::shell;
 use crate::derive::{Scope, WORK, Work, assert_whole, derive_changed};
+use clerse_model::test_support::shell;
 use clerse_protocol::{
     Agent, AgentStatus, AllowRule, Aside, CanvasChats, ChatInbox, ChatMessage, ChatRemoteControl,
     ChatRepos, Compaction, EndReason, EventMsg, FolderAnswered, FolderChoice, MessageState, Node,
@@ -633,6 +633,7 @@ fn what_an_agent_does_touches_its_chat() {
     let word = |from_agent| EventMsg {
         from_agent: Some(from_agent),
         event: delta(INNER, "word"),
+        n: None,
     };
     assert_eq!(m.touches(&word(AGENT)), Some(vec![1, 4]), "it is heard");
     assert_eq!(
@@ -712,7 +713,11 @@ fn as_the_daemon_sends(event: Event) -> EventMsg {
     let about = about.into_iter().find_map(serde_json::Value::as_i64);
     let asks = matches!(event, Event::ControlRequest(_));
     let from_agent = (about == Some(INNER) && !asks).then_some(AGENT);
-    EventMsg { from_agent, event }
+    EventMsg {
+        from_agent,
+        event,
+        n: None,
+    }
 }
 
 fn comes(l: &mut Live, ev: Event, now: i64) {

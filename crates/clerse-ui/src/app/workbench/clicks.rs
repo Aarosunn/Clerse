@@ -57,8 +57,7 @@ impl Workbench {
         }
         self.leave_box(window, cx);
         self.with_live(window, cx, |l| {
-            let win = chat as WinId;
-            let node = crate::btw::pick_node(&l.model.nodes, &l.win_of_node, l.model.selected, win);
+            let node = l.picked_or_newest(chat as WinId);
             l.model.go_into(node.unwrap_or(chat));
         });
         self.view_goes_to(chat as WinId);
@@ -910,7 +909,7 @@ impl Workbench {
             }
             _ => (l.node_of_item.get(&(win, item)))
                 .and_then(|id| l.model.message(*id))
-                .map(|n| super::versions::reply_text(n, &l.ui.reply_show_orig)),
+                .map(|n| crate::chat::live::reply_text(n, &l.ui.reply_show_orig)),
         };
         let Some(text) = text else {
             return;

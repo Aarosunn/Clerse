@@ -21,7 +21,7 @@ use std::sync::atomic::{AtomicBool, Ordering};
 
 pub(super) use crate::drivers::rpc::event::{
     Ask, AskKind, Event, Failure, FailureKind, InputOption, InputQuestion, Status, Tokens, ToolEnd,
-    ToolOutcome, ToolStart, TurnEnd,
+    ToolOutcome, ToolStart, TurnEnd, Why,
 };
 pub(super) use clerse_protocol::ToolKind;
 
@@ -789,10 +789,10 @@ fn question(field: Field, message: Option<String>) -> InputQuestion {
 }
 
 fn turn_end(reason: StopReason, stopped: bool) -> TurnEnd {
-    let failed = |kind, message: &str| {
+    let failed = |kind, why| {
         TurnEnd::Failed(Failure {
             kind,
-            message: message.into(),
+            message: Why::Ours(why),
         })
     };
     match reason {
@@ -836,6 +836,6 @@ fn failure(error: RpcError) -> Failure {
             SIGNED_OUT => FailureKind::SignedOut,
             _ => FailureKind::Other,
         },
-        message: truncate(message, MAX_OUTPUT_BYTES),
+        message: Why::Theirs(truncate(message, MAX_OUTPUT_BYTES)),
     }
 }

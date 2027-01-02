@@ -1,5 +1,5 @@
 use super::*;
-use crate::state::tests::project;
+use clerse_model::test_support::project;
 use clerse_protocol::{ChatRepos, Repo};
 use clerse_theme::motion::desktop_asks;
 

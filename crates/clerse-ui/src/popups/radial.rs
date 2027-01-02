@@ -17,10 +17,10 @@ use gpui::{
 
 use super::fan::{Fan, Sched, Target};
 use crate::app::workbench::Workbench;
-use crate::btw::{pick_node, root_of};
 use crate::canvas::paint::shown_agent;
 use crate::canvas::room::Beside;
 use crate::canvas::scene::{Rect, Scene, TabStatus, WinId, WinKind};
+use crate::state::root_of;
 use crate::state::{Mode, Model};
 
 #[derive(Default)]
@@ -189,7 +189,7 @@ impl Workbench {
 
     fn ring_select(&mut self, win: WinId) {
         if let Some(l) = self.live_mut() {
-            let n = pick_node(&l.model.nodes, &l.win_of_node, l.model.selected, win);
+            let n = l.picked_or_newest(win);
             if n.is_some() && n != l.model.selected {
                 l.model.select(n);
             }

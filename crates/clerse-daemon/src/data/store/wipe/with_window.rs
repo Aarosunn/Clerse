@@ -2,7 +2,7 @@ use super::super::clear::window_ids;
 use super::super::nodes::{hide_on, restore_on};
 use super::super::settings::set_setting_on;
 use super::super::views::cards_showing;
-use super::super::{DbResult, Store, is_hidden_db, to_json};
+use super::super::{DbResult, Store, done_on, is_hidden_db, to_json};
 use super::{CUT_FROM, Leaves, Moved, Wipe, is_erased, remove_heir};
 use clerse_protocol::{CanvasLayout, NodeId, ProjectId};
 use rusqlite::{Connection, OptionalExtension};
@@ -82,6 +82,7 @@ fn only_the_window(db: &Connection, wipe: Wipe) -> DbResult<Moved> {
     Ok(Moved {
         layouts: layouts.into_iter().map(|(project, _)| project).collect(),
         cards: shown_on.into_iter().collect(),
+        new_items: vec![],
         inboxes: vec![],
         wipe,
     })
@@ -172,6 +173,7 @@ impl Store {
             layout.one_place(&[]);
         }
         set_layout_on(&tx, project, &layout)?;
+        done_on(&tx, &["canvas.set"], &[])?;
         tx.commit()
     }
 }

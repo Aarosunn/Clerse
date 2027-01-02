@@ -11,7 +11,6 @@ use crate::app::workbench::Workbench;
 use crate::canvas::scene::WinId;
 use crate::chat::live::Live;
 use crate::figures::{Change, has_been};
-use crate::markdown::Block;
 use crate::viewer::view_of_win;
 use clerse_protocol::{Aside, NodeId, NodeStatus};
 
@@ -31,10 +30,6 @@ const OFF: &str = "figures are switched off in Settings";
 const CHAT_GONE: &str = "the chat of this figure is gone";
 pub(super) const EMPTY: &str = "No btw yet on this figure.";
 
-pub(super) fn is_drawing(b: &Block) -> bool {
-    matches!(b, Block::CodeBlock { lang, .. } if ui::is_figure(lang.as_deref()))
-}
-
 fn as_block(source: &str) -> String {
     format!("```ui\n{}\n```", source.trim())
 }
@@ -45,6 +40,7 @@ fn as_attachment(item: &ViewItem) -> AttachmentInput {
         name: item.title.clone(),
         media_type: None,
         data: as_block(item.text.as_deref().unwrap_or_default()),
+        upload: None,
     }
 }
 
@@ -53,7 +49,7 @@ impl Workbench {
         let l = self.live_ref()?;
         match view_of_win(win) {
             Some(view) => l.model.figure_asks_from(l.model.figure(view)?),
-            None => super::pick_node(&l.model.nodes, &l.win_of_node, l.model.selected, win),
+            None => l.picked_or_newest(win),
         }
     }
 

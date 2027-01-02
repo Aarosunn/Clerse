@@ -561,6 +561,7 @@ fn with_a_file_or_no_text_it_says_so_and_sends_nothing(cx: &mut TestAppContext) 
         name: "notes.txt".into(),
         media_type: None,
         data: "aGk=".into(),
+        upload: None,
     };
     typed(&wb, cx, WORDS);
     on_model(&wb, cx, |m| m.attach(file));

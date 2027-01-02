@@ -2,12 +2,19 @@
 
 use std::path::{Path, PathBuf};
 
-const UI: [&str; 4] = ["clerse-ui", "clerse-theme", "clerse-genui", "gpui"];
+const UI: [&str; 5] = [
+    "clerse-ui",
+    "clerse-model",
+    "clerse-theme",
+    "clerse-genui",
+    "gpui",
+];
 const DAEMON: [&str; 1] = ["clerse-daemon"];
+const FOR_TESTS_ONLY: [&str; 1] = ["clerse-far"];
 
 const WHAT_TO_DO: &str = "\
 The daemon knows no UI, and the UI reaches the daemon only through the socket. What both need belongs \
-in clerse-protocol.";
+in clerse-protocol. clerse-model knows nothing of the crate that draws it.";
 
 fn top() -> PathBuf {
     Path::new(env!("CARGO_MANIFEST_DIR")).join("../..")
@@ -23,7 +30,7 @@ fn dependencies(manifest: &str) -> Vec<Dependency> {
     let mut found = vec![];
     let mut dev = None;
     let mut add = |name: &str, dev: bool| {
-        let name = name.trim().trim_matches('"').to_owned();
+        let name = name.trim().trim_matches(['"', '\'']).to_owned();
         found.push(Dependency { name, dev });
     };
     for line in manifest.lines().map(str::trim) {
@@ -47,7 +54,7 @@ fn dependencies(manifest: &str) -> Vec<Dependency> {
                 let package = package.trim_start().strip_prefix('=');
                 add(
                     package
-                        .and_then(|p| p.split('"').nth(1))
+                        .and_then(|p| p.split(['"', '\'']).nth(1))
                         .unwrap_or_default(),
                     dev,
                 );
@@ -70,6 +77,7 @@ fn architecture_the_daemon_and_the_ui_do_not_depend_on_each_other() {
         ("dev/clerse-tape", &DAEMON),
         ("crates/clerse-genui", &DAEMON),
         ("crates/clerse-ui", &DAEMON),
+        ("crates/clerse-ui/model", &["clerse-ui", "clerse-daemon"]),
         ("crates/clerse-ui/theme", &DAEMON),
     ] {
         let all = manifest(dir);
@@ -81,6 +89,43 @@ fn architecture_the_daemon_and_the_ui_do_not_depend_on_each_other() {
         bad.extend(not_allowed.map(|d| format!("{dir} depends on {}", d.name)));
     }
     assert!(bad.is_empty(), "{}\n\n{WHAT_TO_DO}", bad.join("\n"));
+}
+
+fn test_tools_outside_of_tests(manifest: &str) -> Vec<String> {
+    let all = dependencies(manifest).into_iter();
+    all.filter(|d| !d.dev && FOR_TESTS_ONLY.contains(&d.name.as_str()))
+        .map(|d| d.name)
+        .collect()
+}
+
+fn members() -> Vec<String> {
+    let text = std::fs::read_to_string(top().join("Cargo.toml")).unwrap();
+    let list = text.lines().find_map(|l| l.strip_prefix("members = "));
+    let quoted = list.unwrap().split('"').skip(1).step_by(2);
+    quoted.map(str::to_owned).collect()
+}
+
+#[test]
+fn architecture_the_far_machine_is_for_tests_only() {
+    let line = "clerse-far = { path = \"../clerse-far\" }";
+    for table in [
+        "dependencies",
+        "build-dependencies",
+        "target.'cfg(unix)'.dependencies",
+    ] {
+        let manifest = format!("[{table}]\n{line}");
+        assert_eq!(test_tools_outside_of_tests(&manifest), ["clerse-far"]);
+    }
+    let in_tests = format!("[dev-dependencies]\n{line}");
+    assert!(test_tools_outside_of_tests(&in_tests).is_empty());
+
+    let members = members();
+    assert!(members.iter().any(|dir| dir == "crates/clerse-far"));
+    for dir in members {
+        let manifest = std::fs::read_to_string(top().join(&dir).join("Cargo.toml")).unwrap();
+        let bad = test_tools_outside_of_tests(&manifest);
+        assert!(bad.is_empty(), "{dir} ships {bad:?}: only tests may use it");
+    }
 }
 
 fn files_with(word: &str, dir: &str) -> Vec<String> {
@@ -103,7 +148,8 @@ fn files_with(word: &str, dir: &str) -> Vec<String> {
 
 #[test]
 fn architecture_only_integration_tests_of_the_ui_start_a_daemon() {
-    let bad = files_with("clerse_daemon", "crates/clerse-ui/src");
+    let mut bad = files_with("clerse_daemon", "crates/clerse-ui/src");
+    bad.extend(files_with("clerse_daemon", "crates/clerse-ui/model"));
     assert!(bad.is_empty(), "{}\n\n{WHAT_TO_DO}", bad.join("\n"));
 }
 
@@ -138,6 +184,9 @@ fn architecture_every_way_to_name_a_dependency_is_read() {
         ("[dependencies]\ngpui.workspace = true", "gpui", false),
         ("[dependencies]\ngpui = \"1\"", "gpui", false),
         ("[dependencies]\n\"gpui\" = \"1\"", "gpui", false),
+        ("[dependencies]\n'gpui' = \"1\"", "gpui", false),
+        ("[dependencies.'gpui']\nversion = \"1\"", "gpui", false),
+        ("[dependencies.ui]\npackage = 'gpui'", "gpui", false),
         ("[dependencies.gpui]\nversion = \"1\"", "gpui", false),
         ("[dev-dependencies]\ngpui = \"1\"", "gpui", true),
         ("[build-dependencies]\ngpui = \"1\"", "gpui", false),

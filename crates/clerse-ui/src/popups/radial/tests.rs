@@ -70,7 +70,7 @@ fn the_bump_edge_takes_the_windows_border_colour() {
 }
 
 use crate::state::Model;
-use crate::state::tests::{heads_branch, node};
+use clerse_model::test_support::{heads_branch, node};
 use clerse_protocol::{Aside, Call, NodeContent, NodeStatus, Project, Role};
 use clerse_theme::motion::{FAN_LINGER_MS, FAN_OPEN_DELAY_MS, FAN_REMOVE_MS};
 use gpui::{Entity, Modifiers, MouseButton, TestAppContext, VisualTestContext, point, px};
@@ -168,6 +168,7 @@ fn a_view(id: i64, node: NodeId) -> clerse_protocol::View {
             media_type: None,
             data: None,
             versions: vec![],
+            data_bytes: None,
         },
         place: None,
         calls: vec![],

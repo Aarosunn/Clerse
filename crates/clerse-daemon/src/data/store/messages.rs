@@ -1,6 +1,6 @@
 use super::{
-    DbResult, NewAttachment, Store, attachments, enum_from_row, enum_str, is_hidden_db, now_ms,
-    to_json,
+    DbResult, NewAttachment, Store, attachments, done_on, enum_from_row, enum_str, is_hidden_db,
+    now_ms, to_json,
 };
 use clerse_protocol::{
     AgentId, ChatInbox, ChatMessage, MessageId, MessageState, NodeId, Pause, Schedule, ScheduleId,
@@ -213,6 +213,7 @@ impl Store {
         let mut db = self.db();
         let tx = db.transaction()?;
         let id = add_message_on(&tx, new)?;
+        done_on(&tx, &["message.post"], &[id])?;
         tx.commit()?;
         self.to_disk.notify_one();
         Ok(id)
@@ -226,6 +227,7 @@ impl Store {
         let removed = tx.execute(removed, params![id, now_ms()])? > 0;
         if removed {
             drop_attachments_on(&tx, id)?;
+            done_on(&tx, &["message.delete"], &[])?;
         }
         tx.commit()?;
         Ok(removed)
@@ -273,20 +275,22 @@ impl Store {
     }
 
     pub(crate) fn open_inbox(&self, head: NodeId, after: Option<NodeId>) -> DbResult<bool> {
-        let db = self.db();
-        if let Some(after) = after {
-            db.execute(
-                "INSERT INTO inboxes (window_head, opened_after) VALUES (?1, ?2)
-                 ON CONFLICT (window_head) DO UPDATE SET opened_after = ?2",
-                [head, after],
+        self.in_one(|db| {
+            if let Some(after) = after {
+                db.execute(
+                    "INSERT INTO inboxes (window_head, opened_after) VALUES (?1, ?2)
+                     ON CONFLICT (window_head) DO UPDATE SET opened_after = ?2",
+                    [head, after],
+                )?;
+            }
+            let opened = db.execute(
+                "UPDATE inboxes SET paused = NULL, error = NULL, in_row = 0
+                 WHERE window_head = ?1 AND (paused IS NOT NULL OR in_row > 0)",
+                [head],
             )?;
-        }
-        let opened = db.execute(
-            "UPDATE inboxes SET paused = NULL, error = NULL, in_row = 0
-             WHERE window_head = ?1 AND (paused IS NOT NULL OR in_row > 0)",
-            [head],
-        )?;
-        Ok(opened > 0)
+            done_on(db, &["message.go_on"], &[])?;
+            Ok(opened > 0)
+        })
     }
 
     pub(crate) fn inbox_opened_after(&self, head: NodeId) -> DbResult<Option<NodeId>> {
@@ -296,12 +300,14 @@ impl Store {
     }
 
     pub(crate) fn set_inbox_receives(&self, head: NodeId, on: bool) -> DbResult<()> {
-        self.db().execute(
-            "INSERT INTO inboxes (window_head, receives) VALUES (?1, ?2)
-             ON CONFLICT (window_head) DO UPDATE SET receives = ?2",
-            params![head, on],
-        )?;
-        Ok(())
+        self.in_one(|db| {
+            db.execute(
+                "INSERT INTO inboxes (window_head, receives) VALUES (?1, ?2)
+                 ON CONFLICT (window_head) DO UPDATE SET receives = ?2",
+                params![head, on],
+            )?;
+            done_on(db, &["message.receive"], &[])
+        })
     }
 }
 

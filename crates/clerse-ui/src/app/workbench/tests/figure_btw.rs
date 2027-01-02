@@ -414,6 +414,7 @@ fn figures_of_one_name_go_into_the_message_side_by_side(cx: &mut TestAppContext)
         name: new.title,
         media_type: None,
         data: block("root = Stat(\"Insert 7\", 1)"),
+        upload: None,
     };
     model(&wb, cx, |m| m.attach(other));
     click_on(cx, "figure-to-message");
@@ -451,6 +452,7 @@ fn card_since(updated_at: i64) -> clerse_protocol::View {
         media_type: None,
         data: None,
         versions: vec![],
+        data_bytes: None,
     };
     clerse_protocol::View {
         updated_at,

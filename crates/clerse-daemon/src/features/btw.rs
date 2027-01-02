@@ -60,6 +60,7 @@ fn note(name: &str, data: String) -> AttachmentInput {
         name: name.into(),
         media_type: None,
         data,
+        upload: None,
     }
 }
 
@@ -247,6 +248,12 @@ pub(crate) fn running(app: &App) -> Vec<(AsideId, Arc<Notify>)> {
         .unwrap_or_else(std::sync::PoisonError::into_inner);
     let running = running.iter().map(|(id, cancel)| (*id, cancel.clone()));
     running.collect()
+}
+
+pub(crate) fn get(app: &App, id: AsideId) -> Result<Aside, RpcError> {
+    let aside = app.store.get_aside(id).map_err(internal)?;
+    let is_there = !app.store.aside_deleted(id).map_err(internal)?;
+    (aside.filter(|_| is_there)).ok_or_else(|| not_found(format!("no aside {id}")))
 }
 
 pub(crate) fn cancel(app: &App, id: AsideId) {
@@ -590,9 +597,12 @@ pub(crate) async fn run_one_shot(
         AttemptOutcome::ResumeMiss => AttemptData::failed(Gone {
             reason: EndReason::CliError,
             message: "session not found".into(),
-            log: None,
+            log: Some("its session is gone".into()),
         }),
     };
+    if let Some(why) = data.log {
+        eprintln!("clerse-daemon: a description failed: {why}");
+    }
     let content = NodeContent {
         model: sink.model,
         cost_usd: data.cost_usd,
@@ -639,11 +649,13 @@ struct AttemptData {
     api_status: Option<u16>,
     end: EndReason,
     error: Option<String>,
+    log: Option<String>,
 }
 
 impl AttemptData {
     fn failed(why: Gone) -> Self {
         AttemptData {
+            log: (why.reason != EndReason::Cancelled).then(|| why.for_log()),
             text: String::new(),
             cost_usd: None,
             session_cost_usd: None,
@@ -691,7 +703,7 @@ impl Attempt<'_> {
             Gone {
                 reason,
                 message: message.into(),
-                log: None,
+                log: Some(message.into()),
             }
         };
         tokio::pin!(given_up);
@@ -722,6 +734,7 @@ impl Attempt<'_> {
                 mut why = &mut given_up => {
                     if held.waits() && why.reason != EndReason::Cancelled {
                         why.message += " while an agent it had left work to was still at work";
+                        why.log = Some(why.message.clone());
                     }
                     break Err(why);
                 }
@@ -802,12 +815,14 @@ impl Attempt<'_> {
 }
 
 fn answered(turn: TurnEnd, said: String, cost_base: Option<f64>) -> AttemptData {
+    let log = turn.end.failure_for_log();
     let (end, api_status, error) = match turn.end {
         End::Completed => (EndReason::Completed, None, None),
         End::Failed {
             reason,
             api_status,
             message,
+            ..
         } => (reason, api_status, Some(message)),
         End::Interrupted => (EndReason::Cancelled, None, Some("cancelled".into())),
         End::SessionGone => (EndReason::CliError, None, Some(turn.text.clone())),
@@ -824,6 +839,7 @@ fn answered(turn: TurnEnd, said: String, cost_base: Option<f64>) -> AttemptData 
         api_status,
         end,
         error,
+        log,
     }
 }
 
@@ -980,7 +996,13 @@ impl Run {
             let Some(told) = retry.told(&self.app, vec![]) else {
                 let why =
                     "the CLI no longer has this chat's session, and the chat could not be read";
-                self.finish(EndReason::CliError, Some(why.into()));
+                let gone = Gone {
+                    reason: EndReason::CliError,
+                    message: why.into(),
+                    log: Some("its session is gone, and the chat could not be read".into()),
+                };
+                self.log_failure(&gone.for_log());
+                self.finish(gone.reason, Some(gone.message));
                 return;
             };
             self.aside.content = NodeContent {
@@ -1020,10 +1042,17 @@ impl Run {
                 c.cost_usd = data.cost_usd;
                 c.usage = data.usage;
                 c.api_status = data.api_status;
+                if let Some(why) = data.log {
+                    self.log_failure(&why);
+                }
                 self.finish(data.end, data.error);
                 false
             }
         }
+    }
+
+    fn log_failure(&self, why: &str) {
+        eprintln!("clerse-daemon: aside {} failed: {why}", self.aside.id);
     }
 
     fn finish(&mut self, end: EndReason, error: Option<String>) {
@@ -1294,6 +1323,113 @@ mod tests {
         assert_eq!((fork.account, fork.model.as_deref()), (1, Some("opus")));
     }
 
+    const GONE: &str = r#"echo '{"type":"result","is_error":true,"result":"No conversation found with session ID: Quittenbaum","session_id":"s"}'"#;
+
+    const FAILED: &str =
+        r#"echo '{"type":"result","is_error":true,"result":"Quittenbaum","session_id":"s"}'"#;
+
+    fn about_failures() -> Vec<String> {
+        let mut said = crate::log::take_said();
+        assert!(!said.concat().contains("Quittenbaum"), "{said:?}");
+        said.retain(|line| line.contains("failed"));
+        said
+    }
+
+    fn run_with(dir: &std::path::Path, cli: &str, retries: bool) -> Run {
+        use std::os::unix::fs::PermissionsExt;
+        let file = dir.join("btw.db");
+        let app = App::for_test(crate::data::store::Store::open(&file).unwrap());
+        let p = app.store.add_project("/tmp/btw", "demo").unwrap().id;
+        let (user, done) = (Role::User, NodeStatus::Done);
+        let head = (app.store)
+            .insert_node(p, None, user, done, NodeContent::default())
+            .unwrap()
+            .id;
+        let aside = app.store.insert_aside(p, Some(head), None, "why?").unwrap();
+        let mut run = run_of(&app, aside);
+        let bin = dir.join("claude.sh");
+        std::fs::write(&bin, format!("#!/bin/sh\nread -r prompt\n{cli}\n")).unwrap();
+        std::fs::set_permissions(&bin, std::fs::Permissions::from_mode(0o755)).unwrap();
+        run.setup.cli.bin = bin;
+        run.setup.folders = Folders::unread(dir);
+        run.setup.own_settings = false;
+        if retries {
+            let db = rusqlite::Connection::open(&file).unwrap();
+            let broken = "UPDATE nodes SET content_json = '1' WHERE id = ?1";
+            db.execute(broken, [head]).unwrap();
+            run.retry = Some(Retry::History {
+                last: head,
+                root: dir.into(),
+                account: FIRST_ACCOUNT,
+                prompt: PromptText::own("again"),
+            });
+        }
+        run
+    }
+
+    async fn is_logged_as_failed(cli: &str, retries: bool, why: &str) {
+        let dir = tempfile::tempdir().unwrap();
+        let run = run_with(dir.path(), cli, retries);
+        let (app, id) = (run.app.clone(), run.aside.id);
+        crate::log::take_said();
+        run.run(Origin::New, PromptText::own("why?")).await;
+        let kept = app.store.get_aside(id).unwrap().unwrap();
+        assert_eq!(kept.content.end, Some(EndReason::CliError));
+        let line = format!("clerse-daemon: aside {id} failed: {why}");
+        assert_eq!(about_failures(), [line]);
+    }
+
+    #[tokio::test(start_paused = true)]
+    async fn a_side_question_that_timed_out_says_so_in_the_log() {
+        is_logged_as_failed("exec sleep 600", false, "CliError: timed out").await;
+    }
+
+    #[tokio::test]
+    async fn a_side_question_whose_session_is_gone_says_so_in_the_log() {
+        is_logged_as_failed(GONE, false, "CliError: its session is gone").await;
+    }
+
+    #[tokio::test]
+    async fn a_side_question_whose_chat_is_unreadable_too_says_so_in_the_log() {
+        let why = "CliError: its session is gone, and the chat could not be read";
+        is_logged_as_failed(GONE, true, why).await;
+    }
+
+    #[tokio::test]
+    async fn a_side_question_that_its_cli_ends_as_failed_is_logged_without_its_words() {
+        is_logged_as_failed(FAILED, false, "CliError").await;
+    }
+
+    #[tokio::test]
+    async fn a_description_that_failed_is_logged_as_a_description() {
+        for (cli, why) in [
+            (FAILED, "CliError"),
+            (GONE, "CliError: its session is gone"),
+        ] {
+            let dir = tempfile::tempdir().unwrap();
+            let run = run_with(dir.path(), cli, false);
+            crate::log::take_said();
+            let text = PromptText::own("what is it?");
+            let out = run_one_shot(&run.app, &run.setup, Origin::New, text, None, None).await;
+            assert_eq!(out.content.end, Some(EndReason::CliError));
+            let line = format!("clerse-daemon: a description failed: {why}");
+            assert_eq!(about_failures(), [line]);
+        }
+    }
+
+    #[tokio::test]
+    async fn a_stopped_side_question_is_not_logged_as_failed() {
+        let dir = tempfile::tempdir().unwrap();
+        let run = run_with(dir.path(), "exec sleep 600", false);
+        let (app, id) = (run.app.clone(), run.aside.id);
+        run.cancel.notify_one();
+        crate::log::take_said();
+        run.run(Origin::New, PromptText::own("why?")).await;
+        let kept = app.store.get_aside(id).unwrap().unwrap();
+        assert_eq!(kept.content.end, Some(EndReason::Cancelled));
+        assert_eq!(about_failures(), [""; 0]);
+    }
+
     #[tokio::test]
     async fn the_time_of_a_side_question_holds_while_it_waits_for_an_agent() {
         use std::os::unix::fs::PermissionsExt;
@@ -1498,7 +1634,7 @@ read -r more
         let app = Arc::new(App {
             claude_bin: dir.path().join("no-cli"),
             data_dir: dir.path().to_owned(),
-            ..App::idle(store)
+            ..App::idle_for_test(store)
         });
         let p = blank_project(&app);
         let (user, done) = (Role::User, NodeStatus::Done);

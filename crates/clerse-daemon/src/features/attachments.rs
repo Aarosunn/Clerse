@@ -1,9 +1,13 @@
 use crate::data::store::NewAttachment;
 use crate::errors::bad_request;
+use crate::features::uploads::{Owner, Uploads};
+use base64::Engine;
+use base64::engine::general_purpose::STANDARD;
 pub(crate) use clerse_protocol::MAX_TEXT_BYTES;
 use clerse_protocol::{
     Attachment, AttachmentInput, AttachmentKind, IMAGE_TYPES, MAX_ATTACHMENT_NAME_CHARS,
-    MAX_ATTACHMENT_TOTAL, MAX_ATTACHMENTS, MAX_IMAGE_BYTES, MAX_TEXT_TOTAL, RpcError, ViewId,
+    MAX_ATTACHMENT_TOTAL, MAX_ATTACHMENTS, MAX_IMAGE_BYTES, MAX_TEXT_TOTAL, RpcError, UploadId,
+    ViewId,
 };
 use std::collections::HashSet;
 
@@ -43,10 +47,11 @@ pub(crate) fn input_of(stored: Attachment) -> AttachmentInput {
         name: stored.attachment.name,
         media_type: stored.attachment.media_type,
         data: stored.data,
+        upload: None,
     }
 }
 
-fn base64_len(s: &str) -> Option<u64> {
+pub(crate) fn base64_len(s: &str) -> Option<u64> {
     let b = s.as_bytes();
     if !b.len().is_multiple_of(4) {
         return None;
@@ -82,6 +87,37 @@ pub(crate) fn check_image_data(
         )));
     }
     Ok(())
+}
+
+pub(crate) fn from_uploads(
+    uploads: &Uploads,
+    by: &Owner,
+    attachments: &mut [AttachmentInput],
+) -> Result<Vec<UploadId>, RpcError> {
+    let mut to_fill: Vec<&mut AttachmentInput> = vec![];
+    let mut ids = vec![];
+    for a in attachments {
+        if let Some(id) = a.upload.take() {
+            if !a.data.is_empty() {
+                let why = format!("{}: give its data or an upload, not both", a.name);
+                return Err(bad_request(why));
+            }
+            ids.push(id);
+            to_fill.push(a);
+        }
+    }
+    if ids.is_empty() {
+        return Ok(ids);
+    }
+    let files = uploads.whole(by, &ids, MAX_ATTACHMENT_TOTAL)?;
+    for (a, bytes) in to_fill.into_iter().zip(files) {
+        a.data = match a.kind {
+            AttachmentKind::Image => STANDARD.encode(bytes),
+            _ => String::from_utf8(bytes)
+                .map_err(|_| bad_request(format!("{}: it is not UTF-8 text", a.name)))?,
+        };
+    }
+    Ok(ids)
 }
 
 fn size_of(a: &AttachmentInput) -> u64 {
@@ -158,6 +194,7 @@ mod tests {
             name: name.into(),
             media_type: None,
             data: data.into(),
+            upload: None,
         })
     }
 
@@ -169,6 +206,7 @@ mod tests {
                 name: "a".into(),
                 media_type: None,
                 data: data.into(),
+                upload: None,
             };
             new_attachment(input, None).size
         };

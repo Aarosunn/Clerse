@@ -1,7 +1,6 @@
-use std::borrow::Cow;
 use std::collections::{HashMap, HashSet};
 
-use clerse_protocol::{NodeId, SectionLayout};
+use clerse_protocol::NodeId;
 use clerse_theme::components::Outside;
 use clerse_theme::motion::{MAKE_ROOM, Tween};
 use clerse_theme::shapes::Bulge;
@@ -11,7 +10,7 @@ use gpui::{Context, MouseButton, Window};
 use crate::app::workbench::{Source, Workbench};
 use crate::canvas::relax::GAP;
 use crate::canvas::scene::{Rect, SectionId, WinId};
-use crate::canvas::section::Drawn;
+use crate::canvas::section::{Drawn, Shift};
 use crate::chat::live::Live;
 
 const CLEAR: f32 = 24.;
@@ -28,49 +27,6 @@ impl Beside {
     fn is(&self, other: &Beside) -> bool {
         let at = |b: &Beside| (b.win, b.opens_to, b.outside.edge, b.outside.hang);
         at(self) == at(other)
-    }
-}
-
-#[derive(Clone, Copy, Debug, PartialEq)]
-pub struct Shift {
-    home: f64,
-    by: f32,
-}
-
-impl Shift {
-    pub fn by(self) -> f32 {
-        self.by
-    }
-}
-
-#[derive(Clone, Debug, Default, PartialEq)]
-pub struct Slid(HashMap<NodeId, Shift>);
-
-impl Slid {
-    fn own(&self, s: &SectionLayout) -> Option<Shift> {
-        self.0.get(&s.root).filter(|to| to.home == s.x).copied()
-    }
-
-    pub fn by(&self, s: &SectionLayout) -> f32 {
-        self.own(s).map_or(0., Shift::by)
-    }
-
-    pub fn drawn<'a>(&self, d: &'a Drawn) -> Cow<'a, Drawn> {
-        let by = self.by(&d.layout);
-        if by == 0. {
-            return Cow::Borrowed(d);
-        }
-        let mut aside = d.clone();
-        aside.layout.x += f64::from(by);
-        Cow::Owned(aside)
-    }
-
-    pub fn take(&mut self, root: NodeId) -> Option<Shift> {
-        self.0.remove(&root)
-    }
-
-    pub fn put_back(&mut self, root: NodeId, to: Shift) {
-        self.0.insert(root, to);
     }
 }
 
@@ -293,21 +249,5 @@ mod tests {
         assert_eq!(wanted(&popup(edge, 100.), 1, &all), HashMap::new());
         let inside = popup(edge + 900., 100.);
         assert_eq!(wanted(&inside, 1, &all), HashMap::new(), "past no box");
-    }
-
-    #[test]
-    fn a_slide_counts_only_from_the_place_it_began() {
-        let d = chat(2, -480., 0.);
-        let shift = Shift {
-            home: -480.,
-            by: -250.,
-        };
-        let mut slid = Slid(HashMap::from([(2, shift)]));
-        assert_eq!(slid.drawn(&d).layout.x, -730.);
-        assert_eq!(slid.drawn(&chat(2, -500., 0.)).layout.x, -500.);
-        assert_eq!(slid.take(2), Some(shift));
-        assert_eq!(slid.by(&d.layout), 0.);
-        slid.put_back(2, shift);
-        assert_eq!(slid.by(&d.layout), -250.);
     }
 }

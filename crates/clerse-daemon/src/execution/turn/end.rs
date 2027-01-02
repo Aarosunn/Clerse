@@ -14,16 +14,20 @@ impl Turn {
         if turn.unsent {
             self.not_heard();
         }
+        if turn.end == End::SessionGone && self.retry.is_some() {
+            self.resume_miss = true;
+            return Then::Leave;
+        }
+        if let Some(why) = turn.end.failure_for_log() {
+            eprintln!("clerse-daemon: turn for node {id} failed: {why}");
+        }
         let (reason, api_status, error) = match turn.end {
-            End::SessionGone if self.retry.is_some() => {
-                self.resume_miss = true;
-                return Then::Leave;
-            }
             End::SessionGone => (EndReason::CliError, None, Some(turn.text.clone())),
             End::Failed {
                 reason: EndReason::Auth,
                 api_status,
                 message,
+                ..
             } => {
                 let message = accounts::not_signed_in(&self.app, &self.setup.cli, message);
                 (EndReason::Auth, api_status, Some(message))
@@ -32,6 +36,7 @@ impl Turn {
                 reason,
                 api_status,
                 message,
+                ..
             } => (reason, api_status, Some(message)),
             End::Interrupted => (EndReason::Cancelled, None, Some("cancelled".to_owned())),
             End::Completed => (EndReason::Completed, None, None),
@@ -165,6 +170,17 @@ impl Turn {
             message,
             log: None,
         });
+    }
+
+    pub(super) fn end_stopped(&mut self, may_run: Option<&'static str>) {
+        match may_run {
+            Some(why) => self.fail_gone(Gone {
+                reason: EndReason::CliError,
+                message: why.into(),
+                log: Some(why.into()),
+            }),
+            None => self.fail(EndReason::Cancelled, "cancelled".into()),
+        }
     }
 
     pub(super) fn fail_gone(&mut self, gone: Gone) {

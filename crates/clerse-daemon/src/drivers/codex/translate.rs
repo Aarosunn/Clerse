@@ -14,7 +14,7 @@ use std::collections::{HashMap, HashSet, VecDeque};
 
 pub(super) use crate::drivers::rpc::event::{
     Ask, AskKind, Event, Failure, FailureKind, InputQuestion, Status, Tokens, ToolEnd, ToolOutcome,
-    ToolStart, TurnEnd, usage,
+    ToolStart, TurnEnd, Why, usage,
 };
 pub(super) use clerse_protocol::ToolKind;
 
@@ -885,7 +885,7 @@ fn failure(error: TurnError) -> Failure {
     };
     Failure {
         kind: failure_kind(&error.codex_error_info),
-        message: truncate(message, MAX_OUTPUT_BYTES),
+        message: Why::Theirs(truncate(message, MAX_OUTPUT_BYTES)),
     }
 }
 

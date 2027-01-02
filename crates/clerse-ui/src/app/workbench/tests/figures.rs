@@ -282,6 +282,7 @@ fn after_a_restart_the_card_and_the_empty_place_are_there(cx: &mut TestAppContex
         media_type: None,
         data: None,
         versions: vec![],
+        data_bytes: None,
     };
     for (state, out) in [(ViewState::Open, true), (ViewState::Closed, false)] {
         let (wb, cx) = open_with(TREE, false, cx);

@@ -74,6 +74,7 @@ fn file(name: &str, data: &str) -> AttachmentInput {
         name: name.into(),
         media_type: None,
         data: data.into(),
+        upload: None,
     }
 }
 

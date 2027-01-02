@@ -37,7 +37,7 @@ impl Workbench {
         let win = l.win_of_line(win);
         (l.model.nodes.iter())
             .filter(|n| n.status == clerse_protocol::NodeStatus::Streaming)
-            .filter(|n| l.win_of_node.get(&n.id) == Some(&win) && !l.hidden.contains(&n.id))
+            .filter(|n| l.shows(win, n.id))
             .map(|n| n.id)
             .max()
     }
@@ -431,7 +431,7 @@ impl Workbench {
         };
         let mut chats = HashMap::new();
         let mut in_chat = |win: WinId| {
-            let root = || crate::btw::root_of(&l.model, win as NodeId) as WinId;
+            let root = || crate::state::root_of(&l.model, win as NodeId) as WinId;
             *chats.entry(win).or_insert_with(root) == chat
         };
         let mut sent: Vec<_> = (l.model.nodes.iter())

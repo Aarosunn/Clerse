@@ -21,43 +21,36 @@ path = "src/main.rs"
 # Off by default so the shipped app carries no replay code. `just replay <tape>` turns it on.
 replay = ["dep:clerse-tape"]
 # Measuring only: count heap allocations (`app::allocs`) for `CLERSE_FRAME_STATS`.
-perf-counters = []
+perf-counters = ["clerse-model/perf-counters"]
 
 [dependencies]
+clerse-model.workspace = true
 clerse-math.workspace = true
 clerse-protocol.workspace = true
 clerse-term.workspace = true
 clerse-theme.workspace = true
 clerse-genui.workspace = true
 clerse-tape = { workspace = true, optional = true }
-serde.workspace = true
 serde_json.workspace = true
-directories.workspace = true
 gpui.workspace = true
 gpui_platform.workspace = true
 futures.workspace = true
-pulldown-cmark.workspace = true
-base64 = "0.22"
 url = "2.5"
-flate2 = "1.1"
-# The composer's thumbnails: decoded and scaled down here, off the UI thread (gpui only decodes whole
-# pictures). The version and formats gpui already builds. MIT/Apache.
-image = { workspace = true, features = ["gif", "jpeg", "png", "webp"] }
-jiff.workspace = true
-# Tells whether a text is still the one that was parsed (`derive/parse_cache.rs`). gpui already builds it. MIT/Apache.
 rustc-hash = "2.1"
-unicode-segmentation = "1.13"
 # SIGTERM ends the app like a closed window (`app/signals.rs`). gpui already builds it. MIT/Apache.
 async-signal = "0.2.14"
-rustix = { version = "1", features = ["fs", "process"] }
 
 [target.'cfg(all(target_os = "linux", target_env = "gnu"))'.dependencies]
 libc = "0.2"
 
 [dev-dependencies]
+clerse-model = { workspace = true, features = ["test-support"] }
 proptest = { version = "=1.12.0", default-features = false, features = ["std"] }
 gpui = { workspace = true, features = ["test-support"] }
 clerse-theme = { workspace = true, features = ["test-support"] }
 clerse-daemon = { path = "../clerse-daemon" }
+base64 = "0.22"
+image = { workspace = true, features = ["png"] }
+jiff.workspace = true
 tempfile.workspace = true
 tokio = { workspace = true, features = ["rt-multi-thread"] }

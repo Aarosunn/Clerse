@@ -78,7 +78,9 @@ mod tests {
         let theme = Path::new(env!("CARGO_MANIFEST_DIR"));
         let mut files = vec![];
         sources(&theme.join("src"), &mut files);
-        sources(&theme.parent().unwrap().join("src"), &mut files);
+        for app in ["src", "model/src"] {
+            sources(&theme.parent().unwrap().join(app), &mut files);
+        }
         assert!(files.len() > 100, "only {} files", files.len());
         let lacking = cx.update(|cx| {
             super::register(cx);
