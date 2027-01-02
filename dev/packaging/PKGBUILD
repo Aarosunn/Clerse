@@ -46,7 +46,7 @@ package() {
   _licence crates/clerse-ui/theme/assets/fonts/OFL.txt geist-fonts.txt
   _licence crates/clerse-math/fonts/OFL.txt stix-two-math-font.txt
   local part
-  for part in ghostty simdutf highway uucode uucode-unicode wuffs translate_c; do
+  for part in ghostty simdutf simdutf-pytorch highway uucode uucode-unicode hoehrmann-utf8 wuffs translate_c; do
     _licence "crates/clerse-term/licenses/$part.txt" "$part.txt"
   done
 }
