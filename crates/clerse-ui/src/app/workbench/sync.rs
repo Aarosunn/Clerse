@@ -738,8 +738,8 @@ impl Workbench {
         self.settle_later_words(cx);
         self.input_win = box_at.filter(|_| coming.is_none());
         let status = self.status_at(box_at);
-        let error = matches!(status, Some((_, Tone::Failed { .. })));
-        let refused = self.draw_refused_drop(box_at.filter(|_| !error), cx);
+        let goes_first = matches!(status, Some((_, Tone::Failed { .. } | Tone::Answer)));
+        let refused = self.draw_refused_drop(box_at.filter(|_| !goes_first), cx);
         let status = refused.or(status);
         let for_coming = self.typed_for_coming(cx);
         let shown = self.cursor_shown;
@@ -1114,7 +1114,13 @@ impl Workbench {
         let said = (here && !l.model.status.is_empty())
             .then(|| (l.model.status_lines(), tone))
             .or_else(|| sign.map(|words| (words.to_owned(), Tone::Said)));
-        if matches!(said, Some((_, Tone::Failed { .. }))) || !l.model.connected {
+        let also_open = l.model.says_also_open();
+        let goes_first = match &said {
+            Some((_, Tone::Failed { .. })) => true,
+            Some((_, Tone::Answer)) => !also_open,
+            _ => false,
+        };
+        if goes_first || !l.model.connected {
             return said;
         }
         let line = win.map(|win| l.line_in(win));
@@ -1128,7 +1134,7 @@ impl Workbench {
         if let Some(words) = gone {
             return Some((words, Tone::Blocked));
         }
-        match l.model.says_also_open() {
+        match also_open {
             true => Some(("Also open in a terminal".into(), Tone::AlsoOpen)),
             false => said,
         }

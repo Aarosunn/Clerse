@@ -214,4 +214,10 @@ fn the_clock_answers_right_after_a_refused_drop(cx: &mut TestAppContext) {
     assert!(said(&wb, cx).starts_with("Folders can't"));
     press(cx, "later-clock");
     stands_under_the_box(&wb, cx, "Write the message first");
+    cx.executor()
+        .advance_clock(std::time::Duration::from_secs(6));
+    assert!(said(&wb, cx).starts_with("Folders can't"), "told whole");
+    cx.executor()
+        .advance_clock(std::time::Duration::from_secs(6));
+    assert!(!is_there(cx, "composer-status"));
 }
