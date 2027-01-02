@@ -296,6 +296,7 @@ For a client whose daemon runs on another machine. `REMOTE.md` says how each of 
 **Which files** (`file.read`, `file.save`): those below the project's folder, below a repo of one of its chats, or below a copy (`copy.list`) of one of these, and the file that the `path` of a View names, unless that View is `closed`; no neighbour of it. Never the daemon's data folder, `~/.ssh`, `~/.gnupg` and the CLIs' login folders, wherever they lie. A link is followed only inside the folder, never to an absolute path; the folder itself is not reached through one. Only regular files. All else is `not_allowed`, also where nothing is. `dir.list` gives names, of every folder this user may look into; `bad_request`: no folder there, or one that does not answer within 3 s. Agents have none of these calls.
 
 - `mark` changes with the file's size, times and rights, and up to 1 MB with its content. `file.save` keeps owner, mode and access list, or fails.
+- Send a piece after the answer to the one before: two at once may be taken in either order.
 - An upload belongs to the `client` of its connection, and without one to the connection, with which it ends. It also goes when it is used, 10 minutes after its last piece, and when the daemon starts. A message that is refused does not use it up; `file.save` does, but for `no_upload`. `bad_request`: begun again with another size, or a piece beyond its end.
 - The calls with `files` are answered when done, and hold up no other. `busy`: 32 of them are at work.
 

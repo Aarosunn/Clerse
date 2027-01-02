@@ -6,7 +6,7 @@ use crate::in_time;
 use base64::Engine;
 use base64::engine::general_purpose::STANDARD;
 use clerse_protocol::{ClientId, ErrorCode, RpcError, UploadId};
-use std::collections::HashMap;
+use std::collections::{HashMap, HashSet};
 use std::fs::{File, OpenOptions};
 use std::io;
 use std::os::unix::fs::{FileExt, OpenOptionsExt};
@@ -39,6 +39,7 @@ impl Default for Owner {
 pub(crate) struct Uploads {
     dir: PathBuf,
     all: Mutex<HashMap<(Owner, UploadId), Upload>>,
+    connections: Mutex<HashSet<u64>>,
     made: AtomicU64,
     begun: Notify,
 }
@@ -89,12 +90,23 @@ impl Uploads {
     }
 
     pub(crate) fn owner(&self, client: Option<ClientId>) -> Owner {
-        let connection = || Owner::Connection(self.made.fetch_add(1, Ordering::Relaxed) + 1);
-        client.map_or_else(connection, Owner::Client)
+        client.map_or_else(
+            || {
+                let nth = self.made.fetch_add(1, Ordering::Relaxed) + 1;
+                in_time::lock(&self.connections).insert(nth);
+                Owner::Connection(nth)
+            },
+            Owner::Client,
+        )
     }
 
     pub(crate) fn begin(&self, by: Owner, id: UploadId, bytes: u64) -> Result<u64, RpcError> {
         let mut all = self.standing();
+        if let Owner::Connection(nth) = &by
+            && !in_time::lock(&self.connections).contains(nth)
+        {
+            return Err(bad_request("the connection of that upload has ended"));
+        }
         let id = (by, id);
         if let Some(there) = all.get(&id) {
             return match there.bytes == bytes {
@@ -162,9 +174,8 @@ impl Uploads {
     }
 
     pub(crate) fn remove(&self, by: &Owner, ids: impl IntoIterator<Item = UploadId>) {
-        let mut all = self.standing();
         for id in ids {
-            all.remove(&(by.clone(), id));
+            self.standing().remove(&(by.clone(), id));
         }
     }
 
@@ -210,7 +221,8 @@ impl Uploads {
     }
 
     fn connection_ended(&self, owner: &Owner) {
-        if matches!(owner, Owner::Connection(_)) {
+        if let Owner::Connection(nth) = owner {
+            in_time::lock(&self.connections).remove(nth);
             in_time::lock(&self.all).retain(|(by, _), _| by != owner);
         }
     }
