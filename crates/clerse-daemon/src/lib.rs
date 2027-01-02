@@ -1,4 +1,5 @@
-//! Owns the chats in SQLite, drives the CLIs, bridges permissions, serves `clerse_protocol`.
+//! The Clerse daemon: owns the conversation DAG in SQLite, drives the CLIs, bridges permission
+//! prompts, and serves the `clerse_protocol` API on a Unix socket.
 
 /// The standard `eprintln!` panics when it cannot write, this one goes on: `daemon.log` is on the
 /// disk of the data, and when that is full, a turn must still tell the user that a save failed.

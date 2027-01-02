@@ -224,6 +224,7 @@ Nothing is readable by itself, because somebody may type a password. An agent ne
 | What is behind these calls, and the daemon's side of the keeper (`features/terminals.rs`; `keeper.rs`, `shell.rs` and `watch.rs` beside it in `terminals/`) | built |
 | The two events. Each change of a card already passes one function, `tell` in `features/terminals.rs`; it only tells the daemon that it worked, after which memory is given back | designed, not built |
 | Terminals in the canvas layout, free ones too; `/wipe` with `keep_window` `false` counts them as cards | designed, not ordered |
+| The daemon and the app switch off their core dumps | designed; the job `terminal-no-dumps` builds it, with our scripts that read `/proc` |
 | The app starts the daemon in a session of its own | built |
 | The package installs `clerse-shells` beside the daemon | designed, not ordered |
 | The engine: build, screen, keys, selection (`crates/clerse-term`) | built; the app shows none of it yet |
