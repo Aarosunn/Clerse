@@ -204,12 +204,16 @@ pub(super) fn follow_caret(
             e.scroll_to_caret,
         )
     };
+    let in_sight = !window.content_mask().bounds.is_empty();
     let mut moved_scroll = false;
     if let Some(caret) = caret.filter(|_| focus.is_focused(window)) {
         let k = f32::from(window.rem_size()) / 16.;
         let (p, lh) = (caret.origin, caret.size.height);
         window.paint_quad(fill(Bounds::new(p, size(px(1.5 * k), lh)), color(ink)));
-        if scroll_to_caret && let Some(scroll) = &scroll {
+        if scroll_to_caret
+            && in_sight
+            && let Some(scroll) = &scroll
+        {
             let vp = scroll.bounds();
             if vp.size.height > px(0.) {
                 let mut off = scroll.offset();
@@ -235,7 +239,7 @@ pub(super) fn follow_caret(
             }
             _ => bounds,
         };
-        e.scroll_to_caret = false;
+        e.scroll_to_caret &= !in_sight;
     });
     if moved_scroll {
         // The scroll container read its offset before this paint. A notify inside a draw
