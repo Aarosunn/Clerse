@@ -168,6 +168,11 @@ fn rows(accounts: &[Account], levels: &[String], own: &Own, now: &Now) -> Picker
     }
 }
 
+fn first_level(rows: &PickerRows) -> usize {
+    let usual = || rows.levels.iter().position(|l| l.as_ref() == "High");
+    rows.level.or_else(usual).unwrap_or(0)
+}
+
 #[derive(Clone, Debug, PartialEq)]
 pub struct Picker {
     pub own: Own,
@@ -175,6 +180,7 @@ pub struct Picker {
     at: PickAt,
     sub: usize,
     by_key: bool,
+    touched: bool,
     accounts: Vec<Account>,
     levels: Vec<String>,
     rows: Arc<PickerRows>,
@@ -193,22 +199,29 @@ impl Picker {
         let now = Now::of(accounts, &own, choice);
         let of_model = now.levels(accounts).to_vec();
         let rows = rows(accounts, &of_model, &own, &now);
-        let usual = || rows.levels.iter().position(|l| l.as_ref() == "High");
         let mut p = Picker {
             own,
-            shown: rows.account.unwrap_or(0),
-            at: PickAt::Model(rows.model.unwrap_or(0)),
-            sub: rows.level.or_else(usual).unwrap_or(0),
+            shown: 0,
+            at: PickAt::Model(0),
+            sub: 0,
             by_key: true,
+            touched: false,
             accounts: accounts.to_vec(),
             levels: of_model,
             rows: Arc::new(rows),
         };
-        if levels {
-            p.at = PickAt::Effort;
-            p.side(1);
-        }
+        p.light_own(levels);
         Some(p)
+    }
+
+    fn light_own(&mut self, levels: bool) {
+        self.shown = self.rows.account.unwrap_or(0);
+        self.sub = first_level(&self.rows);
+        self.at = match levels {
+            false => PickAt::Model(self.rows.model.unwrap_or(0)),
+            true if self.rows.levels.is_empty() => PickAt::Effort,
+            true => PickAt::Level(self.sub),
+        };
     }
 
     pub fn moved(&mut self, id: AccountId, choice: Option<&TurnOptions>) {
@@ -232,6 +245,7 @@ impl Picker {
 
     pub fn step(&mut self, d: i32) {
         self.by_key = true;
+        self.touched = true;
         let round = |i: usize, n: usize| (i as i32 + d).rem_euclid(n as i32) as usize;
         match self.at {
             PickAt::Account(_) => self.show(round(self.shown, self.rows.accounts.len())),
@@ -259,8 +273,9 @@ impl Picker {
             PickAt::Effort if d > 0 && !self.rows.levels.is_empty() => self.enter_level(self.sub),
             PickAt::Level(_) if d < 0 => self.at = PickAt::Effort,
             PickAt::Model(_) | PickAt::Effort if d < 0 => self.at = PickAt::Account(self.shown),
-            _ => {}
+            _ => return,
         }
+        self.touched = true;
     }
 
     fn enter_level(&mut self, i: usize) {
@@ -275,6 +290,7 @@ impl Picker {
 
     pub fn point(&mut self, at: PickAt) {
         self.by_key = false;
+        self.touched |= !matches!(at, PickAt::Account(_));
         match at {
             PickAt::Account(_) => {}
             PickAt::Level(i) => self.enter_level(i),
@@ -285,6 +301,7 @@ impl Picker {
     pub fn pick(&mut self, at: PickAt, old: Option<&TurnOptions>) -> Option<TurnOptions> {
         match at {
             PickAt::Account(i) => {
+                self.touched = true;
                 self.show(i);
                 None
             }
@@ -316,6 +333,7 @@ impl Picker {
     pub fn back(&mut self) -> bool {
         let inside = matches!(self.at, PickAt::Level(_));
         if inside {
+            self.touched = true;
             self.at = PickAt::Effort;
         }
         inside
@@ -341,7 +359,7 @@ impl Picker {
             let word = was.get(i)?;
             self.levels.iter().position(|l| l == word)
         };
-        self.sub = level(self.sub).unwrap_or(0);
+        self.sub = level(self.sub).unwrap_or_else(|| first_level(&made));
         self.at = match self.at {
             PickAt::Account(_) => PickAt::Account(self.shown),
             PickAt::Model(i) => {
@@ -353,5 +371,8 @@ impl Picker {
             PickAt::Level(i) => level(i).map_or(PickAt::Effort, PickAt::Level),
         };
         self.rows = Arc::new(made);
+        if !self.touched {
+            self.light_own(matches!(self.at, PickAt::Effort | PickAt::Level(_)));
+        }
     }
 }

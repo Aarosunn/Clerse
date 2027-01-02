@@ -340,6 +340,60 @@ fn an_open_picker_lights_the_chats_model_when_the_list_arrives() {
 }
 
 #[test]
+fn a_mark_the_user_moved_stays_when_the_list_arrives() {
+    let moves: [(UiAction, PickAt); 4] = [
+        (UiAction::Point(Mod(0)), Mod(0)),
+        (UiAction::Move(1), Mod(1)),
+        (UiAction::Side(-1), Acct(0)),
+        (UiAction::PickRow(Acct(0)), Acct(0)),
+    ];
+    for (moved, want) in moves {
+        let mut c = open_before_the_names(false);
+        c.apply(moved);
+        c.set_accounts(&accounts());
+        assert_eq!(at(&c), (0, want));
+    }
+    let mut c = open_before_the_names(true);
+    key(&mut c, "escape");
+    c.set_accounts(&accounts());
+    assert_eq!(at(&c), (0, Effort), "out of the levels");
+}
+
+#[test]
+fn a_key_that_moves_nothing_leaves_the_mark_to_the_chats_model() {
+    let mut c = open_before_the_names(false);
+    key(&mut c, "right");
+    c.set_accounts(&accounts());
+    assert_eq!(at(&c), (0, Mod(3)));
+}
+
+#[test]
+fn the_levels_of_a_list_that_arrives_open_on_the_chats_or_the_usual() {
+    let mut unknown = accounts();
+    unknown[3].models.clear();
+    for (effort, want) in [(Some("medium"), 1), (None, 2)] {
+        let open = |levels: bool| {
+            let mut c = Controls::default();
+            c.set_accounts(&unknown);
+            c.seed(1, picked(4, "gpt-5.6-sol", effort));
+            let (win, own) = (1, own(""));
+            c.apply(UiAction::TogglePicker { win, own, levels });
+            c
+        };
+        let mut c = open(true);
+        assert_eq!(at(&c), (3, Effort));
+        c.set_accounts(&accounts());
+        assert_eq!(at(&c), (3, Level(want)));
+        let mut c = open(false);
+        key(&mut c, "down");
+        c.set_accounts(&accounts());
+        assert_eq!(at(&c), (3, Effort));
+        key(&mut c, "enter");
+        assert_eq!(at(&c), (3, Level(want)));
+    }
+}
+
+#[test]
 fn no_row_of_an_open_picker_moves_when_the_accounts_change() {
     let mut c = controls();
     c.seed(1, picked(1, "opus", Some("xhigh")));
