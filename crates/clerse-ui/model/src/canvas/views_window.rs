@@ -36,7 +36,6 @@ pub fn kind(w: &ViewsWindow) -> CardKind {
     w.kind().unwrap_or(CardKind::View)
 }
 
-/// A View belongs to its chat; a shell to none.
 pub fn may_cross(of: CardKind) -> bool {
     of == CardKind::Terminal
 }

@@ -1,6 +1,3 @@
-//! The views of the terminal cards: one each, from the first time it is drawn until its terminal
-//! is gone.
-
 use super::*;
 use crate::canvas::paint::CardViews;
 use crate::terminal::{CardIs, KeptOutput, Questions, TerminalCardView};
@@ -23,7 +20,6 @@ impl Shells {
     }
 }
 
-/// While it lives, Escape is no key for a shell.
 pub(crate) struct EscapeEndsADrag(Rc<Cell<bool>>);
 
 impl Drop for EscapeEndsADrag {
@@ -82,11 +78,18 @@ impl Workbench {
             });
         }
         if let Some(key) = self.shells.wait_for_keys.take() {
-            // gpui: what gets the focus while a frame is drawn hears of it only after the next.
-            cx.defer_in(window, move |t, window, cx| {
+            Self::once_this_frame_is_drawn(window, cx, move |t, window, cx| {
                 t.focus_a_shell_of(key, window, cx);
             });
         }
+    }
+
+    fn once_this_frame_is_drawn(
+        window: &Window,
+        cx: &mut Context<Self>,
+        then: impl FnOnce(&mut Self, &mut Window, &mut Context<Self>) + 'static,
+    ) {
+        cx.defer_in(window, then);
     }
 
     fn open_card(

@@ -418,7 +418,6 @@ pub fn windows_that_cross(from: &Drawn, held: Held) -> Vec<ViewsWindowId> {
     }
 }
 
-/// The section `into` as it would know the held windows of `from`: under new ids, in no place yet.
 pub fn guest(from: &Drawn, held: Held, into: &Drawn) -> Option<(Drawn, Held)> {
     let (Held::Tile(SectionTile::Views(held_id)) | Held::Tab(held_id)) = held else {
         return None;
