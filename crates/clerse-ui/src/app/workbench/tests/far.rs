@@ -298,7 +298,7 @@ fn a_settings_folder_of_a_far_account_is_not_looked_for_here(cx: &mut TestAppCon
         });
         let ways: [&dyn Fn(&mut Model); 2] =
             [&|m| assert!(m.menu_paste("/not/on/this/disk")), &|m| {
-                drop(m.key("x"))
+                drop(m.key("x"));
             }];
         for way in ways {
             let form = wb.update(cx, |t, _| {
