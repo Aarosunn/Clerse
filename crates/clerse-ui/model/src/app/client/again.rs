@@ -44,3 +44,6 @@ impl Live {
         Settled::ByTheList
     }
 }
+
+#[cfg(test)]
+mod tests;
