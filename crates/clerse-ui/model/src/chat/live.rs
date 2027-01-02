@@ -11,6 +11,7 @@ use clerse_theme::components::EditMode;
 use gpui::Keystroke;
 use serde_json::Value;
 
+use crate::app::client::again::Unsettled;
 use crate::app::client::{Conn, Incoming};
 use crate::app::stats::FrameStats;
 use crate::canvas::scene::{Rect, WinId};
@@ -35,6 +36,7 @@ pub struct Live {
     pub ui: UiState,
     pub looks: crate::state::looks::Looks,
     pub conn: Option<Conn>,
+    pub(crate) unsettled: Unsettled,
     pub guard: ModalGuard,
     pub started: Instant,
     pub dirty: bool,
@@ -111,6 +113,7 @@ impl Live {
             },
             looks: Default::default(),
             conn: None,
+            unsettled: Default::default(),
             guard: ModalGuard::default(),
             started: clerse_theme::motion::now(),
             dirty: true,
@@ -334,6 +337,7 @@ impl Live {
                 Ok(req) => {
                     written.push(req);
                     self.model.on_sent(req, token);
+                    self.was_sent(req, &call);
                     #[cfg(any(test, feature = "test-support"))]
                     self.outbox.push(call);
                 }
@@ -361,6 +365,7 @@ impl Live {
         match msg {
             Incoming::Msg(m) => match *m {
                 ServerMsg::Event(msg) => {
+                    self.conn.iter_mut().for_each(|c| c.heard(msg.n));
                     touched = self.model.touches(&msg);
                     self.model.hear(&msg, now_ms);
                     let ev = msg.event;
@@ -411,7 +416,7 @@ impl Live {
                     }
                 }
                 ServerMsg::Response(r) => {
-                    let Some(call) = self.conn.as_mut().and_then(|c| c.take(r.id)) else {
+                    let Some(open) = self.conn.as_mut().and_then(|c| c.answered(r.id)) else {
                         return;
                     };
                     let result = match r.outcome {
@@ -419,7 +424,8 @@ impl Live {
                         Outcome::Error(e) => Err(e),
                     };
                     let read = result.is_ok();
-                    let next = self.model.on_answer(r.id, &call, result);
+                    let call = open.call.clone();
+                    let next = self.is_answered(open, result);
                     self.model.hear_running(now_ms);
                     if read && next.is_empty() {
                         touched = answer_touches(&call);
@@ -437,18 +443,11 @@ impl Live {
             }
             Incoming::Stuck(on) => self.model.on_stuck(on),
             Incoming::Closed(why) => {
-                if let Some(mut conn) = self.conn.take() {
-                    for open in conn.drain() {
-                        match open.written {
-                            true => self.model.on_lost(open.id, &open.call),
-                            false => self.model.on_never_written(open.id, &open.call),
-                        }
-                    }
-                }
+                self.loses_the_connection(&why);
                 self.looks = Default::default();
-                self.model.on_closed(&why);
             }
         }
+        self.stops_again();
         self.sync_guard();
         self.model.drop_outdated_refusals();
         match touched {

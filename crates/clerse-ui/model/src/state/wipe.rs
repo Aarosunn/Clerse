@@ -1129,6 +1129,10 @@ impl Model {
             }
             self.tell_refused(go, None);
         }
+        self.wipe_reads_lost();
+    }
+
+    pub(super) fn wipe_reads_lost(&mut self) {
         self.checks_lost();
         (self.wipes.asked, self.wipes.waiting) = (false, None);
     }

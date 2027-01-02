@@ -30,6 +30,9 @@ mod layers_tests;
 #[path = "../tests/section_restart.rs"]
 mod section_restart_tests;
 #[cfg(test)]
+#[path = "../tests/sent_once.rs"]
+mod sent_once_tests;
+#[cfg(test)]
 #[path = "../tests/two_windows.rs"]
 mod two_windows_tests;
 

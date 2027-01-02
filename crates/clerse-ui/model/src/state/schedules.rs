@@ -603,7 +603,12 @@ impl Model {
         of.is_read = false;
         of.sending.clear();
         of.sent_asked.clear();
-        if let Some(asked) = &mut of.asked {
+    }
+
+    pub(super) fn schedules_in_flight_end(&mut self, still: &[(u64, &Call)]) {
+        if let Some(asked) = &mut self.schedules.asked
+            && !still.iter().any(|(_, call)| asked.wanted.is_of(call))
+        {
             asked.lost = true;
         }
     }

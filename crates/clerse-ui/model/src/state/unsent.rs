@@ -2,7 +2,7 @@
 //! (ADR 0036). `app::unsent` puts it on disk, `workbench::unsent` collects it and puts it back.
 
 use super::*;
-use clerse_protocol::Schedule;
+use clerse_protocol::{Place, Schedule};
 use serde::{Deserialize, Serialize};
 
 pub use super::files::TypedInFile;
@@ -132,6 +132,8 @@ pub enum What {
     Sent {
         call: Call,
         request: u64,
+        #[serde(default, skip_serializing_if = "Option::is_none")]
+        since: Option<Place>,
         stood: Option<NodeId>,
         newest: NodeId,
         #[serde(default)]
@@ -250,6 +252,7 @@ impl Model {
                 let what = What::Sent {
                     call: call.clone(),
                     request: out.request,
+                    since: None,
                     stood: out.stood,
                     newest: out.newest,
                     card: out.card,
@@ -327,6 +330,28 @@ impl Model {
         } else if self.listed.contains(&Call::AsideList { project_id }) {
             self.settle_lost_asks();
         }
+    }
+
+    pub(crate) fn sent_by_an_older_app(
+        &mut self,
+        call: &Call,
+        stood: Option<NodeId>,
+        newest: NodeId,
+        card: Option<Card>,
+    ) {
+        let Some(from) = says_from(call) else { return };
+        let (all, view) = match call {
+            Call::AsideAsk { view_id, .. } => (&mut self.asks_out, *view_id),
+            _ => (&mut self.turns_out, None),
+        };
+        all.push(TurnOut {
+            from,
+            view,
+            card,
+            stood,
+            newest,
+            request: 0,
+        });
     }
 
     pub fn never_sent(&self) -> Vec<Call> {

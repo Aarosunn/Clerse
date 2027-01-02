@@ -60,6 +60,20 @@ impl Model {
         }
     }
 
+    pub(crate) fn answer_goes_again(&mut self, call: &Call) {
+        let Call::PermissionRespond { request_id, .. } = call else {
+            return;
+        };
+        match self.lost_answers.remove(request_id) {
+            Some(lost) => {
+                self.lost_reasons.remove(request_id);
+                let words = (lost.asked.node_id, lost.words);
+                self.sent_words.insert(request_id.clone(), words);
+            }
+            None => self.answer_sent(call),
+        }
+    }
+
     pub(super) fn lost_answer_written(&mut self, call: &Call) {
         if let Call::PermissionRespond { request_id, .. } = call
             && let Some(lost) = self.lost_answers.get_mut(request_id)
@@ -229,8 +243,13 @@ impl Model {
     }
 }
 
-fn same_request(a: &PermissionRequest, b: &PermissionRequest) -> bool {
-    Asked::from(a) == b.into()
+pub(crate) fn same_request(a: &PermissionRequest, b: &PermissionRequest) -> bool {
+    let without_deadline = |r: &PermissionRequest| PermissionRequest {
+        deadline_ms: None,
+        counts_from: None,
+        ..r.clone()
+    };
+    without_deadline(a) == without_deadline(b)
 }
 
 impl LostAnswer {

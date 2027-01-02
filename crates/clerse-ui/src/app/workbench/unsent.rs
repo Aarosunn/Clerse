@@ -11,6 +11,7 @@ use futures::channel::mpsc::UnboundedReceiver;
 use super::about::AboutEdit;
 use super::rename::save_typed;
 use super::*;
+use crate::app::client::again::Settled;
 use crate::app::unsent::{Keeper, Said};
 use crate::btw::AskOn;
 use crate::chat::attach;
@@ -502,12 +503,7 @@ impl Workbench {
                 None => on_card(m.project, what, &mut all),
             }
         }
-        let wire = || {
-            l.conn
-                .iter()
-                .flat_map(super::super::client::Conn::unanswered)
-        };
-        for (of, value, known) in m.names_unsaved(wire()) {
+        for (of, value, known) in m.names_unsaved(l.unanswered()) {
             let chat = match of {
                 Of::Chat(id, _) => Some(id),
                 _ => None,
@@ -542,7 +538,7 @@ impl Workbench {
                 }),
             }
         }
-        for (node, what) in m.sent_unanswered(wire()) {
+        for (node, what) in l.sent_unanswered() {
             at(node, what, &mut all);
         }
         for (node, what) in m.answers_unsaved() {
@@ -794,18 +790,17 @@ impl Workbench {
             | What::Again { .. }
             | What::Pick { .. } => {}
             What::Sent {
-                call,
+                ref call,
                 request,
-                stood,
                 newest,
-                card,
+                ..
             } => {
                 let mut late = None;
                 if let Call::TurnSend {
                     prompt,
                     attachments,
                     ..
-                } = &call
+                } = call
                 {
                     late = Some(Late {
                         line,
@@ -815,8 +810,9 @@ impl Workbench {
                         request: Some(request),
                     });
                 }
-                m.sent_before(call, request, stood, newest, card);
-                self.kept.late.extend(late);
+                if l.sent_before(what) == Settled::ByTheList {
+                    self.kept.late.extend(late);
+                }
                 self.take_returned(cx);
             }
             What::Answer {
