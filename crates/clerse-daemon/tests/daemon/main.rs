@@ -50,6 +50,7 @@ mod send_saved;
 mod sessions;
 mod shells;
 mod spawned;
+mod sprigs;
 mod startup;
 mod terminals;
 mod turns;

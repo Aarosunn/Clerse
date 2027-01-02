@@ -1317,6 +1317,12 @@ mod tests {
     }
 
     #[test]
+    fn a_queued_piece_of_a_sprig_shows_as_plain_words() {
+        crate::sprig::start(&[crate::sprig::tiny::TINY], &[]);
+        assert_eq!(paragraphs("so {{a}}\nis\n\n{{b}}"), ["so a! is", "b!"]);
+    }
+
+    #[test]
     fn stop_names_what_else_it_ends() {
         let tip = |turn, helpers, agents| stop_tip(turn, Ends { helpers, agents });
         assert_eq!(tip(true, 0, 0), None);

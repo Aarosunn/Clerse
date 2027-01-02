@@ -83,6 +83,7 @@ mod slash_terminal;
 mod slash_wipe;
 mod slash_wipe_now;
 mod slash_wipe_other;
+mod sprigs;
 mod start;
 mod status_line;
 mod still_box;

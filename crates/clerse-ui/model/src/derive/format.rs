@@ -254,6 +254,17 @@ mod tests {
     }
 
     #[test]
+    fn a_piece_of_a_sprig_in_a_name_shows_as_plain_words() {
+        clerse_theme::sprig::start(&[clerse_theme::sprig::tiny::TINY], &[]);
+        let said = "so {{é}} and \\(x^2\\)\nmore";
+        assert_eq!(title_of(said), "so é! and x^2");
+        assert!(is_first_message("so é! and x^2 more", said));
+        let all = working_on(&[said]);
+        assert_eq!(all.as_deref(), Some("Working on: so é! and x^2 more"));
+        assert_eq!(crate::btw::words::pinned_name(said), "so é! and x^2");
+    }
+
+    #[test]
     fn a_model_shows_the_pages_display_name_not_its_id() {
         let accounts = [crate::fixtures::account(1, "Claude")];
         let model_display = |raw: &str| super::model_display(&accounts, 1, raw);

@@ -1044,6 +1044,15 @@ mod tests {
     }
 
     #[test]
+    fn a_question_with_a_piece_of_a_sprig_is_listed_as_plain_words() {
+        clerse_theme::sprig::start(&[clerse_theme::sprig::tiny::TINY], &[]);
+        let mut a = aside(5, 2);
+        a.question = "is {{a}} so?".into();
+        let row = history_row(&history_rows(&[&a], 0)[0], false, None);
+        assert_eq!(row.question, "is a! so?");
+    }
+
+    #[test]
     fn a_pinned_btw_is_a_note_with_question_and_answer() {
         let mut a = aside(5, 2);
         a.question = "why is the sky blue".into();
