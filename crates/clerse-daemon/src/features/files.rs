@@ -1,14 +1,25 @@
-use super::projects::{NoFolder, look_at};
+use super::projects::{FOLDER_WAIT, NoFolder, look_at};
+use super::uploads::Owner;
 use crate::App;
 use crate::errors::{bad_request, internal, not_found};
-use clerse_protocol::{NodeId, Project, ProjectFiles, ProjectId, RpcError, folder_names};
+use clerse_protocol::{
+    ErrorCode, FileRead, NodeId, Project, ProjectFiles, ProjectId, RpcError, UploadId, folder_names,
+};
 use ignore::{DirEntry, WalkBuilder};
 use std::collections::{HashMap, VecDeque};
 use std::ffi::OsStr;
 use std::io;
+use std::os::unix::fs::MetadataExt;
 use std::path::{Component, Path, PathBuf};
 use std::sync::{Arc, Mutex};
 use std::time::{Duration, Instant};
+
+pub(crate) mod dirs;
+mod pieces;
+mod reach;
+mod rights;
+pub(crate) use pieces::Part;
+use reach::NoFile;
 
 pub(crate) const DEFAULT_LIMIT: u32 = 50;
 pub(crate) const MAX_LIMIT: u32 = 500;
@@ -16,6 +27,7 @@ const MAX_WALK_ENTRIES: usize = 20_000;
 const MAX_DIR_ENTRIES: usize = 2_000;
 const MAX_WALK_DURATION: Duration = Duration::from_millis(2_000);
 const ENTRIES_A_TURN: usize = 256;
+const SAVE_WAIT: Duration = Duration::from_secs(30);
 
 pub(crate) async fn list(
     app: &Arc<App>,
@@ -127,6 +139,53 @@ fn to_proto_path(rel: &Path) -> Option<String> {
         }
     }
     (!parts.is_empty()).then(|| parts.join("/"))
+}
+
+pub(crate) async fn read(
+    app: &Arc<App>,
+    project: ProjectId,
+    path: &str,
+    part: Part,
+) -> Result<FileRead, RpcError> {
+    let allowed = reach::allowed(app, project, path).await?;
+    let (never, looking) = (reach::never(app)?, app.far.looking.clone());
+    let read = tokio::task::spawn_blocking(move || {
+        let folder = allowed.folder.clone();
+        let read = move |_| pieces::read(&allowed.find(&never)?, &part);
+        let read = looking.run(&folder, FOLDER_WAIT, read);
+        read.unwrap_or(Err(NoFile::Silent))
+    });
+    Ok(read.await.map_err(internal)??)
+}
+
+pub(crate) async fn save(
+    app: &Arc<App>,
+    project: ProjectId,
+    path: &str,
+    (by, upload): (Owner, UploadId),
+    mark: String,
+) -> Result<String, RpcError> {
+    let new = (app.uploads).whole(&by, std::slice::from_ref(&upload), pieces::MAX_SAVED);
+    if !matches!(&new, Err(e) if e.code == ErrorCode::NoUpload) {
+        app.uploads.remove(&by, [upload]);
+    }
+    let new = new?.concat();
+    let allowed = reach::allowed(app, project, path).await?;
+    let (never, app) = (reach::never(app)?, app.clone());
+    let save = tokio::task::spawn_blocking(move || {
+        let folder = allowed.folder.clone();
+        let find = move |_| {
+            let found = allowed.find(&never)?;
+            let at = found.folder.metadata()?;
+            Ok((PathBuf::from(format!("{}-{}", at.dev(), at.ino())), found))
+        };
+        let found = app.far.looking.run(&folder, FOLDER_WAIT, find);
+        let (one_at_a_time, found) = found.unwrap_or(Err(NoFile::Silent))?;
+        let save = move |is_late: Arc<_>| pieces::save(&found, &new, &mark, &is_late);
+        let saved = app.far.saving.run(&one_at_a_time, SAVE_WAIT, save);
+        saved.unwrap_or(Err(NoFile::Silent))
+    });
+    Ok(save.await.map_err(internal)??)
 }
 
 struct PreparedQuery {

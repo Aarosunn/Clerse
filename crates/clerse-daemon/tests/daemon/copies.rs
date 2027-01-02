@@ -1368,3 +1368,22 @@ async fn agents_have_no_tool_for_copies() {
     }
     assert!(f.state() == before, "an agent merged a copy");
 }
+
+#[tokio::test]
+async fn a_file_in_a_copy_is_read_by_a_window_elsewhere_once_a_chat_worked_there() {
+    let copies = Copies::of(&["fix"]).await;
+    let mut c = copies.env.client().await;
+    let (project, _) = c.setup(&copies.repo).await;
+    let file = copies.at("fix").join("a.rs");
+    let read = json!({"project_id": project, "path": file, "from": 0, "most": 9});
+    let refused = c.try_ask("file.read", read.clone()).await.unwrap_err();
+    assert_eq!(refused.0, "not_allowed");
+    copies.edits(&mut c, project, &file).await;
+    for _ in 0..2 {
+        let piece = c.ask("file.read", read.clone()).await;
+        assert_eq!(
+            (&piece["path"], &piece["data"]),
+            (&json!(file), &json!("b25lCg=="))
+        );
+    }
+}

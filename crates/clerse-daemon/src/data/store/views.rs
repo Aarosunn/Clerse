@@ -92,6 +92,16 @@ impl Store {
             .collect()
     }
 
+    pub(crate) fn paths_on_cards(&self, project_id: ProjectId) -> DbResult<Vec<String>> {
+        let db = self.snapshot()?.db;
+        let mut stmt = db.prepare(
+            "SELECT item_json ->> '$.path' AS path FROM views
+             WHERE project_id = ?1 AND deleted_at IS NULL AND state != 'closed'
+               AND path IS NOT NULL",
+        )?;
+        stmt.query_map([project_id], |r| r.get(0))?.collect()
+    }
+
     pub(crate) fn save_view(&self, v: &mut View) -> DbResult<()> {
         v.updated_at = now_ms();
         let db = self.db();
