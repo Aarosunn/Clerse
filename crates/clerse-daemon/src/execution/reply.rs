@@ -315,15 +315,9 @@ pub(crate) fn answer_tool(app: &App, node: &mut Node, u: &PermUpdate) -> bool {
     let found = set_answer(node, u);
     if found {
         save(app, node);
-        if is_question(node, &u.tool_use_id) {
-            tell(app, node, Event::NodeUpdated { node: node.clone() });
-        }
+        tell(app, node, Event::NodeUpdated { node: node.clone() });
     }
     found
-}
-
-fn is_question(node: &Node, tool_id: &str) -> bool {
-    (node.content.tools.iter()).any(|t| t.id == tool_id && t.kind == ToolKind::Question)
 }
 
 fn set_answer(node: &mut Node, u: &PermUpdate) -> bool {
