@@ -37,6 +37,10 @@ impl Book {
 
     pub fn forget_asked(&mut self) {
         self.asked.clear();
+        self.output_not_read();
+    }
+
+    pub fn output_not_read(&mut self) {
         self.output.values_mut().for_each(|o| o.asked = None);
     }
 
