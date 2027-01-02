@@ -54,3 +54,6 @@ image = { workspace = true, features = ["png"] }
 jiff.workspace = true
 tempfile.workspace = true
 tokio = { workspace = true, features = ["rt-multi-thread"] }
+
+[target.'cfg(target_os = "linux")'.dev-dependencies]
+clerse-far = { path = "../clerse-far" }

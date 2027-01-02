@@ -11,7 +11,7 @@ use std::os::unix::fs::PermissionsExt;
 use std::path::PathBuf;
 
 const TURN: &str = "win-edit-frame-1152921504606846977";
-const HALF_A_SECOND: Duration = Duration::from_millis(500);
+pub(super) const HALF_A_SECOND: Duration = Duration::from_millis(500);
 
 type Card<'a> = (Entity<Workbench>, &'a mut VisualTestContext);
 
@@ -34,7 +34,7 @@ fn open_typable<'a>(path: &Path, cx: &'a mut TestAppContext) -> Card<'a> {
     (wb, cx)
 }
 
-fn pass(wb: &Entity<Workbench>, cx: &mut VisualTestContext, by: Duration) {
+pub(super) fn pass(wb: &Entity<Workbench>, cx: &mut VisualTestContext, by: Duration) {
     wb.update(cx, |t, _| {
         t.frozen_ms = t.frozen_ms.map(|ms| ms + by.as_secs_f64() * 1e3);
     });
@@ -75,7 +75,7 @@ fn first(cx: &mut VisualTestContext, letter: char) -> Point<Pixels> {
         .unwrap_or_else(|| panic!("no {letter} is drawn"))
 }
 
-fn edit_at(cx: &mut VisualTestContext, letter: char) {
+pub(super) fn edit_at(cx: &mut VisualTestContext, letter: char) {
     let at = first(cx, letter) + point(px(9.), px(-4.));
     double_click(cx, at);
     draw(cx);
@@ -85,7 +85,7 @@ fn checkbox_of(cx: &mut VisualTestContext, letter: char) -> Point<Pixels> {
     first(cx, letter) + point(px(-15.), px(-5.))
 }
 
-fn notes_made(calls: &[Call]) -> Vec<String> {
+pub(super) fn notes_made(calls: &[Call]) -> Vec<String> {
     let note = |c: &Call| match c {
         Call::ViewCreate { item, .. } if item.kind == ViewKind::Note => item.text.clone(),
         _ => None,
@@ -93,14 +93,14 @@ fn notes_made(calls: &[Call]) -> Vec<String> {
     calls.iter().filter_map(note).collect()
 }
 
-fn says(wb: &Entity<Workbench>, cx: &mut VisualTestContext) -> String {
+pub(super) fn says(wb: &Entity<Workbench>, cx: &mut VisualTestContext) -> String {
     wb.read_with(cx, |t, _| t.live_ref().unwrap().model.status.clone())
 }
 
 const SAME_LINES: &str =
     "the file was changed in the same lines: what you typed is in a note of its own";
 
-fn change(wb: &Entity<Workbench>, cx: &mut VisualTestContext, f: impl FnOnce(&mut Model)) {
+pub(super) fn change(wb: &Entity<Workbench>, cx: &mut VisualTestContext, f: impl FnOnce(&mut Model)) {
     wb.update(cx, |t, _| {
         let l = t.live_mut().unwrap();
         f(&mut l.model);

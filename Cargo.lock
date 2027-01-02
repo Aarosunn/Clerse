@@ -1088,6 +1088,7 @@ dependencies = [
  "async-signal",
  "base64 0.22.1",
  "clerse-daemon",
+ "clerse-far",
  "clerse-genui",
  "clerse-math",
  "clerse-model",
