@@ -1,10 +1,11 @@
 use crate::harness::{Client, Db, Env, WAIT, init_line};
+use crate::once::{Asked, ID, is_again, is_error, is_new};
 use crate::repos::{blank, made, named};
 use crate::spawned::{HOLD, Mcp, calls, chat, spawn_line, until};
 use crate::startup::config;
 use base64::{Engine, prelude::BASE64_STANDARD};
 use clerse_daemon::{Config, start};
-use clerse_protocol::{Terminal, TerminalOutput, TerminalState};
+use clerse_protocol::{ErrorCode, Terminal, TerminalOutput, TerminalState};
 use serde_json::{Value, json};
 use stand_in::{EXIT, Keeper, bin, variables};
 use std::path::{Path, PathBuf};
@@ -654,4 +655,44 @@ async fn an_archived_project_keeps_its_terminals() {
         assert_eq!(stage.keeper.names(), [open.shell.0.as_str()]);
     }
     assert_eq!(window.list().await, [open]);
+}
+
+#[tokio::test]
+async fn a_terminal_is_opened_named_closed_and_started_once() {
+    let stage = Stage::new().await;
+    let mut window = stage.window().await;
+    let mut other = stage.window().await;
+    let params = json!({"project_id": window.project, "cols": 80, "rows": 24});
+    let open = Asked::new(&window.client, ID, "terminal.open", params);
+    let first = is_new(&open.by(&mut window.client).await).clone();
+    assert_eq!(is_again(&open.by(&mut other.client).await), &first);
+    assert_eq!(stage.rows(), 1);
+
+    let it = first["id"].as_i64().unwrap();
+    let name = json!({"terminal_id": it, "name": "logs"});
+    let name = Asked::new(&window.client, ID + 1, "terminal.rename", name);
+    let named = is_new(&name.by(&mut window.client).await).clone();
+    assert_eq!(is_again(&name.by(&mut other.client).await), &named);
+
+    let close = json!({"terminal_id": it, "anyway": true});
+    let close = Asked::new(&window.client, ID + 2, "terminal.close", close);
+    is_new(&close.by(&mut window.client).await);
+    assert_eq!(is_again(&open.by(&mut other.client).await), &Value::Null);
+
+    let start = json!({"terminal_id": it, "cols": 90, "rows": 30});
+    let start = Asked::new(&window.client, ID + 3, "terminal.start", start);
+    let started = is_new(&start.by(&mut window.client).await).clone();
+    assert_ne!(started["shell"], first["shell"]);
+    assert_eq!(is_again(&close.by(&mut other.client).await), &Value::Null);
+    assert_eq!(is_again(&start.by(&mut other.client).await), &started);
+    assert_eq!(window.only().await.state, TerminalState::Open);
+
+    let none = json!({"terminal_id": 999, "anyway": true});
+    let none = Asked::new(&window.client, ID + 4, "terminal.close", none);
+    is_error(
+        &none.by(&mut window.client).await,
+        ErrorCode::NotFound,
+        false,
+    );
+    is_error(&none.by(&mut other.client).await, ErrorCode::NotFound, true);
 }
