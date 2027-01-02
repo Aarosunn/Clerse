@@ -1,0 +1,17 @@
+[package]
+name = "clerse-far"
+description = "For tests only: another machine behind ssh, and a line to it that is slow and cut at will."
+version.workspace = true
+edition.workspace = true
+license.workspace = true
+
+[lints]
+workspace = true
+
+[target.'cfg(target_os = "linux")'.dependencies]
+fastrand = "2"
+tempfile.workspace = true
+
+[dev-dependencies]
+serde_json.workspace = true
+tempfile.workspace = true

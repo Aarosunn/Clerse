@@ -957,6 +957,15 @@ dependencies = [
 ]
 
 [[package]]
+name = "clerse-far"
+version = "0.2.3"
+dependencies = [
+ "fastrand",
+ "serde_json",
+ "tempfile",
+]
+
+[[package]]
 name = "clerse-genui"
 version = "0.2.3"
 dependencies = [
