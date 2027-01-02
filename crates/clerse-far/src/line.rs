@@ -327,7 +327,7 @@ fn has_everything(receiver: &TcpStream) -> bool {
     let (Ok(SocketAddr::V4(here)), Ok(SocketAddr::V4(there))) =
         (receiver.local_addr(), receiver.peer_addr())
     else {
-        return true;
+        return false;
     };
     let named = |at: SocketAddrV4| {
         let address = u32::from_ne_bytes(at.ip().octets());
@@ -340,5 +340,5 @@ fn has_everything(receiver: &TcpStream) -> bool {
         let is_ours = fields.next()? == here && fields.next()? == there;
         is_ours.then(|| fields.nth(1))?
     });
-    ours.is_none_or(|queues| queues.starts_with("00000000:"))
+    ours.is_some_and(|queues| queues.starts_with("00000000:"))
 }
