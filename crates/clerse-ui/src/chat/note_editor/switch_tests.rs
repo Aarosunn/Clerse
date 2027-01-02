@@ -1,7 +1,8 @@
 use clerse_math::edit::Kind;
 use gpui::{Bounds, Modifiers, TestAppContext, VisualTestContext};
 
-use super::math_tests::{chat, text, typed};
+use super::math::MathField;
+use super::math_tests::{chat, math_of, text, typed};
 use super::*;
 
 fn select(e: &Entity<NoteEditor>, words: &str, cx: &mut VisualTestContext) {
@@ -14,12 +15,15 @@ fn select_range(e: &Entity<NoteEditor>, range: Range<usize>, cx: &mut VisualTest
         let (from, to) = (range.start, range.end);
         match e.math.is_some() {
             true => {
-                e.move_in_math(cx, |m| {
+                let field: &mut dyn std::any::Any = &mut **e.math.as_mut().unwrap();
+                let field: &mut MathField = field.downcast_mut().unwrap();
+                let is_changed = field.moved(|m| {
                     let doc = m.doc();
                     let (from, to) = (doc.place_at(from), doc.place_at(to));
                     m.place(clerse_math::cursor::Cursor::top(from), false);
                     m.place(clerse_math::cursor::Cursor::top(to), true);
                 });
+                e.after_math(TextChanged(is_changed), cx);
             }
             false => {
                 e.moved(cx, |b| b.move_to(from, false));
@@ -34,7 +38,12 @@ fn select_range(e: &Entity<NoteEditor>, range: Range<usize>, cx: &mut VisualTest
 }
 
 fn turns_into(e: &Entity<NoteEditor>, cx: &VisualTestContext) -> Option<Kind> {
-    e.read_with(cx, |e, _| e.selection_turns_into())
+    let button = e.read_with(cx, |e, _| e.selection_turns_into())?;
+    Some(match button.label {
+        "Math" => Kind::Math,
+        "Text" => Kind::Text,
+        other => panic!("{other}"),
+    })
 }
 
 #[gpui::test]
@@ -137,7 +146,7 @@ fn button(cx: &mut VisualTestContext) -> Option<Bounds<Pixels>> {
 fn place_of(e: &Entity<NoteEditor>, words: &str, cx: &VisualTestContext) -> Point<Pixels> {
     e.read_with(cx, |e, _| {
         let at = e.text().find(words).unwrap();
-        match &e.math {
+        match math_of(e) {
             Some(m) => {
                 let at = clerse_math::cursor::Cursor::top(m.editor.doc().place_at(at));
                 m.origin + m.drawn().unwrap().caret(&at, None).unwrap().origin

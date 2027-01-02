@@ -243,20 +243,38 @@ pub(crate) fn shorten(s: &str, max: usize) -> String {
     clean_description(s, max).unwrap_or_default()
 }
 
+fn plain_words(prompt: &str) -> String {
+    as_typed(&clerse_sprig::plain(prompt)).into_owned()
+}
+
 pub(crate) fn auto_chat_initial_title(prompt: &str) -> Option<String> {
-    clean_description(&as_typed(prompt), MAX_TITLE)
+    clean_description(&plain_words(prompt), MAX_TITLE)
 }
 
 pub(crate) fn auto_branch_title(prompt: &str) -> Option<String> {
-    clean_description(&as_typed(prompt), MAX_BRANCH_AUTO_TITLE)
+    clean_description(&plain_words(prompt), MAX_BRANCH_AUTO_TITLE)
 }
 
 pub(crate) fn auto_branch_description(prompt: &str) -> Option<String> {
-    clean_description(&as_typed(prompt), MAX_DESCRIPTION)
+    clean_description(&plain_words(prompt), MAX_DESCRIPTION)
+}
+
+const PIECE: char = '\u{fff9}';
+
+fn put_back(text: &str, sign: char, words: Vec<String>) -> String {
+    let (mut out, mut words) = (String::with_capacity(text.len()), words.into_iter());
+    for c in text.chars() {
+        match (c == sign).then(|| words.next()).flatten() {
+            Some(words) => out.push_str(&words),
+            None => out.push(c),
+        }
+    }
+    out
 }
 
 pub(crate) fn nice_title(prompt: &str) -> Option<String> {
-    let (words, formulas) = without_formulas(prompt);
+    let (words, pieces) = clerse_sprig::set_aside(prompt, PIECE);
+    let (words, formulas) = without_formulas(&words);
     let collapsed = words.split_whitespace().collect::<Vec<_>>().join(" ");
     if collapsed.is_empty() {
         return None;
@@ -307,9 +325,8 @@ pub(crate) fn nice_title(prompt: &str) -> Option<String> {
     let mut titled = String::with_capacity(trimmed.len());
     titled.extend(first.to_uppercase());
     titled.push_str(chars.as_str());
-    for formula in &formulas {
-        titled = titled.replacen(FORMULA, formula, 1);
-    }
+    titled = put_back(&titled, FORMULA, formulas);
+    titled = put_back(&titled, PIECE, pieces);
     clean_description(&titled, MAX_AUTO_CHAT_TITLE)
 }
 

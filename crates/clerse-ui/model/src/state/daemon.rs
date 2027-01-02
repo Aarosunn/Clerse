@@ -5,6 +5,10 @@ use crate::hub::live::AgentSetting;
 use clerse_protocol::SessionElsewhere;
 use lost::Of;
 
+pub(super) const CONNECTED: &str = "connected";
+
+pub(super) const READY: &str = "ready — ? for keys";
+
 pub(super) const READING: &str = "reading the chats again…";
 
 const STUCK: &str = "clerse-daemon does not answer — what you do waits for it";
@@ -25,7 +29,7 @@ impl Model {
         self.unreachable_when_late = None;
         self.pressed = None;
         if self.closed.is_none() {
-            self.status = "connected".into();
+            self.status = CONNECTED.into();
         }
         let mut calls = vec![
             Call::ProjectList {},
@@ -77,7 +81,10 @@ impl Model {
                 calls.push(call);
             }
         }
-        calls
+        match self.updates.are_numbered() {
+            true => self.numbered(calls),
+            false => calls,
+        }
     }
 
     pub fn unreachable(&self) -> Option<&NoDaemon> {
@@ -106,6 +113,10 @@ impl Model {
         self.unreachable_when_late = None;
         self.elsewhere.forget_asked();
         self.resume.connection_lost();
+        if self.wipes_are_open() {
+            self.updates.drops_canvas();
+        }
+        self.updates.closes();
         self.wipes_lost();
         self.on_stuck(false);
         self.lost_said.clear();
@@ -115,17 +126,15 @@ impl Model {
         self.layout_old = self.layout.is_some();
         self.describing.clear();
         self.menu_list_pending = false;
-        self.modes_asked.clear();
         self.remotes.connection_lost();
         self.canvas.grows_old();
         self.copy_cards.connection_lost();
         self.chats_asked.clear();
-        self.inboxes_grow_old();
         self.schedules_grow_old();
-        self.commands_asked.clear();
-        self.agents.forget_asked();
-        self.shells.forget_asked();
-        self.agent_chats.forget_asked();
+        if !self.updates.can_go_on(self.project) {
+            self.forget_asked();
+        }
+        self.shells.output_not_read();
         self.outputs.forget_asked();
         for lost in self.lost_answers.values_mut() {
             lost.agent_asked = false;
@@ -176,7 +185,10 @@ impl Model {
         self.reset_question();
         self.picked_card = None;
         (self.answers_kept).retain(|id, _| self.lost_answers.contains_key(id));
-        self.activity.clear();
+        let activity = std::mem::take(&mut self.activity);
+        if self.updates.common().is_some() {
+            self.updates.activity = activity;
+        }
         self.leave_modal();
         self.shell_ask = None;
         self.drop_folder_asks();
@@ -263,6 +275,7 @@ impl Model {
     /// becomes of each kind: ADR 0036, "Values set without a daemon" and "Clicks are never sent
     /// again".
     pub fn on_lost(&mut self, req: u64, call: &Call) {
+        self.not_answered_read(call);
         if self.far_files.lost(call) {
             return;
         }
@@ -293,6 +306,7 @@ impl Model {
     }
 
     pub fn on_never_written(&mut self, req: u64, call: &Call) {
+        self.not_answered_read(call);
         if self.far_files.lost(call) {
             return;
         }
@@ -378,6 +392,7 @@ impl Model {
     }
 
     pub fn on_unwritten(&mut self, call: &Call, token: Option<Token>) -> bool {
+        self.not_answered_read(call);
         if self.far_files.lost(call) {
             return true;
         }
@@ -572,7 +587,10 @@ impl Model {
             self.leave_wipes();
             self.coming.leave();
             self.status.clear();
+            self.updates.drops_copy(id);
             if let Some(old) = self.project {
+                let as_copy = self.nodes_of == Some(old);
+                self.updates.leaves_canvas(old, as_copy);
                 if self.nodes_of == Some(old) {
                     self.menu_nodes.insert(old, std::mem::take(&mut self.nodes));
                 }
@@ -628,6 +646,9 @@ impl Model {
         } else {
             self.leave_modal();
         }
+        if self.updates.are_numbered() {
+            return self.hears_canvas(id);
+        }
         vec![
             Call::EventsSubscribe { project_id: id },
             Call::CanvasChats { project_id: id },
@@ -646,7 +667,7 @@ impl Model {
         self.menu_agents.retain(|id, _| ids.contains(id));
         ids.into_iter()
             .filter(|&id| Some(id) != cur)
-            .map(|id| Call::NodeList { project_id: id })
+            .map(|id| self.catches_up_copy(id))
             .collect()
     }
 
@@ -688,7 +709,7 @@ impl Model {
         std::mem::take(&mut self.refused)
     }
 
-    fn answered_all(&mut self, call: &Call, ok: bool, mut next: Vec<Call>) -> Vec<Call> {
+    pub(super) fn answered_all(&mut self, call: &Call, ok: bool, mut next: Vec<Call>) -> Vec<Call> {
         if !ok {
             self.refused.push(call.clone());
         }
@@ -790,7 +811,7 @@ impl Model {
         self.answered_all(call, true, next)
     }
 
-    fn list_nodes(&mut self, project_id: ProjectId, nodes: Vec<Node>) -> Vec<Call> {
+    pub(super) fn list_nodes(&mut self, project_id: ProjectId, nodes: Vec<Node>) -> Vec<Call> {
         let first = !self.listed.contains(&Call::NodeList { project_id });
         if first {
             self.activity.remove(&project_id);
@@ -884,6 +905,9 @@ impl Model {
         result: Result<Value, RpcError>,
         carried: Option<crate::undo::Carried>,
     ) -> Vec<Call> {
+        if matches!(call, Call::EventsResume { .. }) {
+            return self.resumed(call, result);
+        }
         if let Call::SessionElsewhere { node_id } = call {
             let said = result.map(serde_json::from_value::<SessionElsewhere>);
             let open = matches!(said, Ok(Ok(SessionElsewhere { open: true })));
@@ -1160,7 +1184,7 @@ impl Model {
                 match keep.or(launch) {
                     Some(id) => {
                         if self.closed.is_none() {
-                            self.status = "ready — ? for keys".into();
+                            self.status = READY.into();
                         }
                         let mut calls = self.open_project(id);
                         if for_menu || self.view == View::Menu {
@@ -1286,13 +1310,8 @@ impl Model {
                 self.list_nodes(*project_id, parse(value).unwrap_or_default())
             }
             Call::AsideList { project_id } if Some(*project_id) == self.project => {
-                self.asides = vec![];
-                for a in parse::<Vec<Aside>>(value).unwrap_or_default() {
-                    self.aside_seen(&a);
-                    self.asides.push(a);
-                }
-                self.settle_lost_asks();
-                self.formula_fixes_listed(*project_id);
+                self.asides = parse(value).unwrap_or_default();
+                self.asides_stand(*project_id);
                 vec![]
             }
             Call::AsideAsk {
@@ -1457,26 +1476,7 @@ impl Model {
             }
             Call::EventsSubscribe { .. } => {
                 if let Some(waiting) = parse::<Vec<PermissionRequest>>(value) {
-                    let ids = |of: &[PermissionRequest]| -> Vec<String> {
-                        of.iter().map(|r| r.request_id.clone()).collect()
-                    };
-                    let there = ids(&waiting);
-                    let shown = ids(&self.permissions);
-                    let unsettled = &self.lost_answers;
-                    let gone = |id: &String| {
-                        !there.contains(id) && !shown.contains(id) && !unsettled.contains_key(id)
-                    };
-                    let lost = self.lost_reasons.extract_if(|id, _| gone(id));
-                    self.returned
-                        .extend(lost.map(|(_, (node, words))| (node, words.into())));
-                    for id in ids(&self.permissions) {
-                        if !there.contains(&id) {
-                            self.drop_permission(&id);
-                        }
-                    }
-                    for req in waiting {
-                        self.request_waits(req);
-                    }
+                    self.requests_are(waiting);
                 }
                 vec![]
             }
@@ -1841,8 +1841,43 @@ impl Model {
         }
     }
 
+    pub(super) fn asides_stand(&mut self, project_id: ProjectId) {
+        for i in 0..self.asides.len() {
+            self.aside_seen(&self.asides[i].clone());
+        }
+        self.settle_lost_asks();
+        self.formula_fixes_listed(project_id);
+    }
+
+    pub(super) fn requests_are(&mut self, waiting: Vec<PermissionRequest>) {
+        let ids = |of: &[PermissionRequest]| -> Vec<String> {
+            of.iter().map(|r| r.request_id.clone()).collect()
+        };
+        let there = ids(&waiting);
+        let shown = ids(&self.permissions);
+        let unsettled = &self.lost_answers;
+        let gone =
+            |id: &String| !there.contains(id) && !shown.contains(id) && !unsettled.contains_key(id);
+        let lost = self.lost_reasons.extract_if(|id, _| gone(id));
+        self.returned
+            .extend(lost.map(|(_, (node, words))| (node, words.into())));
+        for id in ids(&self.permissions) {
+            if !there.contains(&id) {
+                self.drop_permission(&id);
+            }
+        }
+        for req in waiting {
+            self.request_waits(req);
+        }
+    }
+
     pub fn apply(&mut self, event: Event) {
-        let made = matches!(event, Event::NodeCreated { .. });
+        let catches_up = self.updates.is_catching_up();
+        let made = match &event {
+            Event::NodeCreated { .. } => true,
+            Event::NodeUpdated { node } => catches_up && self.index_of(node.id).is_none(),
+            _ => false,
+        };
         match event {
             Event::NodeCreated { node } | Event::NodeUpdated { node }
                 if node.content.agent_id.is_some() =>
@@ -1861,7 +1896,8 @@ impl Model {
                     let starts = node.role == Role::Assistant
                         && node.status == NodeStatus::Streaming
                         && self.index_of(id).is_none()
-                        && self.mode == Mode::Normal;
+                        && self.mode == Mode::Normal
+                        && !catches_up;
                     let cut_from = node.content.detached_from;
                     if node.status != NodeStatus::Draft || made && self.index_of(id).is_none() {
                         self.mode_not_due(id);

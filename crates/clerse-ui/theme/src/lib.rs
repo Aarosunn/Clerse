@@ -17,6 +17,7 @@ pub mod mark_data;
 mod mark_look;
 pub mod motion;
 pub mod shapes;
+pub mod sprig;
 pub mod tokens;
 
 pub use icons::{Assets, Icon, icon};

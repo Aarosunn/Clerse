@@ -1,3 +1,4 @@
+use super::math_tests::math_of;
 use super::*;
 use gpui::{TestAppContext, VisualTestContext};
 use proptest::prelude::*;
@@ -65,7 +66,7 @@ fn ops() -> impl Strategy<Value = Vec<Op>> {
 
 impl NoteEditor {
     fn is_composing(&self) -> bool {
-        match &self.math {
+        match math_of(self) {
             Some(m) => m.editor.is_composing(),
             None => self.buf.is_composing(),
         }
@@ -95,7 +96,7 @@ fn run(e: &mut NoteEditor, op: &Op, w: &mut Window, cx: &mut Context<NoteEditor>
         Op::Go(go, select) => e.go(go, select, cx),
         Op::Row(down, select) => e.step_row(down, select, w, cx),
         Op::Click(x, y, select) => {
-            let corner = match (&e.math, &e.layout) {
+            let corner = match (math_of(e), &e.layout) {
                 (Some(m), _) => m.origin,
                 (None, Some(l)) => l.origin,
                 _ => return,
@@ -117,7 +118,7 @@ fn run(e: &mut NoteEditor, op: &Op, w: &mut Window, cx: &mut Context<NoteEditor>
 
 fn is_whole(e: &mut NoteEditor, w: &mut Window, cx: &mut Context<NoteEditor>) {
     let text = e.text().to_string();
-    if let Some(m) = &e.math {
+    if let Some(m) = math_of(e) {
         assert_eq!(text, m.editor.text());
     }
     for range in [Some(e.selection()), e.marked(), Some(e.caret()..e.caret())] {
@@ -240,11 +241,11 @@ fn down_and_up_pass_every_row_of_any_text(cx: &mut TestAppContext) {
                 let mut seen = vec![];
                 let end = if down { text.len() } else { 0 };
                 for _ in 0..200 {
-                    let field = e.math.as_ref().unwrap();
+                    let field = math_of(e).unwrap();
                     let caret = field.caret_bounds().unwrap().center().y - field.origin.y;
                     let mut lines = field.drawn().unwrap().page.lines.iter();
                     seen.push(lines.position(|l| f32::from(caret) < l.bottom).unwrap());
-                    if field.caret() == end && field.editor.cursor().path.is_empty() {
+                    if field.caret_byte() == end && field.editor.cursor().path.is_empty() {
                         break;
                     }
                     e.step_row(down, select, w, cx);
@@ -254,7 +255,7 @@ fn down_and_up_pass_every_row_of_any_text(cx: &mut TestAppContext) {
                 }
                 assert!(seen.is_sorted(), "{down} {seen:?}");
                 seen.dedup();
-                let rows = e.math.as_ref().unwrap().drawn().unwrap().page.lines.len();
+                let rows = math_of(e).unwrap().drawn().unwrap().page.lines.len();
                 assert_eq!(seen, (0..rows).collect::<Vec<_>>(), "{down}");
             }
         });

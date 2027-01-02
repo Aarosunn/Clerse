@@ -1,3 +1,5 @@
+mod away;
+
 use super::clear::{later, tell};
 use super::slash_wipe::{
     BRANCH_LEFT, BUSY, Daemon, GET, above_the_box, answer, asked, branch, branch_3_leaves, breaks,

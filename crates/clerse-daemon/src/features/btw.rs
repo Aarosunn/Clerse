@@ -83,9 +83,10 @@ fn of_the_formula(formula: &FormulaAsk) -> Result<About, RpcError> {
     let blocks: Vec<String> = blocks
         .map(|(name, data)| text_block(&note(name, data.into())))
         .collect();
+    let how_to_answer = clerse_sprig::how_to_answer().unwrap_or(ABOUT_THE_FORMULA);
     Ok(About {
         foreign: blocks.join("\n\n"),
-        how_to_answer: text_block(&note("How to answer", ABOUT_THE_FORMULA.into())),
+        how_to_answer: text_block(&note("How to answer", how_to_answer.into())),
     })
 }
 

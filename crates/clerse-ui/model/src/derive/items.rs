@@ -1,8 +1,8 @@
 use super::*;
 use crate::state::sentence;
-use clerse_math::doc::as_typed;
 use clerse_protocol::{Agent, Shell};
 use clerse_theme::components::CommandPlace;
+use clerse_theme::sprig::plain_words;
 
 pub(crate) fn plan_steps(tasks: &[PlanTask]) -> Vec<PlanStep> {
     tasks
@@ -591,7 +591,7 @@ fn answer_from_input(input: &Value) -> Option<String> {
 }
 
 pub fn title_of(prompt: &str) -> String {
-    let line = as_typed(prompt.trim().lines().next().unwrap_or("").trim());
+    let line = plain_words(prompt.trim().lines().next().unwrap_or("").trim());
     let line = shown(&line);
     if line.chars().count() > 40 {
         let cut: String = line.chars().take(39).collect();

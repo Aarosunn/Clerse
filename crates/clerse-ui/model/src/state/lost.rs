@@ -6,7 +6,7 @@ use super::*;
 use crate::chat::agents::AgentTalk;
 use crate::hub::live::AgentSetting;
 use crate::state::copy_cards::copy_shown_in;
-use clerse_protocol::{Author, CollectionId, ItemState};
+use clerse_protocol::{Author, CollectionId, ItemState, NodeContent};
 use serde::{Deserialize, Serialize};
 use serde_json::json;
 
@@ -186,6 +186,23 @@ fn calls(of: &Of, value: &Value) -> Vec<Call> {
     }
 }
 
+impl ChatField {
+    fn put(self, c: &mut NodeContent, value: &Value) {
+        let yes = value == &json!(true);
+        match self {
+            ChatField::Name => {
+                c.title = parse(value[0].clone());
+                c.title_by = parse(value[1].clone());
+            }
+            ChatField::TabNamed => c.tab_named = yes,
+            ChatField::Collection => c.collection = parse(value.clone()),
+            ChatField::State => c.state = parse(value.clone()).unwrap_or(c.state),
+            ChatField::OffCanvas => c.off_canvas = yes,
+            ChatField::Docked => c.docked = yes,
+        }
+    }
+}
+
 impl Of {
     fn word(&self) -> &'static str {
         match self {
@@ -251,25 +268,13 @@ impl Model {
     }
 
     fn put(&mut self, of: &Of, value: &Value) {
-        let yes = value == &json!(true);
         match of {
             Of::Chat(id, field) => {
                 let others = self.menu_nodes.values_mut().flatten();
                 let Some(n) = (self.nodes.iter_mut().chain(others)).find(|n| n.id == *id) else {
                     return;
                 };
-                let c = &mut n.content;
-                match field {
-                    ChatField::Name => {
-                        c.title = parse(value[0].clone());
-                        c.title_by = parse(value[1].clone());
-                    }
-                    ChatField::TabNamed => c.tab_named = yes,
-                    ChatField::Collection => c.collection = parse(value.clone()),
-                    ChatField::State => c.state = parse(value.clone()).unwrap_or(c.state),
-                    ChatField::OffCanvas => c.off_canvas = yes,
-                    ChatField::Docked => c.docked = yes,
-                }
+                field.put(&mut n.content, value);
             }
             Of::Canvas(id, field) => {
                 let Some(p) = self.projects.iter_mut().find(|p| p.id == *id) else {
@@ -378,6 +383,27 @@ impl Model {
                 self.view_calls.extend(calls(&a.of, &a.value));
             }
             self.again.push(a);
+        }
+    }
+
+    pub(super) fn as_last_heard(&self, nodes: &[Node]) -> Vec<Node> {
+        let mut nodes = nodes.to_vec();
+        for a in &self.again {
+            if let Of::Chat(id, field) = &a.of
+                && let Some(n) = nodes.iter_mut().find(|n| n.id == *id)
+            {
+                field.put(&mut n.content, &a.theirs);
+            }
+        }
+        nodes
+    }
+
+    pub(super) fn show_theirs(&mut self, which: impl Fn(&Of) -> bool) {
+        let all: Vec<_> = (self.again.iter().filter(|a| which(&a.of)))
+            .map(|a| (a.of.clone(), a.theirs.clone()))
+            .collect();
+        for (of, theirs) in all {
+            self.put(&of, &theirs);
         }
     }
 
