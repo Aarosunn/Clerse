@@ -177,7 +177,12 @@ impl Workbench {
     }
 
     pub(crate) fn open_view(&mut self, v: ViewId, cx: &mut Context<Self>) {
-        let from = self.views.open.shown().map(|s| s.of).or(self.scene.selected);
+        let from = self
+            .views
+            .open
+            .shown()
+            .map(|s| s.of)
+            .or(self.scene.selected);
         let Some(l) = self.live_mut() else {
             return;
         };

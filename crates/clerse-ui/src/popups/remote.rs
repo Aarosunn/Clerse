@@ -148,7 +148,11 @@ impl Workbench {
     }
 
     fn sync_remote_code(&mut self) {
-        let head = self.remote.open.shown().and_then(|s| self.remote_head(s.of));
+        let head = self
+            .remote
+            .open
+            .shown()
+            .and_then(|s| self.remote_head(s.of));
         let of = head.and_then(|head| self.live_ref()?.model.remote_control(head));
         let url = match of {
             Some(RemoteControl::Connected { url }) => Some(url.clone()),
