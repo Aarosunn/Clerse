@@ -71,7 +71,7 @@ Each exception that is used is told in the run. Not covered: what `dev/scripts/t
 A program starts only where glibc is at least as new as the one it needs, and where its libraries are. The oldest system we aim at is Ubuntu 22.04, with glibc 2.35. After a release build:
 
 ```sh
-dev/packaging/needs.sh --at-most 2.35 .target/release/clerse .target/release/clerse-daemon
+dev/packaging/needs.sh --at-most 2.35 .target/release/clerse .target/release/clerse-daemon .target/release/clerse-shells
 ```
 
 It says for each program which glibc it needs. It exits with 1 when that is newer than 2.35 or when the program links a library that the script does not list, and with 2 when it cannot check. A build on a system with a newer glibc may well be refused. A release build in an Ubuntu 24.04 container passed in December 2026. On a system with a glibc older than 2.39 such a build starts with a warning of the loader on stderr (`weak version 'GLIBC_2.39' not found`) and runs.
@@ -166,7 +166,14 @@ GitHub's machines do the same in `dev/scripts/ci/tools.sh`. On any other machine
 
 ### The keeper
 
-The program `clerse-shells` (`src/keeper.rs`) holds these shells for the daemon. What it must do is in [TERMINAL.md](spec/TERMINAL.md), its messages in `keeper.rs` of `clerse-protocol`. Nothing starts it yet.
+The program `clerse-shells` (`src/keeper.rs`) holds these shells for the daemon. What it must do is in [TERMINAL.md](spec/TERMINAL.md), its messages in `keeper.rs` of `clerse-protocol`. The daemon starts it with the first terminal, from beside itself. Without it the daemon runs as ever, and only a terminal says that it is not installed. `cargo build -p clerse-daemon` alone does not build it; `cargo build`, the package and our scripts do.
+
+**To end a keeper of your own** by its number, which also ends its shells: each one names its data folder, so look for that and never end them all by name.
+
+```sh
+pgrep -a clerse-shells    # 12345 clerse-shells /path/of/the/data/folder ...
+kill 12345
+```
 
 | File in `src/keeper/` | |
 |---|---|
@@ -221,7 +228,7 @@ line.cut_at_random(Way::Back, 0..50_000);     // or cut_after(way, bytes)
 | `crates/clerse-ui` | The window (GPUI, program `clerse`), one folder per feature: what is drawn, and what takes keys and clicks. It names the modules of `clerse-model` as its own, so `crate::state` is found in both. |
 | `crates/clerse-ui/model` | `clerse-model`, what the window shows and why, without drawing it: the state, what one screen holds (`derive/`), undo, Markdown, the places on the canvas. It knows neither `clerse-ui` nor the daemon; its tests run without either. Helpers that tests of `clerse-ui` borrow are behind the feature `test-support`. |
 | `crates/clerse-math` | Math that is typed and drawn inside a text: what a key changes, reading and writing LaTeX, and where each sign and the cursor go. In an open bracket of a formula every key belongs to the formula, words too, until the bracket is closed or a new line, a backtick or a dollar ends it; the switch gives the typed text back. Between two dollar signs, as in code, no formula begins: a formula there turns back into the letters that were typed. It knows no window and no app; it holds the font STIX Two Math. |
-| `crates/clerse-shells` | One shell in a pseudo terminal of its own: open, type, read, resize, close, hear its end, ask whether something runs in it. Raw bytes only. And the program `clerse-shells`, the keeper, which holds such shells for the daemon and goes on without it. Nothing starts it yet; see [The shells of the terminal](#the-shells-of-the-terminal). The design is [TERMINAL.md](spec/TERMINAL.md). |
+| `crates/clerse-shells` | One shell in a pseudo terminal of its own: open, type, read, resize, close, hear its end, ask whether something runs in it. Raw bytes only. And the program `clerse-shells`, the keeper, which holds such shells for the daemon and goes on without it. The daemon starts it and the package installs it; see [The shells of the terminal](#the-shells-of-the-terminal). The design is [TERMINAL.md](spec/TERMINAL.md). |
 | `crates/clerse-term` | The terminal engine: takes the bytes a shell prints and gives the rows of the screen, which of them changed, the history, the last command with its output, the selected text, what a chat takes of it all, the answers for the program, and the bytes it gets for keys, pastes, the mouse and focus, with Ghostty's `libghostty-vt`. In the app `crates/clerse-ui/src/terminal/` turns its cells into rows to draw, and `TerminalCardView` there is one card with keys, mouse and pastes; only the fixture `terminal-card` opens it yet. See [The terminal engine](#the-terminal-engine). |
 | `crates/clerse-ui/theme` | Design tokens, bundled Geist fonts, components, shape painters. Formulas in replies: before Markdown reads the text, `src/markdown/formulas.rs` of `clerse-model` puts a heading of the same length in the place of each one, and `reply_formula.rs` here draws them with RaTeX. |
 | `crates/vendor/gpui-0.3` | What the app is built with: gpui 0.3.0, its Linux part, its renderer over wgpu, and wgpu-hal, with our patches (`CLERSE.md` there; state: `docs/status/gpui-0.3.md`). |
