@@ -452,6 +452,7 @@ impl Workbench {
                 format!("the branch \u{201c}{name}\u{201d}: what you type goes to it")
             }
         };
+        l.model.scope_status(Some(on));
         l.dirty = true;
         if flipped.is_ok() && selected {
             self.refresh(cx);
