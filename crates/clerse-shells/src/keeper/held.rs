@@ -10,12 +10,11 @@ use std::os::unix::ffi::OsStringExt;
 use std::sync::{Arc, Mutex};
 use tokio::sync::{Notify, watch};
 use tokio::task::{spawn_blocking, yield_now};
-use tokio::time::{Duration, Instant, sleep_until, timeout};
+use tokio::time::{Duration, Instant, sleep_until, timeout_at};
 
 const KEPT: usize = 2 * 1024 * 1024;
 const TYPED_AND_UNREAD: usize = 1024 * 1024;
 const ONE_ANSWER: usize = 256 * 1024;
-const LONGEST_WAIT: Duration = Duration::from_secs(30);
 const QUIET: Duration = Duration::from_millis(200);
 const NEVER_QUIET: Duration = Duration::from_secs(1);
 
@@ -24,7 +23,7 @@ pub(super) struct Held {
     shell: Shell,
     now: Mutex<Now>,
     news: watch::Sender<()>,
-    typed: Notify,
+    moved: Notify,
     _frees_last: Frees,
 }
 
@@ -88,7 +87,7 @@ impl Held {
             }),
             as_opened,
             news: watch::Sender::new(()),
-            typed: Notify::new(),
+            moved: Notify::new(),
             _frees_last: frees,
         };
         Ok((Arc::new(held), output))
@@ -112,6 +111,7 @@ impl Held {
 
     pub(super) async fn keep_until_the_end(&self, mut output: Output, changed: &watch::Sender<()>) {
         let mut look = NextLook::default();
+        look.something_moved();
         let exit = loop {
             tokio::select! {
                 shown = output.next() => match shown {
@@ -123,12 +123,10 @@ impl Held {
                     Ok(Some(Shown::End(exit))) => break Some(exit),
                     Ok(None) | Err(_) => break None,
                 },
-                () = self.typed.notified() => look.something_moved(),
+                () = self.moved.notified() => look.something_moved(),
                 () = look.is_due() => {
                     look = NextLook::default();
-                    let busy = self.looks_busy();
-                    let was_busy = std::mem::replace(&mut locked(&self.now).shell.busy, busy);
-                    if busy != was_busy {
+                    if self.look() {
                         changed.send_replace(());
                     }
                 }
@@ -153,18 +151,26 @@ impl Held {
         changed.send_replace(());
     }
 
+    pub(super) fn look(&self) -> bool {
+        let busy = self.looks_busy();
+        let mut now = locked(&self.now);
+        let is_news = now.shell.ended.is_none() && now.shell.busy != busy;
+        now.shell.busy ^= is_news;
+        is_news
+    }
+
     fn looks_busy(&self) -> bool {
         self.shell.is_busy().unwrap_or(true)
     }
 
-    pub(super) async fn until_there_is_more(&self, from: u64) {
+    pub(super) async fn until_there_is_more(&self, from: u64, until: Instant) {
         let mut news = self.news.subscribe();
         let is_more = |_: &()| {
             let now = locked(&self.now);
             now.shell.ended.is_some() || now.kept.end() != from
         };
         let more = news.wait_for(is_more);
-        let _nothing_came = timeout(LONGEST_WAIT, more).await;
+        let _nothing_came = timeout_at(until, more).await;
     }
 
     pub(super) fn shown(&self, from: u64) -> TerminalShown {
@@ -205,7 +211,7 @@ impl Held {
             now.unread -= keys.len();
             now.was_typed_in |= written.is_ok() && !is_answer;
         }
-        self.typed.notify_one();
+        self.moved.notify_one();
         written.map_err(|e| match e.kind() {
             io::ErrorKind::BrokenPipe => bad_request("This shell has ended."),
             _ => internal(format!("This terminal takes no keys: {e}")),
@@ -215,6 +221,12 @@ impl Held {
     pub(super) fn resize(&self, cols: u16, rows: u16) -> Result<(), RpcError> {
         let size = size(cols, rows)?;
         let mut now = locked(&self.now);
+        if now.shell.ended.is_none() {
+            let at_the_old_size = self.shell.printed_and_unread();
+            now.kept.add(&at_the_old_size);
+            self.news.send_replace(());
+            self.moved.notify_one();
+        }
         (self.shell.resize(size))
             .map_err(|e| internal(format!("This terminal keeps its size: {e}")))?;
         now.kept.resized(cols, rows);

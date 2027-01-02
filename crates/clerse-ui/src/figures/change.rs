@@ -1,7 +1,7 @@
 use clerse_protocol::{Aside, AsideId, Call, NodeId, NodeStatus, View, ViewId, ViewItem, ViewKind};
 use clerse_theme::components::figures_in;
 
-use super::title;
+use super::card::title;
 use crate::derive::Lack;
 use crate::markdown::parse;
 use crate::state::Model;

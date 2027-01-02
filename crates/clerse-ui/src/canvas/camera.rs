@@ -256,6 +256,20 @@ pub const ZOOM_MIN: f32 = 0.2;
 pub const ZOOM_MAX: f32 = 2.0;
 pub const WHEEL_ZOOM_SENS: f32 = 0.003;
 
+/// To whole percents: gpui (`TextSystem::raster_bounds`) keeps every font size it ever drew, so
+/// there must be few (ADR 0002).
+pub fn quantize_rem(rem_px: f32) -> f32 {
+    const PCT_PX: f32 = 16. / 100.;
+    let pct = (rem_px / PCT_PX)
+        .round()
+        .clamp(ALL_ZOOM_MIN * 100., ZOOM_MAX * 100.);
+    pct * PCT_PX
+}
+
+pub fn quantize_zoom(zoom: f32) -> f32 {
+    quantize_rem(zoom * 16.0) / 16.0
+}
+
 pub fn zoom_by_hand(from: f32, to: f32) -> f32 {
     to.clamp(ZOOM_MIN.min(from), ZOOM_MAX)
 }
@@ -1233,7 +1247,6 @@ mod tests {
 
     #[test]
     fn a_zoom_glide_moves_the_drawn_canvas_on_almost_every_frame() {
-        use crate::canvas::paint::quantize_zoom;
         let g = Glide {
             from: ((0., 0.), 0.9),
             to: ((0., 0.), 1.),

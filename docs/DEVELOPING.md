@@ -172,7 +172,7 @@ The program `clerse-shells` (`src/keeper.rs`) holds these shells for the daemon.
 |---|---|
 | `lock.rs` | `shells.start.lock` and `shells.lock`, the wait for a keeper that is there already, the socket |
 | `leave.rs` | the second process: what the first one hands it, and the pipe on which the first one hears that it is ready, or why not |
-| `door.rs` | who holds `canvas.db.lock`. It asks for the lock shared and gives it back at once, so a daemon that starts in that moment gets it with its next try, 20 ms later |
+| `door.rs` | who holds `canvas.db.lock`, from `/proc/locks`. It takes no lock and reads nothing in the file |
 | `shells.rs` | which shells there are, the limit of 32, and when the keeper ends |
 | `held.rs` | one shell: its last bytes, its size, whether something runs in it, what is typed |
 | `connection.rs` | one connection: its calls, its answers, the changes it is told |
@@ -180,9 +180,11 @@ The program `clerse-shells` (`src/keeper.rs`) holds these shells for the daemon.
 - **The lock outlives the first process** because `flock` belongs to the open file, and the second process gets that same open file as its stdin; the socket comes as its stdout. So nothing may unlock it by hand. It is a fresh start of the program and not a bare fork: then no thread, signal setting or descriptor of the first one is left in it. Who starts the program with `--second-process` by hand is refused, because he has no such lock.
 - **The system names the first process, which is gone, as the one that listens.** So who connects cannot learn the keeper's number from the connection.
 - **A start that has to wait has helper threads**, one that blocks on the lock and one that asks the socket; the first process waits for the word of either. They are only in the first process. It starts the second one with `Command`, and between fork and exec `clean_in_its_own_session` makes only system calls, so it does not matter in what state another thread was. The umask, which counts for the whole process, is changed only for `bind`: no helper creates a file. Without a wait there is no helper.
-- **The listening socket is an `AsyncFd`** and not tokio's `UnixListener`: that one stays ready after an error and would fail again at once, here the readiness is cleared and the next connection sets it. `door.rs` opens the lock before the connection is accepted, so that a missing descriptor is never taken for a no.
+- **The listening socket is an `AsyncFd`** and not tokio's `UnixListener`: that one stays ready after an error and would fail again at once, here the readiness is cleared and the next connection sets it. `door.rs` looks before the connection is accepted, so that a missing descriptor is never taken for a no, and closes what it opened, so one free descriptor is enough. It looks only once somebody is in the queue: who connects as the daemon had the lock before, so the look cannot come too early for him.
+- **`/proc/locks` names a file by device and inode.** On btrfs that device is not the one `stat` gives but that of the whole file system, which `/proc/self/mountinfo` has. The list is read in pieces and can miss a line when another lock ends in between; so it is read up to three times before the answer is no.
 - **One thread runs all of the keeper.** Only the start of a shell gets a thread of its own, because a folder on a network that hangs would stop all others. State is changed between two `await`s, never across one, so two calls never see it half changed.
-- **A shell that is being opened has its place already.** It counts for the limit and keeps the keeper alive, and a call that names it waits until it is open.
+- **A shell that is being opened has its place already.** It counts for the limit and keeps the keeper alive, and a call that names it waits until it is open; a `read` with `wait` only for its 30 s.
+- **What waits for a connection that does not read holds no shell**, only a weak pointer to it. Otherwise a closed one would keep its 2 MB and its descriptors until that connection ends.
 - **When the keeper itself cannot read a terminal any more**, its shell is told as ended without a reason.
 
 `cargo nextest run -p clerse-shells` takes about 12 s: some tests wait for a time the program has to keep, such as the 3 s after which `close` kills. It builds the terminal engine too, because one test compares pictures. The tests of the keeper start the real program in short folders `/tmp/ks*` and end it by its number.
@@ -198,12 +200,14 @@ line.delay(Duration::from_millis(200));       // there and back; also bandwidth(
 let out = machine.ssh(line.at()).arg("ls").output();
 line.swallow();                               // nothing arrives, nobody is told; carry_on() ends it
 line.cut();                                   // ends the open connections; new ones go through
+line.cut_at_random(Way::Back, 0..50_000);     // or cut_after(way, bytes)
 ```
 
 - **The machine** is an `sshd` in `bwrap`, on a free port of 127.0.0.1, with keys of its own and the user `far`. Its home is in memory. Of this computer it has `/usr` and the network, no other file and no process, so a path of one side means nothing on the other. It ends with the value, or with the test's process: `src/init.sh` is process 1 there and waits for its input to close, and with process 1 the kernel ends all others.
 - **Its daemon** replays `dev/fixtures/claude/<name>.ndjson` and listens on `SOCKET`, the key beside it, both paths of the far machine. Its log is `/tmp/daemon.log` there. The first test that asks builds the daemon, in a folder `clerse-far/` of its own in cargo's target folder, so that no program another test runs is replaced. That took three minutes and 900 MB in January 2027; later only what changed is built.
 - **`machine.ssh(..)`** reads neither `~/.ssh` nor an agent nor the system's settings. Add options first, then the command.
-- **The line** is a proxy without root. What is set holds for open connections too; the bandwidth is that of each connection and each way. What was swallowed arrives after `carry_on()`, as TCP would send it again.
+- **The line** is a proxy without root. What is set holds for open connections too; the bandwidth is that of each connection and each way. What was swallowed arrives after `carry_on()`, as TCP would send it again. `cut_after` counts over all connections; the receiver gets exactly that many bytes and then the end, also while it still sends; everything else is shut at once. A cut closes with a reset, because a sender that waits for room would learn of a normal close only seconds later. A connection the line has not accepted yet is not cut.
+- **Random cuts** are numbers of bytes, so they come again when the same is sent. Each is printed with its seed: run the test again with `CLERSE_FAR_SEED=<seed>`, or begin with `Line::seeded`.
 - **Needed:** Linux, `bwrap`, `ssh` and `sshd`. When one is missing the test fails and names it.
 
 ## Repository layout

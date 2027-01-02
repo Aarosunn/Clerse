@@ -21,3 +21,4 @@ tokio = { workspace = true, features = ["io-util", "macros", "net", "rt", "sync"
 [dev-dependencies]
 clerse-term.workspace = true
 tempfile.workspace = true
+tokio = { workspace = true, features = ["test-util"] }

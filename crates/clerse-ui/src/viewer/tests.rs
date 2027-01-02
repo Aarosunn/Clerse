@@ -775,7 +775,7 @@ fn a_name_the_user_gave_a_note_stays_when_one_writes_in_it() {
     for made in [
         note_name(long),
         note_title(long),
-        crate::btw::pinned_name(long),
+        crate::btw::words::pinned_name(long),
     ] {
         assert_eq!(after(&made, long, "buy bread"), "buy bread", "{made}");
     }

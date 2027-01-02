@@ -1,20 +1,26 @@
 use crate::state::IdMap;
 use std::collections::{BTreeSet, HashMap};
 use std::io::ErrorKind;
-use std::time::{Instant, SystemTime, UNIX_EPOCH};
+use std::time::Instant;
 
-use clerse_protocol::{Call, Event, NodeId, NodeStatus, Outcome, ServerMsg};
+use clerse_protocol::{
+    Call, Event, Node, NodeId, NodeStatus, Outcome, Role, SectionLayout, ServerMsg, ViewId,
+    ViewState,
+};
+use clerse_theme::components::EditMode;
 use gpui::Keystroke;
 use serde_json::Value;
 
 use crate::app::client::{Conn, Incoming};
 use crate::app::stats::FrameStats;
 use crate::canvas::scene::{Rect, WinId};
+use crate::canvas::section::{self, Drawn};
 use crate::derive::{Lit, LitOn, Scope, UiState};
 use crate::hub::live::AgentSetting;
 use crate::hub::model::Section;
 use crate::state::elsewhere::Elsewhere;
-use crate::state::{ModalGuard, Model, View};
+pub use crate::state::unix_ms;
+use crate::state::{ModalGuard, Mode, Model, View};
 
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub struct TurnTime {
@@ -66,7 +72,10 @@ impl Live {
     pub fn section_of(&self, win: NodeId) -> NodeId {
         let tiled =
             (self.sections.iter()).find(|d| d.layout.root == win || d.open.branches.contains(&win));
-        tiled.map_or_else(|| crate::btw::root_of(&self.model, win), |d| d.layout.root)
+        tiled.map_or_else(
+            || crate::state::root_of(&self.model, win),
+            |d| d.layout.root,
+        )
     }
 
     pub fn in_section(&self, chat: NodeId) -> impl Fn(NodeId) -> bool + '_ {
@@ -78,7 +87,7 @@ impl Live {
         }
         move |win| {
             let tiled = of.get(&win).copied();
-            tiled.unwrap_or_else(|| crate::btw::root_of(&self.model, win)) == chat
+            tiled.unwrap_or_else(|| crate::state::root_of(&self.model, win)) == chat
         }
     }
 
@@ -500,6 +509,119 @@ impl Live {
     }
 }
 
+pub(crate) struct CardToShow {
+    pub view: ViewId,
+    pub is_here: bool,
+    pub is_open: bool,
+    pub is_loose: bool,
+}
+
+impl Live {
+    pub(crate) fn editable(&self, node: NodeId, mode: EditMode) -> Option<String> {
+        match mode {
+            EditMode::Ask => self.model.message(node).map(|n| n.content.text.clone()),
+            EditMode::ReplyEdit => self.reply_text(node),
+        }
+    }
+
+    pub(crate) fn reply_text(&self, node: NodeId) -> Option<String> {
+        let n = (self.model.message(node))
+            .filter(|n| n.role == Role::Assistant)
+            .filter(|n| n.status != NodeStatus::Streaming)?;
+        Some(reply_text(n, &self.ui.reply_show_orig))
+    }
+
+    pub(crate) fn unfold_asked(&mut self) {
+        if self.ui.folded_chats.is_empty() {
+            return;
+        }
+        let m = &self.model;
+        let chat = match (
+            (m.side_list().map(|key| key.owner)).or_else(|| m.remote_popup()),
+            m.left_popup.is_some() || m.mode == Mode::Insert,
+        ) {
+            (Some(owner), _) => Some(owner),
+            (None, true) => (m.selected)
+                .and_then(|n| self.win_of_node.get(&n))
+                .map(|w| *w as NodeId),
+            (None, false) => None,
+        };
+        if let Some(chat) = chat {
+            self.ui.folded_chats.remove(&chat);
+        }
+    }
+
+    pub(crate) fn hand_over_new_chat_box(&mut self) {
+        let (Some(project), Some(saved)) = (self.model.project, self.model.saved_layout()) else {
+            return;
+        };
+        if !self.ui.new_chat_boxes.contains_key(&project) {
+            return;
+        }
+        let Some(root) = (self.model.nodes.iter())
+            .find(|n| n.is_chat() && !n.content.off_canvas)
+            .map(|n| n.id)
+        else {
+            return;
+        };
+        let placed = saved.sections.iter().any(|s| s.root == root);
+        if let Some(mine) = self.ui.new_chat_boxes.remove(&project)
+            && !placed
+        {
+            let mine = SectionLayout { root, ..mine };
+            let calls = self.model.arrange(&[], &[mine], None);
+            self.send_all(calls);
+        }
+    }
+
+    pub(crate) fn place_new_chat(&mut self, new: &Drawn, all: &[Drawn]) -> Option<Rect> {
+        let saved = &self.model.layout.as_ref()?.sections;
+        if new.way.is_some() || saved.iter().any(|s| s.root == new.layout.root) {
+            return None;
+        }
+        let others: Vec<_> = (saved.iter().cloned())
+            .chain(all.iter().map(|s| s.layout.clone()))
+            .collect();
+        let at = section::below(&new.layout, &others)?;
+        let frame = section::frame(&at);
+        let calls = self.model.arrange(&[], &[at], None);
+        self.send_all(calls);
+        self.dirty = true;
+        Some(frame)
+    }
+
+    pub(crate) fn card_to_show(&self, from: WinId, path: &str) -> Option<CardToShow> {
+        let here = self.section_of(from as NodeId);
+        let cards = self.model.cards_of_copies().filter(|(of, _)| *of == path);
+        let on_canvas = cards.filter_map(|(_, v)| {
+            Some(CardToShow {
+                view: v.id,
+                is_here: *self.section_of_copy_card.get(&v.id)? == here,
+                is_open: v.state == ViewState::Open,
+                is_loose: v.place.is_some(),
+            })
+        });
+        on_canvas.max_by_key(|card| (card.is_here, card.is_open))
+    }
+
+    pub(crate) fn ask_for_copies(&mut self) {
+        if !self.model.open_copy_cards().is_empty() {
+            self.model.look_at_copies_again();
+            let mut calls = self.model.copies_to_read();
+            calls.extend(self.model.copies_request());
+            self.send_all(calls);
+            self.dirty = true;
+        }
+    }
+}
+
+pub(crate) fn reply_text(n: &Node, show_orig: &BTreeSet<NodeId>) -> String {
+    match n.content.display_text.as_deref() {
+        Some(e) if !e.is_empty() && !show_orig.contains(&n.id) => e.to_string(),
+        _ => n.content.text.clone(),
+    }
+}
+
 /// What the last API call read and wrote. `usage` sums every call of the turn; the last of its
 /// `iterations` is the last call (`dev/fixtures/claude/allow.ndjson`).
 fn context_tokens(usage: &Value) -> Option<u64> {
@@ -515,12 +637,6 @@ fn context_tokens(usage: &Value) -> Option<u64> {
         + n("cache_creation_input_tokens")
         + n("output_tokens");
     (total > 0).then_some(total)
-}
-
-pub fn unix_ms() -> i64 {
-    SystemTime::now()
-        .duration_since(UNIX_EPOCH)
-        .map_or(0, |d| d.as_millis() as i64)
 }
 
 pub fn key_name(ks: &Keystroke) -> Option<String> {

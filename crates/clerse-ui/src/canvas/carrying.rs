@@ -9,7 +9,7 @@ use gpui::{AppContext as _, Context, Entity, Pixels, Point, Window};
 
 use crate::app::workbench::{Source, Workbench, glide_ms};
 use crate::canvas::carry::{Carry, Peek, Place, Pose, Pt};
-use crate::canvas::drag::{arrange_live, moves};
+use crate::canvas::drag::arrange_live;
 use crate::canvas::landing::{self, Held, TabAt, Target};
 use crate::canvas::motion::{Shown, lerp};
 use crate::canvas::paint::nested_zoom;
@@ -948,7 +948,7 @@ impl Workbench {
                 let Some((layout, _)) = landing::preview(d, held, target, &[]) else {
                     return;
                 };
-                let (drawn, new) = moves(
+                let (drawn, new) = section::moves(
                     &l.sections,
                     std::slice::from_ref(&d.layout),
                     vec![layout],
@@ -1213,7 +1213,7 @@ fn tile_card(
     };
     let moved = match step {
         Some((undo, redo)) => {
-            let (drawn, new) = moves(
+            let (drawn, new) = section::moves(
                 &l.sections,
                 std::slice::from_ref(was),
                 vec![layout],
@@ -1271,7 +1271,7 @@ fn cross_card(
         changed.push(landing::without(from, &before, view));
         was.push(before);
     }
-    let (drawn, new) = moves(&l.sections, &was, changed, mover(d));
+    let (drawn, new) = section::moves(&l.sections, &was, changed, mover(d));
     let calls = l.model.arrange_with(&drawn, &new, &label, undo, redo);
     let moved = !calls.is_empty();
     l.send_all(calls);

@@ -160,7 +160,7 @@ fn the_daemon_behind_it_answers_with_the_fake_cli() {
 
 const ENDS: &str = "CLERSE_FAR_TEST_ENDS";
 
-fn a_test_that_does_not_end_well() {
+fn a_test_that_does_not_end_well(how: &str) {
     let machine = Machine::with_daemon("allow");
     let line = Line::to(machine.at());
     let mut leaves = machine.ssh(line.at());
@@ -175,9 +175,9 @@ fn a_test_that_does_not_end_well() {
     open.stdout.take().unwrap().read_exact(&mut [0]).unwrap();
     let (server, line, ssh) = (machine.at(), line.at(), open.id());
     println!("\nup {server} {line} {ssh} {}", processes.trim());
-    std::thread::spawn(move || open.wait());
     std::io::stdin().read_line(&mut String::new()).unwrap();
-    panic!("as planned");
+    assert!(how != "panics", "as planned");
+    open.wait().unwrap();
 }
 
 fn running_in(processes: &str) -> Vec<Pid> {
@@ -188,6 +188,12 @@ fn running_in(processes: &str) -> Vec<Pid> {
     });
     let pid = |process: std::fs::DirEntry| process.file_name().to_str()?.parse().ok();
     ours.filter_map(pid).filter_map(Pid::from_raw).collect()
+}
+
+fn parent(pid: &Pid) -> Option<Pid> {
+    let status = std::fs::read_to_string(format!("/proc/{pid}/status")).ok()?;
+    let parent = status.lines().find_map(|l| l.strip_prefix("PPid:"))?;
+    Pid::from_raw(parent.trim().parse().ok()?)
 }
 
 fn ends(process: &OwnedFd) {
@@ -210,53 +216,61 @@ fn listener(at: &str) -> Option<String> {
 
 #[test]
 fn nothing_is_left_after_a_test_that_panics() {
-    if std::env::var_os(ENDS).is_some() {
-        return a_test_that_does_not_end_well();
+    if let Ok(how) = std::env::var(ENDS) {
+        return a_test_that_does_not_end_well(&how);
     }
-    let folder = tempfile::tempdir().unwrap();
-    let mut test = Command::new(std::env::current_exe().unwrap());
-    let test = test
-        .args(["--exact", "nothing_is_left_after_a_test_that_panics"])
-        .arg("--nocapture")
-        .env(ENDS, "1")
-        .env("TMPDIR", folder.path())
-        .stdin(Stdio::piped())
-        .stdout(Stdio::piped())
-        .stderr(Stdio::piped())
-        .spawn();
-    let mut test = Ends(test.unwrap());
-    let lines = BufReader::new(test.0.stdout.take().unwrap()).lines();
-    let up = lines.map_while(Result::ok).find_map(|line| {
-        let up = line.strip_prefix("up ")?;
-        Some(up.split(' ').map(str::to_owned).collect::<Vec<_>>())
-    });
-    let Some([server, line, ssh, processes]) = up.as_deref() else {
-        let mut errors = String::new();
-        let mut said = test.0.stderr.take().unwrap();
-        said.read_to_string(&mut errors).unwrap();
-        panic!("it did not come up: {errors}");
-    };
-    let ssh = Pid::from_raw(ssh.parse().unwrap()).unwrap();
-    let mut all = running_in(processes);
-    all.push(ssh);
-    let open = |pid| match pidfd_open(pid, PidfdFlags::empty()) {
-        Err(Errno::SRCH) => None,
-        opened => Some(opened.unwrap()),
-    };
-    let all: Vec<_> = all.into_iter().filter_map(open).collect();
-    assert!(all.len() > 3, "{all:?}");
-    let listeners = [server, line].map(|at| (at, listener(at)));
-    assert!(listeners.iter().all(|(_, socket)| socket.is_some()));
+    for how in ["panics", "is killed"] {
+        let folder = tempfile::tempdir().unwrap();
+        let mut test = Command::new(std::env::current_exe().unwrap());
+        let test = test
+            .args(["--exact", "nothing_is_left_after_a_test_that_panics"])
+            .arg("--nocapture")
+            .env(ENDS, how)
+            .env("TMPDIR", folder.path())
+            .stdin(Stdio::piped())
+            .stdout(Stdio::piped())
+            .stderr(Stdio::piped())
+            .spawn();
+        let mut test = Ends(test.unwrap());
+        let lines = BufReader::new(test.0.stdout.take().unwrap()).lines();
+        let up = lines.map_while(Result::ok).find_map(|line| {
+            let up = line.strip_prefix("up ")?;
+            Some(up.split(' ').map(str::to_owned).collect::<Vec<_>>())
+        });
+        let Some([server, line, ssh, processes]) = up.as_deref() else {
+            let mut errors = String::new();
+            let mut said = test.0.stderr.take().unwrap();
+            said.read_to_string(&mut errors).unwrap();
+            panic!("it did not come up: {errors}");
+        };
+        let ssh = Pid::from_raw(ssh.parse().unwrap()).unwrap();
+        let mut all = running_in(processes);
+        let bwrap_that_reaps_the_first: Vec<_> = all.iter().filter_map(parent).collect();
+        all.extend(bwrap_that_reaps_the_first);
+        all.push(ssh);
+        let open = |pid| match pidfd_open(pid, PidfdFlags::empty()) {
+            Err(Errno::SRCH) => None,
+            opened => Some(opened.unwrap()),
+        };
+        let all: Vec<_> = all.into_iter().filter_map(open).collect();
+        assert!(all.len() > 3, "{all:?}");
+        let listeners = [server, line].map(|at| (at, listener(at)));
+        assert!(listeners.iter().all(|(_, socket)| socket.is_some()));
 
-    let mut goes_on = test.0.stdin.take().unwrap();
-    goes_on.write_all(b"go on\n").unwrap();
-    let ended = in_time("the test ends", move || test.0.wait().unwrap());
-    assert!(!ended.success());
-    let left: Vec<_> = std::fs::read_dir(folder.path()).unwrap().collect();
-    assert!(left.is_empty(), "{left:?}");
-    all.iter().for_each(ends);
-    assert_eq!(running_in(processes), []);
-    for (at, socket) in listeners {
-        assert_ne!(listener(at), socket, "{at} is still listened on");
+        match how {
+            "panics" => test.0.stdin.take().unwrap().write_all(b"go on\n").unwrap(),
+            _ => test.0.kill().unwrap(),
+        }
+        let ended = in_time("the test ends", move || test.0.wait().unwrap());
+        assert!(!ended.success());
+        if how == "panics" {
+            let left: Vec<_> = std::fs::read_dir(folder.path()).unwrap().collect();
+            assert!(left.is_empty(), "{left:?}");
+        }
+        all.iter().for_each(ends);
+        assert_eq!(running_in(processes), []);
+        for (at, socket) in listeners {
+            assert_ne!(listener(at), socket, "{at} is still listened on");
+        }
     }
 }

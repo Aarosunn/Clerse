@@ -63,6 +63,10 @@ fn never_opened() -> RpcError {
     internal("This shell could not be opened.")
 }
 
+pub(super) fn not_held() -> RpcError {
+    RpcError::new(ErrorCode::NotFound, "No such shell is held here.")
+}
+
 impl Shells {
     pub(super) fn new(times: Times) -> Arc<Self> {
         let now = Some(Instant::now());
@@ -140,7 +144,12 @@ impl Shells {
     }
 
     pub(super) fn list(&self) -> Vec<HeldShell> {
-        self.held().iter().map(|held| held.as_it_is()).collect()
+        let held = self.held();
+        let news = held.iter().filter(|held| held.look()).count();
+        if news > 0 {
+            self.changed.send_replace(());
+        }
+        held.iter().map(|held| held.as_it_is()).collect()
     }
 
     fn place(&self, name: &ShellName) -> Option<Place> {
@@ -151,10 +160,7 @@ impl Shells {
     pub(super) async fn find(&self, name: &ShellName) -> Opened {
         match self.place(name) {
             Some(place) => place.once_opened().await,
-            None => Err(RpcError::new(
-                ErrorCode::NotFound,
-                "No such shell is held here.",
-            )),
+            None => Err(not_held()),
         }
     }
 
@@ -212,5 +218,47 @@ impl Shells {
         self.find(name).await?.resize(cols, rows)?;
         self.changed.send_replace(());
         Ok(())
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use crate::keeper::connection::carry_out;
+    use clerse_protocol::keeper::Call;
+    use tokio::time::timeout;
+
+    const LONG: Duration = Duration::from_secs(3600);
+
+    async fn a_waiting_read_while_the_shell_is_opened_takes() -> Duration {
+        let times = Times {
+            empty: LONG,
+            alone: LONG,
+        };
+        let shells = Shells::new(times);
+        let name = ShellName("a".repeat(32));
+        let (_never_tells, shell) = watch::channel(None);
+        let place = Place {
+            name: name.clone(),
+            shell,
+        };
+        shells.change(|all| all.places.push(place));
+        let read = Call::Read {
+            shell: name,
+            from: 0,
+            wait: true,
+            most: None,
+            skip: false,
+        };
+        let asked = Instant::now();
+        let done = timeout(LONG, carry_out(shells, read)).await;
+        assert!(done.is_ok_and(|done| done.is_ok()), "no answer");
+        asked.elapsed()
+    }
+
+    #[tokio::test(start_paused = true)]
+    async fn the_time_of_a_waiting_read_begins_with_its_call() {
+        let took = a_waiting_read_while_the_shell_is_opened_takes().await;
+        assert_eq!(took, Duration::from_secs(30));
     }
 }

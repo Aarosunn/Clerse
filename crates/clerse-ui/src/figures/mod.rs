@@ -1,5 +1,6 @@
-mod card;
-mod change;
+mod body;
+pub(crate) mod card;
+pub(crate) mod change;
 mod drawn;
 mod name;
 mod shown;
@@ -17,8 +18,8 @@ use clerse_theme::motion;
 use gpui::{AnyElement, App, Bounds, IntoElement as _, Pixels, Point, Window};
 
 use crate::chat::window::{RowId, RowKind};
-pub(crate) use card::{card_size, out, title};
-pub(crate) use change::{Ask, Change, has_been};
+pub(crate) use card::{Out, card_size, out, title};
+pub(crate) use change::{Change, has_been};
 use drawn::InPlace;
 pub(crate) use name::repeats;
 use name::{Repeats, name};
@@ -29,8 +30,6 @@ const FIRST_WIDTH: f32 = 640.;
 const CARD: RowId = RowId::new(0, RowKind::Other, 0);
 
 type Key = (RowId, String);
-
-pub(crate) type Out = HashSet<(NodeId, String)>;
 
 #[derive(Clone, Debug, PartialEq)]
 pub struct FigureGrab {

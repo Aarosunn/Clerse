@@ -383,15 +383,25 @@ pub(crate) struct Gone {
 
 impl Gone {
     pub(crate) fn for_log(&self) -> String {
-        let reason = self.reason;
-        match (&self.log, reason) {
-            (Some(log), _) => format!("{reason:?}: {log}"),
-            (None, EndReason::SpawnFailed | EndReason::Internal | EndReason::NotSaved) => {
-                format!("{reason:?}: {}", self.message)
+        let message = match self.reason {
+            EndReason::SpawnFailed | EndReason::Internal | EndReason::NotSaved => {
+                Some(&self.message)
             }
-            (None, _) => format!("{reason:?}"),
-        }
+            _ => None,
+        };
+        let log = self.log.as_ref().or(message);
+        failure_for_log(self.reason, None, log.map(String::as_str))
     }
+}
+
+pub(crate) fn failure_for_log(
+    reason: EndReason,
+    api_status: Option<u16>,
+    log: Option<&str>,
+) -> String {
+    let status = api_status.map_or_default(|s| format!(" (api_status {s})"));
+    let log = log.map_or_default(|log| format!(": {log}"));
+    format!("{reason:?}{status}{log}")
 }
 
 #[derive(Debug, Clone, PartialEq)]

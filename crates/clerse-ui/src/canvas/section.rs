@@ -1,23 +1,24 @@
 //! A chat's section (ADR 0028): one box that tiles the chat, its branches, its agents and shells
 //! windows and its Views windows.
 
-use std::collections::{BTreeSet, HashSet};
+use std::borrow::Cow;
+use std::collections::{BTreeSet, HashMap, HashSet};
 
 use clerse_protocol::{
-    AwayTile, CanvasLayout, NodeId, SectionLayout, SectionTile, SectionWas, SplitDir, TileSide,
-    TileTree, TileWidth, ViewId, ViewsWindowId,
+    AwayTile, Call, CanvasLayout, NodeId, SectionLayout, SectionTile, SectionWas, SplitDir,
+    TileSide, TileTree, TileWidth, ViewId, ViewsWindowId,
 };
 
 use crate::canvas::layout;
-use crate::canvas::paint::intersects;
 use crate::canvas::relax::{self, ChatSection, Mover};
-use crate::canvas::scene::{Rect, SectionId, WinId};
+use crate::canvas::scene::{Rect, SectionId, WinId, intersects};
 use crate::canvas::split_tree::{
     self, Area, Edge, Giving, Mins, beside, cut, lay, min_h, min_w, move_gutter, own_w, push,
     recall, remove, share_widths, split,
 };
 use crate::canvas::views_window;
 use crate::derive::NO_CHAT;
+use crate::state::Model;
 use crate::viewer::panel::{self, CardLayout, CardTree};
 
 pub const GAP: f64 = 14.;
@@ -793,6 +794,78 @@ pub fn pushed(
             Some(s)
         })
         .collect()
+}
+
+pub fn arrange(
+    model: &mut Model,
+    sections: &[Drawn],
+    was: &SectionLayout,
+    changed: SectionLayout,
+    mover: Mover,
+    label: &str,
+) -> Vec<Call> {
+    let (drawn, new) = moves(sections, std::slice::from_ref(was), vec![changed], mover);
+    model.arrange(&drawn, &new, Some(label))
+}
+
+pub fn moves(
+    sections: &[Drawn],
+    was: &[SectionLayout],
+    changed: Vec<SectionLayout>,
+    mover: Mover,
+) -> (Vec<SectionLayout>, Vec<SectionLayout>) {
+    let mut new = pushed(sections, &changed, Some(mover));
+    for c in changed {
+        if new.iter().all(|n| n.root != c.root) {
+            new.push(c);
+        }
+    }
+    let before = |s: &SectionLayout| was.iter().find(|w| w.root == s.root).unwrap_or(s).clone();
+    let drawn = sections.iter().map(|s| before(&s.layout)).collect();
+    (drawn, new)
+}
+
+#[derive(Clone, Copy, Debug, PartialEq)]
+pub struct Shift {
+    pub(crate) home: f64,
+    pub(crate) by: f32,
+}
+
+impl Shift {
+    pub fn by(self) -> f32 {
+        self.by
+    }
+}
+
+#[derive(Clone, Debug, Default, PartialEq)]
+pub struct Slid(pub(crate) HashMap<NodeId, Shift>);
+
+impl Slid {
+    pub(crate) fn own(&self, s: &SectionLayout) -> Option<Shift> {
+        self.0.get(&s.root).filter(|to| to.home == s.x).copied()
+    }
+
+    pub fn by(&self, s: &SectionLayout) -> f32 {
+        self.own(s).map_or(0., Shift::by)
+    }
+
+    pub fn drawn<'a>(&self, d: &'a Drawn) -> Cow<'a, Drawn> {
+        let by = self.by(&d.layout);
+        if by == 0. {
+            return Cow::Borrowed(d);
+        }
+        let mut aside = d.clone();
+        aside.layout.x += f64::from(by);
+        Cow::Owned(aside)
+    }
+
+    pub fn take(&mut self, root: NodeId) -> Option<Shift> {
+        self.0.remove(&root)
+    }
+
+    pub fn put_back(&mut self, root: NodeId, to: Shift) {
+        self.0.insert(root, to);
+    }
 }
 
 pub fn store(layout: &CanvasLayout, new: &[SectionLayout]) -> CanvasLayout {

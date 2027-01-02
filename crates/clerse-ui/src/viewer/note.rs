@@ -26,7 +26,7 @@ pub fn note_name_after(item: &ViewItem, text: &str) -> String {
         note_name(""),
         note_name(was),
         super::note_title(was),
-        crate::btw::pinned_name(was),
+        crate::btw::words::pinned_name(was),
     ];
     if made.contains(&item.title) {
         note_name(text)

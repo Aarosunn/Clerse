@@ -63,7 +63,7 @@ pub(super) fn canvas_push(drop_delta: Option<(f32, f32)>) -> Scene {
         };
         let was = &s.layout;
         let _ =
-            crate::canvas::drag::arrange(&mut m, &d.sections, was, moved, mover, "move section");
+            crate::canvas::section::arrange(&mut m, &d.sections, was, moved, mover, "move section");
     }
     drawn(&m, &ui)
 }

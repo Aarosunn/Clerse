@@ -4,6 +4,7 @@ use clerse_protocol::keeper::{Call, Env, Event, HeldShell, Hello, Open, PROTOCOL
 use clerse_protocol::{
     ErrorCode, Outcome, RpcError, ShellEnded, ShellName, TerminalBytes, TerminalShown, encode,
 };
+use rustix::event::{PollFd, PollFlags, Timespec, poll};
 use rustix::io::{FdFlags, fcntl_setfd};
 use rustix::process::{Pid, Signal, kill_process};
 use serde_json::Value;
@@ -29,6 +30,7 @@ const COLS: u16 = 80;
 const ROWS: u16 = 24;
 const STARTUP: &str = "PS1='<prompt>'\nset +o emacs +o vi\nstty -echo\n";
 const ASKS: &str = "CLERSE_TEST_ASKS_THE_KEEPER";
+const HOLDS: &str = "CLERSE_TEST_HOLDS_THE_LOCK";
 
 fn short_folder() -> TempDir {
     let mut folder = tempfile::Builder::new();
@@ -46,6 +48,7 @@ struct Stat {
     state: String,
     parent: i32,
     session: i32,
+    in_front: i32,
 }
 
 fn stat(pid: i32) -> Option<Stat> {
@@ -57,6 +60,7 @@ fn stat(pid: i32) -> Option<Stat> {
         state: fields[0].into(),
         parent: fields[1].parse().unwrap(),
         session: fields[3].parse().unwrap(),
+        in_front: fields[5].parse().unwrap(),
     })
 }
 
@@ -83,6 +87,10 @@ fn wait_until(what: &str, is_so: impl Fn() -> bool) {
     }
 }
 
+fn send(pid: i32, signal: Signal) {
+    kill_process(Pid::from_raw(pid).unwrap(), signal).unwrap();
+}
+
 fn kill(pid: i32) {
     if let Some(pid) = Pid::from_raw(pid) {
         let _ = kill_process(pid, Signal::KILL);
@@ -102,22 +110,30 @@ impl Data {
 
     fn held() -> Self {
         let mut data = Self::without_a_holder();
-        data.hold(std::process::id());
+        data.hold();
         data
     }
 
-    fn hold(&mut self, number: u32) {
+    fn open_lock(&self) -> File {
         let lock = self.file("canvas.db.lock");
         let lock = File::options().create(true).append(true).open(lock);
-        let lock = self.lock.insert(lock.unwrap());
+        lock.unwrap()
+    }
+
+    fn hold(&mut self) {
+        let lock = self.open_lock();
+        let lock = self.lock.insert(lock);
         lock.try_lock().unwrap();
-        self.name_holder(number);
+        self.name_holder(std::process::id());
+    }
+
+    fn lets_go(&mut self) {
+        self.lock.take().unwrap().unlock().unwrap();
     }
 
     fn name_holder(&self, number: u32) {
-        let mut lock = self.lock.as_ref().unwrap();
-        lock.set_len(0).unwrap();
-        write!(lock, r#"{{"pid":{number},"socket":"/nowhere"}}"#).unwrap();
+        let note = format!(r#"{{"pid":{number},"socket":"/nowhere"}}"#);
+        std::fs::write(self.file("canvas.db.lock"), note).unwrap();
     }
 
     fn file(&self, name: &str) -> PathBuf {
@@ -494,7 +510,7 @@ fn with_a_keeper_that_hangs() -> (Data, i32, Child) {
     let data = Data::held();
     data.starts();
     let keeper = data.keeper();
-    kill_process(Pid::from_raw(keeper).unwrap(), Signal::STOP).unwrap();
+    send(keeper, Signal::STOP);
     wait_until("its stop", || stat(keeper).unwrap().state == "T");
     let start = data.command().stderr(Stdio::piped()).spawn().unwrap();
     wait_until("its question", || connections_to(&data.socket()) == 1);
@@ -515,21 +531,77 @@ fn a_start_gives_up_on_a_keeper_that_hangs_and_leaves_it_alone() {
     let (data, keeper, start) = with_a_keeper_that_hangs();
     refuses(&start.wait_with_output().unwrap(), "does not answer");
     assert_eq!(data.keeper(), keeper);
-    kill_process(Pid::from_raw(keeper).unwrap(), Signal::CONT).unwrap();
+    send(keeper, Signal::CONT);
     data.connects().says_hello();
+}
+
+fn with_descriptors(most: usize) -> Data {
+    let data = Data::held();
+    let limited = format!("ulimit -n {most}; exec \"$0\" \"$1\"");
+    let mut start = Command::new("/bin/sh");
+    start
+        .args(["-c", &limited, PROGRAM])
+        .arg(data.folder.path());
+    succeeds(&start.output().unwrap());
+    data
+}
+
+#[test]
+fn one_freed_descriptor_is_enough_for_the_next_connection() {
+    const DESCRIPTORS: usize = 24;
+    let data = with_descriptors(DESCRIPTORS);
+    let mut first = data.connects();
+    let greets = |_| {
+        let mut daemon = data.connects();
+        let hello = daemon.sends(Call::Hello {});
+        (daemon, hello)
+    };
+    let mut others: VecDeque<_> = (0..2 * DESCRIPTORS).map(greets).collect();
+    for _ in 0..10 {
+        first.says_hello();
+    }
+    let was_answered = |daemon: &Daemon| {
+        let mut ready = [PollFd::new(daemon.stream.get_ref(), PollFlags::IN)];
+        poll(&mut ready, Some(&Timespec::default())).unwrap() == 1
+    };
+    let mut inside = VecDeque::new();
+    while was_answered(&others[0].0) {
+        inside.extend(others.pop_front());
+    }
+    assert!(!inside.is_empty() && others.len() > DESCRIPTORS);
+    while let Some((mut next, hello)) = others.pop_front() {
+        inside.pop_front();
+        next.answer(hello).unwrap();
+        inside.push_back((next, hello));
+    }
+}
+
+#[test]
+fn a_reader_that_hangs_keeps_no_closed_shell() {
+    let data = with_descriptors(40);
+    let mut daemon = data.connects();
+    daemon.opens(data.runs_script(1, "head -c 1000000 /dev/zero; echo over; read line"));
+    let mut reader = Reader::of(1);
+    reader.until(&mut daemon, "over");
+    let mut hangs = data.connects();
+    for _ in 0..4 {
+        hangs.sends(Daemon::read(&name(1), 0, false));
+    }
+    for number in 2..30 {
+        daemon.opens(data.runs_script(number, "echo started; read line"));
+        Reader::of(number).until(&mut daemon, "started");
+        hangs.sends(Daemon::read(&name(number), 0, false));
+        daemon.closes(&name(number), true).unwrap();
+    }
+    let last = hangs.sends(Call::Hello {});
+    hangs.answer(last).unwrap();
 }
 
 #[test]
 fn with_no_descriptor_left_a_connection_waits_until_another_ends() {
     const DESCRIPTORS: usize = 24;
     const AT_ONCE: usize = 8;
-    let data = Data::held();
-    let limited = format!("ulimit -n {DESCRIPTORS}; exec \"$0\" \"$1\"");
-    let mut start = Command::new("/bin/sh");
-    start
-        .args(["-c", &limited, PROGRAM])
-        .arg(data.folder.path());
-    succeeds(&start.output().unwrap());
+    let data = with_descriptors(DESCRIPTORS);
     let mut waiting = VecDeque::new();
     for _ in 0..2 * DESCRIPTORS {
         let mut daemon = data.connects();
@@ -553,13 +625,15 @@ fn only_the_holder_of_the_data_folder_can_start_it() {
     refuses(&data.command().output().unwrap(), only);
     std::fs::write(data.file("canvas.db.lock"), "").unwrap();
     refuses(&data.command().output().unwrap(), only);
-    data.hold(0);
-    for other in [0, 1, std::process::id() + 1] {
-        data.name_holder(other);
+    let other = Other::holds(&data);
+    for number in [other.0.id(), std::process::id(), 1, 0] {
+        data.name_holder(number);
         refuses(&data.command().output().unwrap(), only);
     }
+    other.ends();
+    refuses(&data.command().output().unwrap(), only);
     assert!(!data.socket().exists());
-    data.name_holder(std::process::id());
+    data.hold();
     data.starts();
 }
 
@@ -591,28 +665,93 @@ fn is_refused(mut connection: Daemon) {
 fn nobody_comes_in_while_the_lock_of_the_data_folder_is_free() {
     let (mut data, mut daemon) = started();
     daemon.says_hello();
-    data.lock.take().unwrap().unlock().unwrap();
+    data.lets_go();
     is_refused(data.connects());
     daemon.says_hello();
-    data.hold(std::process::id());
+    data.hold();
     data.connects().says_hello();
+}
+
+struct Other(Child);
+
+impl Other {
+    fn holds(data: &Data) -> Self {
+        let mut child = Command::new(std::env::current_exe().unwrap())
+            .args([
+                "--exact",
+                "nobody_comes_in_while_another_process_holds_the_data_folder",
+            ])
+            .arg("--nocapture")
+            .env(HOLDS, data.file("canvas.db.lock"))
+            .stdin(Stdio::piped())
+            .stdout(Stdio::piped())
+            .spawn()
+            .unwrap();
+        let mut said = BufReader::new(child.stdout.as_mut().unwrap()).lines();
+        assert!(said.any(|line| line.unwrap().contains("it holds the lock")));
+        Self(child)
+    }
+
+    fn ends(mut self) {
+        drop(self.0.stdin.take());
+        self.0.wait().unwrap();
+    }
 }
 
 #[test]
 fn nobody_comes_in_while_another_process_holds_the_data_folder() {
-    let (data, _daemon) = started();
-    let other = Command::new("/bin/sh")
-        .args(["-c", "read line"])
-        .stdin(Stdio::piped())
-        .stdout(data.lock.as_ref().unwrap().try_clone().unwrap())
-        .spawn()
-        .unwrap();
-    for number in [other.id(), 0] {
-        data.name_holder(number);
+    if let Some(path) = std::env::var_os(HOLDS) {
+        let lock = File::options().append(true).open(path).unwrap();
+        lock.lock().unwrap();
+        println!("it holds the lock");
+        std::io::stdin().read_to_end(&mut vec![]).unwrap();
+        return;
+    }
+    let (mut data, mut daemon) = started();
+    daemon.says_hello();
+    data.lets_go();
+    let other = Other::holds(&data);
+    for left_by_a_former_one in [std::process::id(), other.0.id(), 0] {
+        data.name_holder(left_by_a_former_one);
         is_refused(data.connects());
     }
-    assert!(other.wait_with_output().unwrap().status.code().is_some());
+    other.ends();
+    data.hold();
+    data.connects().says_hello();
+}
+
+#[test]
+fn the_holder_comes_in_whatever_its_lock_file_says() {
+    let (data, _daemon) = started();
+    for number in [0, 1, std::process::id()] {
+        data.name_holder(number);
+        data.connects().says_hello();
+    }
+    std::fs::write(data.file("canvas.db.lock"), "no number").unwrap();
+    data.connects().says_hello();
+}
+
+#[test]
+fn a_process_that_still_waits_for_the_data_folder_is_refused() {
+    let (mut data, mut daemon) = started();
+    daemon.says_hello();
+    data.lets_go();
+    let other = Other::holds(&data);
     data.name_holder(std::process::id());
+    let lock = data.open_lock();
+    let waits = std::thread::spawn(move || {
+        lock.lock().unwrap();
+        lock
+    });
+    let us = std::process::id().to_string();
+    wait_until("its place in the queue", || {
+        let locks = std::fs::read_to_string("/proc/locks").unwrap();
+        let mut waiting = locks.lines().filter(|line| line.contains("->"));
+        waiting.any(|line| line.split_whitespace().any(|word| word == us))
+    });
+    is_refused(data.connects());
+    other.ends();
+    data.lock = Some(waits.join().unwrap());
     data.connects().says_hello();
 }
 
@@ -810,6 +949,71 @@ fn closing_asks_first_while_something_runs() {
 }
 
 #[test]
+fn after_a_silent_end_list_says_not_busy_and_close_closes() {
+    let (data, mut daemon) = started();
+    let startup = data.home.path().join("startup");
+    std::fs::write(startup, STARTUP.replace(PROMPT, "")).unwrap();
+    let pipe = data.home.path().join("go");
+    let made = Command::new("mkfifo").arg(&pipe).status().unwrap();
+    assert!(made.success());
+    let shell = daemon.opens(data.open(1)).shell;
+    daemon.types(&shell, "echo ready\n");
+    Reader::of(1).until(&mut daemon, "ready\r\n");
+    let keeper = data.keeper();
+    let mut children = all_processes().into_iter().filter_map(stat);
+    let sh = children.find(|process| process.parent == keeper);
+    let sh = sh.unwrap().pid;
+    let ends_silently = |daemon: &mut Daemon| {
+        daemon.types(&shell, "cat go >/dev/null\n");
+        daemon.until_changed(|held| held.busy);
+        assert_ne!(stat(sh).unwrap().in_front, sh);
+        std::fs::write(&pipe, "").unwrap();
+        wait_until("the shell in front", || stat(sh).unwrap().in_front == sh);
+    };
+    let mut other = data.connects();
+    other.says_hello();
+    ends_silently(&mut daemon);
+    assert!(!daemon.list()[0].busy);
+    other.until_changed(|held| !held.busy);
+    ends_silently(&mut daemon);
+    daemon.closes(&shell, false).unwrap();
+    assert_eq!(daemon.list(), []);
+}
+
+#[test]
+fn what_was_printed_before_a_new_size_keeps_the_old_one() {
+    const PRINTED: usize = 8_000;
+    let (data, mut daemon) = started();
+    let home = data.home.path();
+    let pipe = home.join("go");
+    let made = Command::new("mkfifo").arg(&pipe).status().unwrap();
+    assert!(made.success());
+    let script =
+        format!("echo started; read go <go; head -c {PRINTED} /dev/zero; : >done; read go");
+    let shell = daemon.opens(data.runs_script(1, &script)).shell;
+    let mut reader = Reader::of(1);
+    reader.until(&mut daemon, "started\r\n");
+    let keeper = data.keeper();
+    send(keeper, Signal::STOP);
+    wait_until("its stop", || stat(keeper).unwrap().state == "T");
+    std::fs::write(&pipe, "\n").unwrap();
+    wait_until("all that is printed", || home.join("done").exists());
+    let resized = daemon.sends(Call::Resize {
+        shell: shell.clone(),
+        cols: 100,
+        rows: 30,
+    });
+    send(keeper, Signal::CONT);
+    daemon.answer(resized).unwrap();
+    let shown = daemon.reads(&shell, reader.at, false);
+    let sizes = shown
+        .pieces
+        .iter()
+        .map(|piece| (piece.cols, piece.data.0.len()));
+    assert!(sizes.eq([(COLS, PRINTED)]));
+}
+
+#[test]
 fn a_shell_at_its_prompt_closes_at_once() {
     let (_data, mut daemon, reader) = with_a_shell();
     daemon.closes(&reader.shell, false).unwrap();
@@ -823,8 +1027,13 @@ fn a_read_that_waits_ends_with_its_shell() {
     let waits = other.sends(Daemon::read(&reader.shell, reader.at, true));
     other.says_hello();
     daemon.closes(&reader.shell, true).unwrap();
-    let shown: TerminalShown = serde_json::from_value(other.answer(waits).unwrap()).unwrap();
-    assert!(shown.ended.is_some() || shown.end > reader.at);
+    match other.answer(waits) {
+        Ok(shown) => {
+            let shown: TerminalShown = serde_json::from_value(shown).unwrap();
+            assert!(shown.ended.is_some() || shown.end > reader.at);
+        }
+        Err(gone) => assert_eq!(gone.code, ErrorCode::NotFound),
+    }
 }
 
 #[test]

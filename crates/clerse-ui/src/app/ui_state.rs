@@ -14,6 +14,10 @@ use crate::state::Answered;
 /// The first Claude version whose cache outlives a change of the effort.
 const EFFORT_KEEPS_CACHE_FROM: (u8, u8) = (5, 1);
 
+pub const CACHE_RESET_CUE: &str = "Next message re-reads the chat (cache reset)";
+pub const BYPASS_OFF_CUE: &str = "Bypass off here: pick it again if you want it";
+pub const NO_BYPASS_CUE: &str = "Bypass off: this account has none";
+
 pub const ATTACH: [(&str, &str); 4] = [
     ("Upload a file", "any folder"),
     ("Add an image", "or paste one"),
@@ -314,11 +318,11 @@ impl Controls {
     fn cue(&self, win: WinId, own: &Own) -> Option<String> {
         let bypass = self.bypass_off.contains(&win).then(|| {
             match crate::chat::mode::Modes::of(&self.accounts, self.now(win, own).account).bypass {
-                true => crate::chat::BYPASS_OFF_CUE,
-                false => crate::chat::NO_BYPASS_CUE,
+                true => BYPASS_OFF_CUE,
+                false => NO_BYPASS_CUE,
             }
         });
-        let reset = (self.cache_reset.contains(&win)).then_some(crate::chat::CACHE_RESET_CUE);
+        let reset = (self.cache_reset.contains(&win)).then_some(CACHE_RESET_CUE);
         let cues: Vec<&str> = bypass.into_iter().chain(reset).collect();
         (!cues.is_empty()).then(|| cues.join(" \u{b7} "))
     }

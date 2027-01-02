@@ -157,6 +157,17 @@ impl Shell {
         Ok(())
     }
 
+    pub fn printed_and_unread(&self) -> Vec<u8> {
+        let mut printed = vec![];
+        while printed.len() < LINUX_HOLDS_UNREAD_AT_MOST {
+            match read(self.0.main.get_ref(), READ_BYTES) {
+                Ok(bytes) if !bytes.is_empty() => printed.extend(bytes),
+                _ => break,
+            }
+        }
+        printed
+    }
+
     pub fn resize(&self, size: Size) -> io::Result<()> {
         pty::resize(self.0.main.get_ref(), size)
     }
