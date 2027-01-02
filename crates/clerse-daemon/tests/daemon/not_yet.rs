@@ -149,3 +149,18 @@ async fn a_stop_that_may_only_be_looked_up_is_refused_and_the_reply_runs_on() {
     let ended = |e: &Event| matches!(e, Event::Result { node_id, .. } if *node_id == asked.node_id);
     c.wait_event(ended).await;
 }
+
+#[tokio::test]
+async fn a_client_that_says_who_it_is_gets_in_and_an_answer_without_new_fields() {
+    let env = Env::new("allow").await;
+    let mut c = env.stranger().await;
+    let wrong = json!({"key": env.key(), "client": "me"});
+    let refused = c.try_ask("daemon.version", wrong).await.unwrap_err();
+    assert_eq!(refused.0, "bad_request", "{}", refused.1);
+    let who = json!({"key": env.key(), "client": UPLOAD, "lean": true});
+    let version = c.ask("daemon.version", who).await;
+    for new in ["can", "machine", "at", "now", "lean", "locked"] {
+        assert_eq!(version.get(new), None, "{version}");
+    }
+    c.ask("project.list", json!({})).await;
+}
