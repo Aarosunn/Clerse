@@ -33,6 +33,39 @@ These variables only reach a daemon that the window starts. If one is already ru
 
 `dev/scripts/real/` runs the real CLI and spends quota. Read [`CLAUDE.md`](../CLAUDE.md) (Hard rules) first.
 
+## Packages from outside
+
+GitHub runs `dev/scripts/ci/new-packages.py` for each job, as the part `packages`. It compares the job with the `dock` it was merged into. At home it is `just packages`, which needs the network and [`cargo-deny`](https://github.com/EmbarkStudios/cargo-deny), in the version that `dev/scripts/ci/tools.sh` names.
+
+| What | A job that brings it | Was there before |
+|---|---|---|
+| a known fault, or a version taken back | stops | only told; before a release (`ci/ready-*`) it stops, unless `deny.toml` names it with its reason |
+| a package nobody maintains | told | told, unless `deny.toml` names it |
+| a source other than crates.io, a licence not in `deny.toml` | stops | stops |
+| a version less than 14 days old | stops | |
+| a new package in a core crate | stops without the owner's yes | |
+| a new package in another crate | stops without a line that says why | |
+
+So a fault that becomes known today turns no job red that has nothing to do with it. If the advisories, crates.io or the base cannot be reached, the check fails after three tries.
+
+- **A new package** is one that a crate newly names in its `Cargo.toml`, also when `Cargo.lock` has it already. What a package brings along needs no yes and no line, but the rest of the table counts for it.
+- **Core** is every crate but those in `NOT_CORE` in the script: the crates for formulas, Gen UI and terminals, and two for development (see [SPRIGS.md](spec/SPRIGS.md)). A new crate is core until the owner puts it there. The copies in `crates/vendor/` are not core.
+- **The line that says why** goes in the `Cargo.toml` of the crate:
+
+  ```toml
+  [package.metadata.why]
+  some-package = "reads the pictures"
+  ```
+- **A fix of a fault may be younger than 14 days.** The top `Cargo.toml` names the fault and the reason. It counts only if this job really removes a version with that fault; a package that the fix needs gets a line of its own with the same fault:
+
+  ```toml
+  [workspace.metadata.young]
+  "some-package@1.2.3" = "RUSTSEC-2027-0001: a message could stop the app"
+  ```
+- **The owner's yes** is a line in `YES` in the script. No job may change that file without him, so nobody gives the yes to himself. It also lets through a young version or one with a known fault.
+
+Each exception that is used is told in the run. Not covered: what `dev/scripts/test/gpui.sh` adds for gpui's own tests, for cargo picks those versions anew.
+
 ## Which Linux systems
 
 A program starts only where glibc is at least as new as the one it needs, and where its libraries are. The oldest system we aim at is Ubuntu 22.04, with glibc 2.35. After a release build:
