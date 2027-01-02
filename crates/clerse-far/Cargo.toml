@@ -10,6 +10,7 @@ workspace = true
 
 [target.'cfg(target_os = "linux")'.dependencies]
 fastrand = "2"
+rustix = { version = "1", features = ["net"] }
 tempfile.workspace = true
 
 [dev-dependencies]

@@ -194,6 +194,21 @@ fn a_counted_cut_ends_when_the_receiver_never_closes() {
 }
 
 #[test]
+fn a_cut_ends_both_sides_while_they_send() {
+    let line = Line::to(far_that_sends_on().0);
+    for _ in 0..50 {
+        let mut stream = connect(&line);
+        let sender = sends_on(&stream);
+        stream.read_exact(&mut [0]).unwrap();
+        sender.sent_much.recv().unwrap();
+        line.cut();
+        let end = sender.ends.join().unwrap();
+        let cut = [ErrorKind::BrokenPipe, ErrorKind::ConnectionReset];
+        assert!(cut.contains(&end), "{end}");
+    }
+}
+
+#[test]
 fn a_line_ends_while_a_counted_cut_still_delivers() {
     let (far, came) = far_that_sends_on();
     let line = Line::to(far);
