@@ -121,30 +121,94 @@ fn a_chat_out_of_view_is_not_drawn_but_its_box_takes_the_letters(cx: &mut TestAp
     assert_eq!(in_the_box(&wb, cx), (Some(1), "abcdef".into()));
 }
 
-#[gpui::test]
-fn a_long_draft_comes_back_into_view_with_its_caret(cx: &mut TestAppContext) {
+fn caret_and_field(
+    wb: &Entity<Workbench>,
+    cx: &mut VisualTestContext,
+) -> (gpui::Bounds<Pixels>, gpui::Bounds<Pixels>) {
     use gpui::EntityInputHandler;
-    let (wb, cx) = five(cx, LARGE);
-    goes_to(cx, 1);
+    draw(cx);
     let input = wb.read_with(cx, |t, _| t.input.clone());
+    input.update_in(cx, |i, w, cx| {
+        let at = i.caret()..i.caret();
+        let caret = i.bounds_for_range(at, Default::default(), w, cx);
+        (caret.expect("drawn"), i.bounds)
+    })
+}
+
+fn out_of_view(wb: &Entity<Workbench>, cx: &mut VisualTestContext) {
+    wb.update(cx, |t, cx| t.pan_by(-20000., 0., cx));
+    draw(cx);
+}
+
+fn a_long_draft(wb: &Entity<Workbench>, cx: &mut VisualTestContext, caret: fn(usize) -> usize) {
     let lines = (1..=30).map(|n| format!("line {n}")).collect::<Vec<_>>();
     let text = lines.join("\n");
-    for (zoom, caret) in [(0.5, text.len() / 2), (1.6, text.len())] {
-        input.update(cx, |i, _| i.fill_at(text.clone(), caret));
+    let at = caret(text.len());
+    let input = wb.read_with(cx, |t, _| t.input.clone());
+    input.update(cx, |i, _| i.fill_at(text, at));
+}
+
+#[gpui::test]
+fn a_long_draft_comes_back_into_view_with_its_caret(cx: &mut TestAppContext) {
+    let (wb, cx) = five(cx, LARGE);
+    goes_to(cx, 1);
+    let carets: [(f32, fn(usize) -> usize); 2] = [(0.5, |end| end / 2), (1.6, |end| end)];
+    for (zoom, at) in carets {
+        a_long_draft(&wb, cx, at);
         look_at(&wb, cx, 1, zoom);
-        wb.update(cx, |t, cx| t.pan_by(-20000., 0., cx));
-        draw(cx);
+        out_of_view(&wb, cx);
         cx.simulate_input("ab");
         look_at(&wb, cx, 1, zoom);
-        draw(cx);
-        let (caret, field) = input.update_in(cx, |i, w, cx| {
-            let at = i.caret()..i.caret();
-            let caret = i.bounds_for_range(at, Default::default(), w, cx);
-            (caret.expect("drawn"), i.bounds)
-        });
+        let (caret, field) = caret_and_field(&wb, cx);
         assert!(
             field.top() - px(1.) <= caret.top() && caret.bottom() <= field.bottom() + px(1.),
             "{zoom}: {caret:?} in {field:?}"
         );
     }
+}
+
+#[gpui::test]
+fn a_long_draft_scrolled_up_comes_back_into_view_as_it_was(cx: &mut TestAppContext) {
+    let (wb, cx) = five(cx, LARGE);
+    goes_to(cx, 1);
+    for (zoom, down) in [(0.5, 0.), (0.9, 0.), (1.6, 400.)] {
+        let look_at_the_box = |cx: &mut VisualTestContext| {
+            look_at(&wb, cx, 1, zoom);
+            wb.update(cx, |t, cx| t.pan_by(0., -down, cx));
+            draw(cx);
+        };
+        a_long_draft(&wb, cx, |end| end);
+        look_at_the_box(cx);
+        let over = cx.debug_bounds("note-field").expect("in view").center();
+        cx.simulate_mouse_move(over, None, Modifiers::default());
+        cx.simulate_event(gpui::ScrollWheelEvent {
+            position: over,
+            delta: gpui::ScrollDelta::Pixels(point(px(0.), px(200. * zoom))),
+            ..Default::default()
+        });
+        let below = |cx: &mut VisualTestContext| {
+            let (caret, field) = caret_and_field(&wb, cx);
+            f32::from(caret.top() - field.bottom())
+        };
+        let read = below(cx);
+        assert!(read > 0., "{zoom}: scrolled up");
+        out_of_view(&wb, cx);
+        look_at_the_box(cx);
+        let now = below(cx);
+        assert!((now - read).abs() < 0.01, "{zoom}: {read} {now}");
+    }
+}
+
+#[gpui::test]
+fn no_button_of_a_box_out_of_view_stands_at_the_edge(cx: &mut TestAppContext) {
+    let (wb, cx) = five(cx, LARGE);
+    goes_to(cx, 1);
+    let input = wb.read_with(cx, |t, _| t.input.clone());
+    input.update(cx, |i, _| i.fill("a few plain words ".repeat(60)));
+    look_at(&wb, cx, 1, 0.9);
+    cx.simulate_keystrokes("ctrl-a");
+    draw(cx);
+    assert!(cx.debug_bounds("switch-math").is_some(), "in view");
+    out_of_view(&wb, cx);
+    assert_eq!(cx.debug_bounds("switch-math"), None);
 }
