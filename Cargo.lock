@@ -988,6 +988,7 @@ name = "clerse-model"
 version = "0.2.3"
 dependencies = [
  "base64 0.22.1",
+ "clerse-far",
  "clerse-genui",
  "clerse-math",
  "clerse-protocol",
@@ -1027,6 +1028,7 @@ dependencies = [
 name = "clerse-shells"
 version = "0.2.3"
 dependencies = [
+ "clerse-daemon",
  "clerse-protocol",
  "clerse-term",
  "libc",

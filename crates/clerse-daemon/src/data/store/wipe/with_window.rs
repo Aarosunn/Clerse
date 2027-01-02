@@ -4,7 +4,7 @@ use super::super::settings::set_setting_on;
 use super::super::views::cards_showing;
 use super::super::{DbResult, Store, done_on, is_hidden_db, to_json};
 use super::{CUT_FROM, Leaves, Moved, Wipe, is_erased, remove_heir};
-use clerse_protocol::{CanvasLayout, NodeId, ProjectId};
+use clerse_protocol::{CanvasLayout, Card, NodeId, ProjectId, TerminalId};
 use rusqlite::{Connection, OptionalExtension};
 use serde_json::json;
 use std::collections::HashSet;
@@ -24,6 +24,9 @@ pub(in crate::data::store) const WIPED_WITH_WINDOW: &str = "SELECT w.chat_id
 const HAS_A_CARD: &str = "SELECT EXISTS (SELECT 1 FROM views
     WHERE node_id IN (SELECT value FROM json_each(?1))
        OR linked_id IN (SELECT value FROM json_each(?1)))";
+
+const ONE_IS_OPEN: &str = "SELECT EXISTS (SELECT 1 FROM terminals
+    WHERE closed_at IS NULL AND id IN (SELECT value FROM json_each(?1)))";
 
 pub(in crate::data::store) fn leaves_on(db: &Connection, heir: NodeId) -> DbResult<Leaves> {
     let marked = "SELECT 1 FROM settings WHERE scope = 'window:' || ?1 AND key = ?2";
@@ -58,7 +61,20 @@ pub(super) fn needs_an_heir(
     if db.prepare_cached(CUT_FROM)?.exists([chat])? {
         return Ok(true);
     }
-    db.query_row(HAS_A_CARD, [to_json(&window)], |r| r.get(0))
+    let has_a_view: bool = db.query_row(HAS_A_CARD, [to_json(&window)], |r| r.get(0))?;
+    Ok(has_a_view || has_an_open_terminal(db, chat)?)
+}
+
+fn has_an_open_terminal(db: &Connection, chat: NodeId) -> DbResult<bool> {
+    let sections = layouts(db)?.into_iter().flat_map(|(_, l)| l.sections);
+    let windows = sections.filter(|s| s.root == chat).flat_map(|s| s.windows);
+    let terminal = |card| match card {
+        Card::Terminal { terminal } => Some(terminal),
+        Card::View(_) => None,
+    };
+    let terminals = windows.flat_map(|w| w.cards).filter_map(terminal);
+    let terminals: Vec<TerminalId> = terminals.collect();
+    db.query_row(ONE_IS_OPEN, [to_json(&terminals)], |r| r.get(0))
 }
 
 pub(super) fn close_on(db: &Connection, wipe: Wipe) -> DbResult<Moved> {

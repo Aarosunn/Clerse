@@ -1,5 +1,5 @@
 use super::*;
-use clerse_protocol::keeper::{Env, Open};
+use clerse_protocol::keeper::{Env, HeldShell, Open};
 use clerse_protocol::{ShellName, TerminalBytes, TerminalShown};
 use std::io::Write;
 use std::os::unix::fs::PermissionsExt;
@@ -62,8 +62,8 @@ async fn the_real_keeper_starts_opens_shows_and_ends() {
     let _holds_the_data = claimed.await.unwrap();
     let start = that_ends_soon_when_empty(&program, dir.path());
     let keeper = Arc::new(Keeper::new(data.clone(), Some(start)));
-    let (hears, mut news) = mpsc::unbounded_channel();
-    let (line, serves) = Line::to(keeper.clone(), Hears::All(hears));
+    let news = Arc::new(Notify::new());
+    let (line, serves) = Line::to(keeper.clone(), Hears::All(news.clone()));
     tokio::spawn(serves);
 
     let none = line.asks(Call::List {}, WAIT).await;
@@ -113,18 +113,17 @@ async fn the_real_keeper_starts_opens_shows_and_ends() {
         shell,
         anyway: true,
     };
-    while news.try_recv().is_ok() {}
     line.asks(close, WAIT).await.map(drop).unwrap();
-    let ended = async { while !matches!(news.recv().await, Some(News::Ended) | None) {} };
-    timeout(WAIT, ended).await.expect("the keeper ends");
     let none_lives = async {
         loop {
             match line.asks(Call::List {}, WAIT).await {
+                Ok(_) => news.notified().await,
                 Err(Fail::NoKeeper) => return,
                 Err(Fail::NotAsked | Fail::NotAnswered | Fail::NotReached) => {}
                 other => panic!("{:?}", other.err()),
             }
         }
     };
-    timeout(WAIT, none_lives).await.expect("its lock is free");
+    let heard = timeout(WAIT, none_lives).await;
+    heard.expect("it ends, that is heard, and its lock is free");
 }

@@ -1,4 +1,5 @@
 use clerse_ui::app::Workbench;
+use clerse_ui::app::machines::{self, Machine};
 use clerse_ui::args::{self, Asked};
 use gpui::{
     App, AppContext, Bounds, Context, Task, TitlebarOptions, Window, WindowBounds, WindowHandle,
@@ -74,6 +75,21 @@ fn say(text: &str) {
     let _ = std::io::stdout().write_all(text.as_bytes());
 }
 
+fn far(args: &args::Args) -> Result<Option<Machine>, String> {
+    let Some(name) = std::env::var_os("CLERSE_MACHINE").filter(|name| !name.is_empty()) else {
+        return Ok(None);
+    };
+    if args.fixture.is_some() || args.replay.is_some() {
+        return Ok(None);
+    }
+    if let Some(folder) = &args.folder {
+        return Err(format!(
+            "CLERSE_MACHINE is set, and {folder:?} is a folder here: leave one out"
+        ));
+    }
+    machines::named(&machines::path(), &name.to_string_lossy()).map(Some)
+}
+
 fn main() {
     clerse_ui::app::stats::mark_process_start();
     let args = match args::parse(std::env::args_os().skip(1)) {
@@ -86,6 +102,14 @@ fn main() {
     let start = match args.start(std::env::current_dir(), home.as_deref()) {
         Ok(start) => start,
         Err(why) => wrong(&why),
+    };
+    let far = match far(&args) {
+        Ok(far) => far,
+        Err(why) => wrong(&why),
+    };
+    let start = match &far {
+        Some(_) => args::Start::Home,
+        None => start,
     };
     clerse_ui::app::gpu::narrow_drivers();
     clerse_ui::app::ui_map::from_env();
@@ -227,7 +251,7 @@ fn main() {
                     let opened = cx.open_window(options, move |window, cx| {
                         // gpui leaves out the title of `TitlebarOptions` on Wayland.
                         window.set_window_title("Clerse");
-                        cx.new(|cx| clerse_ui::app::Workbench::live(start, window, cx))
+                        cx.new(|cx| clerse_ui::app::Workbench::live(start, far, window, cx))
                     });
                     or_quit(opened, cx);
                 }

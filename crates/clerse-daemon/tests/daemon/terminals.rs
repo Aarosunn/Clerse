@@ -5,7 +5,7 @@ use crate::spawned::{HOLD, Mcp, calls, chat, spawn_line, until};
 use crate::startup::config;
 use base64::{Engine, prelude::BASE64_STANDARD};
 use clerse_daemon::{Config, start};
-use clerse_protocol::{ErrorCode, Terminal, TerminalOutput, TerminalState};
+use clerse_protocol::{ErrorCode, Event, Terminal, TerminalOutput, TerminalState};
 use serde_json::{Value, json};
 use stand_in::{EXIT, Keeper, MOST, bin, variables};
 use std::path::{Path, PathBuf};
@@ -139,6 +139,27 @@ impl Window {
         timeout(WAIT * 3, comes).await.expect(what);
     }
 
+    async fn listens(&mut self) {
+        let to = json!({"project_id": self.project});
+        self.client.ask("events.subscribe", to).await;
+    }
+
+    async fn is_told(&mut self) -> Event {
+        let is_of_a_terminal = |e: &Event| {
+            matches!(
+                e,
+                Event::TerminalUpdated { .. } | Event::TerminalClosed { .. }
+            )
+        };
+        self.client.wait_event(is_of_a_terminal).await
+    }
+
+    async fn renames(&mut self, terminal: i64, name: &str) -> Terminal {
+        let name = json!({"terminal_id": terminal, "name": name});
+        let named = self.client.ask("terminal.rename", name).await;
+        serde_json::from_value(named).unwrap()
+    }
+
     async fn try_start(&mut self, terminal: i64) -> Result<Terminal, Refused> {
         let params = json!({"terminal_id": terminal, "cols": 90, "rows": 30});
         let started = self.client.try_ask("terminal.start", params).await?;
@@ -164,6 +185,18 @@ impl Window {
     async fn resizes(&mut self, shell: &str) {
         let size = json!({"shell": shell, "cols": 100, "rows": 40});
         self.client.ask("terminal.resize", size).await;
+    }
+}
+
+fn updated(terminal: &Terminal) -> Event {
+    let terminal = terminal.clone();
+    Event::TerminalUpdated { terminal }
+}
+
+fn closed(terminal: &Terminal) -> Event {
+    Event::TerminalClosed {
+        project_id: terminal.project_id,
+        terminal_id: terminal.id,
     }
 }
 
@@ -292,6 +325,106 @@ async fn a_silent_keeper_is_left_alone_and_its_terminals_are_away() {
 }
 
 #[tokio::test]
+async fn a_change_is_told_once_and_a_close_last() {
+    let stage = Stage::new().await;
+    let (mut window, mut other) = (stage.window().await, stage.window().await);
+    other.listens().await;
+    let mut it = window.opens().await;
+    assert_eq!(other.is_told().await, updated(&it));
+    window.resizes(&it.shell.0).await;
+    (it.cols, it.rows) = (Some(100), Some(40));
+    assert_eq!(other.is_told().await, updated(&it));
+    it = window.renames(it.id, "logs").await;
+    assert_eq!(it.name.as_deref(), Some("logs"));
+    assert_eq!(other.is_told().await, updated(&it));
+
+    let hold = stage.keeper.holds_the_next("list");
+    stage.keeper.is_busy(&it.shell.0);
+    hold.has_the_call().await;
+    assert_eq!(window.try_close(it.id, true).await, Ok(Value::Null));
+    hold.lets_it_go_on().await;
+    assert_eq!(other.is_told().await, closed(&it));
+
+    let back = window.try_start(it.id).await.unwrap();
+    assert_eq!(other.is_told().await, updated(&back));
+    assert_eq!(window.try_close(it.id, true).await, Ok(Value::Null));
+    assert_eq!(other.is_told().await, closed(&it));
+    let next = window.opens().await;
+    assert_eq!(other.is_told().await, updated(&next));
+}
+
+#[tokio::test]
+async fn a_terminal_opened_while_the_daemon_looks_is_not_told_as_lost() {
+    let stage = Stage::new().await;
+    let (mut window, mut other) = (stage.window().await, stage.window().await);
+    other.listens().await;
+    let mut first = window.opens().await;
+    assert_eq!(other.is_told().await, updated(&first));
+    let hold = stage.keeper.holds_the_next("list");
+    stage.keeper.is_busy(&first.shell.0);
+    hold.has_the_call().await;
+    let second = window.opens().await;
+    hold.lets_it_go_on().await;
+    let told = [other.is_told().await, other.is_told().await];
+    first.busy = true;
+    for it in [&first, &second] {
+        assert!(told.contains(&updated(it)), "{told:?}");
+    }
+}
+
+#[tokio::test]
+async fn a_silent_keeper_and_its_return_are_told() {
+    let stage = Stage::new().await;
+    let (mut window, mut other) = (stage.window().await, stage.window().await);
+    other.listens().await;
+    let there = window.opens().await;
+    assert_eq!(other.is_told().await, updated(&there));
+    stage.keeper.is_silent(true);
+    let mut late = stage.window().await;
+    let away = late.only().await;
+    assert_eq!(away.state, TerminalState::Away);
+    assert_eq!(other.is_told().await, updated(&away));
+    drop(late);
+    stage.keeper.is_silent(false);
+    assert_eq!(other.is_told().await, updated(&there));
+}
+
+#[tokio::test]
+async fn a_shell_that_cannot_be_closed_holds_up_no_news() {
+    let stage = Stage::new().await;
+    let (mut window, mut other) = (stage.window().await, stage.window().await);
+    other.listens().await;
+    let mut it = window.opens().await;
+    assert_eq!(other.is_told().await, updated(&it));
+    stage.keeper.refuses_to_close();
+    stage.keeper.was_typed_in(&it.shell.0);
+    stage.keeper.shell_ends(&it.shell.0, 0);
+    (it.state, it.exit_code) = (TerminalState::Ended, Some(0));
+    assert_eq!(other.is_told().await, updated(&it));
+    it = window.renames(it.id, "logs").await;
+    assert_eq!(other.is_told().await, updated(&it));
+}
+
+#[tokio::test]
+async fn a_card_that_was_listed_and_then_not_opened_is_told_as_closed() {
+    let stage = Stage::new().await;
+    let (mut window, mut other) = (stage.window().await, stage.window().await);
+    other.listens().await;
+    let hold = stage.keeper.holds_the_next("open");
+    let meanwhile = async {
+        hold.has_the_call().await;
+        let seen = other.only().await;
+        stage.keeper.refuses_to_open();
+        hold.lets_it_go_on().await;
+        seen
+    };
+    let (opened, seen) = tokio::join!(window.try_open(None), meanwhile);
+    assert_eq!(code(opened), "bad_request");
+    assert_eq!(other.is_told().await, closed(&seen));
+    assert_eq!(other.list().await, []);
+}
+
+#[tokio::test]
 async fn nothing_is_started_while_another_holds_the_lock_and_nobody_listens() {
     let stage = Stage::new().await;
     let lock = stage.keeper.holds_the_lock();
@@ -362,10 +495,14 @@ async fn ten_reads_that_wait_hold_up_nothing_and_end_with_their_connection() {
     assert_eq!(answered, all);
     let waits = json!({"id": 600, "method": "terminal.read",
         "params": {"shell": shell, "from": 4, "wait": true}});
-    let asked = stage.keeper.asked().len();
+    let reads_asked = || {
+        let asked = stage.keeper.asked().into_iter();
+        asked.filter(|call| *call == "read").count()
+    };
+    let before = reads_asked();
     let behind = format!("{waits}\n{list}\n");
     assert_eq!(window.client.raw(&behind).await.id, 500);
-    until("the read waits", || stage.keeper.asked().len() == asked + 2).await;
+    until("the read waits", || reads_asked() == before + 1).await;
     drop(window);
     until("its line to the keeper ends", || {
         stage.keeper.connections() == 1
