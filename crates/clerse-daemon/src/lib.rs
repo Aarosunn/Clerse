@@ -1041,6 +1041,31 @@ mod tests {
     }
 
     #[test]
+    fn events_are_sent_in_the_order_of_their_numbers_whoever_sends_them() {
+        let dir = tempfile::tempdir().unwrap();
+        let app = App::for_test(data::store::Store::open(&dir.path().join("e.db")).unwrap());
+        let mut events = app.events.subscribe();
+        let (senders, each) = (8, EVENTS_KEPT / 8);
+        std::thread::scope(|threads| {
+            for _ in 0..senders {
+                threads.spawn(|| (0..each).for_each(|i| app.emit(1, deleted(i as i64))));
+            }
+        });
+        let told = std::iter::from_fn(|| events.try_recv().ok());
+        let told: Vec<_> = told.map(|(_, e)| e.n.expect("it has a number")).collect();
+        assert_eq!(told.len(), senders * each);
+        let first = told[0];
+        assert!(
+            told.iter().copied().eq(first..first + told.len() as u64),
+            "{told:?}"
+        );
+    }
+
+    fn deleted(node_id: NodeId) -> Event {
+        Event::NodeDeleted { node_id }
+    }
+
+    #[test]
     fn a_workspace_runs_since_its_oldest_running_reply() {
         use clerse_protocol::{NodeContent, Role};
         let dir = tempfile::tempdir().unwrap();

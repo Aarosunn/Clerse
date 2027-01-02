@@ -151,7 +151,7 @@ async fn a_stop_that_may_only_be_looked_up_is_refused_and_the_reply_runs_on() {
 }
 
 #[tokio::test]
-async fn a_client_that_says_who_it_is_gets_in_and_an_answer_without_new_fields() {
+async fn a_client_that_says_who_it_is_gets_in_and_hears_of_nothing_that_is_not_done_yet() {
     let env = Env::new("allow").await;
     let mut c = env.stranger().await;
     let wrong = json!({"key": env.key(), "client": "me"});
@@ -159,7 +159,7 @@ async fn a_client_that_says_who_it_is_gets_in_and_an_answer_without_new_fields()
     assert_eq!(refused.0, "bad_request", "{}", refused.1);
     let who = json!({"key": env.key(), "client": UPLOAD, "lean": true});
     let version = c.ask("daemon.version", who).await;
-    for new in ["can", "machine", "at", "now", "lean", "locked"] {
+    for new in ["can", "machine", "now", "lean", "locked"] {
         assert_eq!(version.get(new), None, "{version}");
     }
     c.ask("project.list", json!({})).await;

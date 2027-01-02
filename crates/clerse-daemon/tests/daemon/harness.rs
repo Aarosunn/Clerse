@@ -119,6 +119,23 @@ impl Env {
         self.start().await;
     }
 
+    /// A second home with the files of this one as they lie on the disk now: nothing was ended.
+    pub(crate) fn as_after_a_crash(&self) -> Env {
+        let dir = tempfile::tempdir().unwrap();
+        for folder in ["data", "proj"] {
+            std::fs::create_dir(dir.path().join(folder)).unwrap();
+        }
+        for file in ["claude.sh", "data/clerse.db", "data/clerse.db-wal"] {
+            std::fs::copy(self.dir.path().join(file), dir.path().join(file)).unwrap();
+        }
+        Env {
+            dir,
+            daemon: None,
+            codex_bin: self.codex_bin.clone(),
+            agy_bin: self.agy_bin.clone(),
+        }
+    }
+
     pub(crate) fn key(&self) -> String {
         std::fs::read_to_string(self.dir.path().join("run/clerse.sock.key")).unwrap()
     }
