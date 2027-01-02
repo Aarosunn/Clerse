@@ -7,7 +7,7 @@ mod selecting;
 #[cfg(test)]
 mod tests;
 
-pub use card::{CardTells, KeptOutput, TerminalCardView};
+pub use card::{CardIs, CardTells, KeptOutput, TerminalCardView};
 
 use clerse_term::{Cursor, EngineError, Focus, KeyEvent, MouseEvent, Place, Taken, Terminal, Text};
 use clerse_theme::components::{TerminalCursor, TerminalLine, TerminalRow, TerminalSize};

@@ -271,6 +271,7 @@ pub enum WinKind {
     Pdf,
     Note,
     Figure,
+    LiveTerminal,
 }
 
 #[derive(Debug, Clone, PartialEq, Eq)]
@@ -454,6 +455,9 @@ pub enum Body {
         takes_btw: bool,
     },
     Copy(super::changes::CopyChanges),
+    LiveTerminal {
+        running: bool,
+    },
     Empty,
 }
 

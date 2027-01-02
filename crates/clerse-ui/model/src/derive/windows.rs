@@ -2,13 +2,48 @@ use super::*;
 use crate::canvas::scene::{ByChat, FolderCard};
 use clerse_protocol::{
     AccountId, Agent, AttachmentKind, AttachmentRef, NOTE_OF_CLERSE, PermissionMode, Repo,
-    SessionNote, Shell, Writer,
+    SessionNote, Shell, Terminal, ViewsWindow, Writer,
 };
 use clerse_theme::components::{self as ui, Attempts, Ends, Folder};
 use gpui::SharedString;
 use std::borrow::Cow;
 use std::cell::OnceCell;
 use std::sync::Arc;
+
+fn terminals(model: &Model) -> impl Iterator<Item = (Card, &Terminal)> {
+    let here = model
+        .terminals
+        .iter()
+        .filter(|t| Some(t.project_id) == model.project);
+    here.map(|t| (Card::Terminal { terminal: t.id }, t))
+}
+
+pub(super) fn terminals_in(model: &Model, s: &SectionLayout) -> Vec<Card> {
+    (terminals(model).map(|(card, _)| card))
+        .filter(|card| views_window::of_card(s, *card).is_some())
+        .collect()
+}
+
+pub(super) fn is_busy(model: &Model, w: &ViewsWindow) -> bool {
+    terminals(model).any(|(card, t)| t.busy && w.cards.contains(&card))
+}
+
+pub fn terminal_name(t: &Terminal) -> String {
+    t.name.clone().unwrap_or_else(|| "Terminal".into())
+}
+
+pub(super) fn terminal_window(model: &Model, card: Card, rect: Rect) -> Option<Win> {
+    let (_, t) = terminals(model).find(|(c, _)| *c == card)?;
+    let body = Body::LiveTerminal { running: t.busy };
+    let id = viewer::card_win(card);
+    Some(Win::new(
+        id,
+        WinKind::LiveTerminal,
+        terminal_name(t),
+        rect,
+        body,
+    ))
+}
 
 pub(super) fn view_window(
     model: &Model,

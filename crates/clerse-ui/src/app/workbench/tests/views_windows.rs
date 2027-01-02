@@ -774,6 +774,7 @@ fn a_flying_window_keeps_its_colour(cx: &mut TestAppContext) {
         let win = crate::canvas::views_window::ViewsWin {
             chat: 1,
             id: 1,
+            kind: clerse_protocol::CardKind::View,
             frame: crate::canvas::scene::Rect {
                 x: 0.,
                 y: 0.,

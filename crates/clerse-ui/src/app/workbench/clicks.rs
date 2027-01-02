@@ -698,7 +698,7 @@ impl Workbench {
             WinEvent::Grab(id, at, n) => {
                 self.pick_view(id, cx);
                 if let Some(v) = crate::viewer::view_of_win(id) {
-                    self.grab_card(v, at, n == 2, cx);
+                    self.grab_card(clerse_protocol::Card::View(v), at, n == 2, cx);
                 }
             }
             WinEvent::Hold(id, zone, at) => self.start_hold(id, zone, at, cx),

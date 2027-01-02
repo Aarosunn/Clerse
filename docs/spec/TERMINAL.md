@@ -235,7 +235,7 @@ Nothing is readable by itself, because somebody may type a password. An agent ne
 | What is behind these calls, and the daemon's side of the keeper (`features/terminals.rs`; `keeper.rs`, `keys.rs`, `shell.rs` and `watch.rs` beside it in `terminals/`) | built |
 | The two events (`take_news` in `features/terminals/watch.rs`) | built: the daemon sends them and the app reads them, but does nothing with them yet |
 | Keeper and daemon together, with the real programs (`tests/with_daemon.rs` in `crates/clerse-shells`) | tested, on Linux |
-| Terminals in the canvas layout, free ones too, checked by the daemon and kept by the app (`records/canvas.rs` in `clerse-protocol`) | built; nothing of them is drawn |
+| Terminals in the canvas layout, free ones too, checked by the daemon and kept by the app (`records/canvas.rs` in `clerse-protocol`) | built; the free ones are not drawn yet |
 | `/wipe` with `keep_window` `false` counts an open one as a card, so an empty chat stays with it (`data/store/wipe/with_window.rs`) | built |
 | The daemon switches off its core dumps (`memory::stay_off_the_disk` in `crates/clerse-daemon`) | built, on Linux |
 | The app switches off its core dumps | not built: the system's file dialog then refuses it (see "What is stored, and what never is") |
@@ -244,8 +244,9 @@ Nothing is readable by itself, because somebody may type a password. An agent ne
 | The engine: build, screen, keys, selection (`crates/clerse-term`) | built; the app shows none of it yet |
 | The drawing of the text and the parts of a card (`terminal_screen` and `terminal_card` in `crates/clerse-ui/theme/src/components/`) | built; the app shows none of it yet |
 | The app: an engine for each card, from bytes to rows to draw (`crates/clerse-ui/src/terminal/`) | built |
-| The app: one card with keys, mouse, pastes, its size and the question before closing (`TerminalCardView`, same folder) | built; only the fixture `terminal-card` opens it yet |
-| The app: windows, cards, dragging | designed, not ordered |
+| The app: one card with keys, mouse, pastes, its size and the question before closing (`TerminalCardView`, same folder) | built; only tests and fixtures open it yet |
+| The app: the terminal windows of a section and dragging them, their tabs and their cards within it and into another section, as one code with the Views windows (`crates/clerse-ui/src/canvas/carrying.rs`, `views/window.rs`, `app/workbench/terminals.rs`) | built; the app opens no terminal yet, only tests and the fixture `canvas-terminal-windows` show one |
+| The app: free cards and windows, dragging to and from the free canvas | designed; the jobs `terminal-free` and `terminal-drag` build it |
 | Marks of where a command begins, for shells that do not send them, without a change to the user's files **[C]** | designed, not ordered |
 | "Send to chat" | later |
 | An agent asks to read, and the setting | later |

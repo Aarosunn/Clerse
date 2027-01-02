@@ -1,8 +1,8 @@
 use super::*;
 use clerse_protocol::{
     Allow, Call, CanvasLayout, Card, Event, FileChange, FilePatch, NodeId, PatchHunk,
-    PermissionRequest, PlanTask, RpcError, SectionLayout, SectionTile, TaskStatus, TileSide,
-    ToolCall, View, ViewsWindow,
+    PermissionRequest, PlanTask, RpcError, SectionLayout, SectionTile, ShellName, TaskStatus,
+    Terminal, TerminalId, TerminalState, TileSide, ToolCall, View, ViewsStack, ViewsWindow,
 };
 use serde_json::json;
 
@@ -558,4 +558,63 @@ pub(crate) const ABROAD_NOW: i64 = NOW;
 pub(super) fn canvas_card_abroad() -> Scene {
     let (m, ui) = card_abroad();
     drawn(&m, &ui)
+}
+
+pub(super) fn canvas_terminal_windows() -> Scene {
+    let nodes = [
+        you(1, None, "Make the permission timeout a setting."),
+        agent(2, Some(1), "A timeout field, clamped to a sane range."),
+    ];
+    let mut m = model_of(&nodes);
+    m.terminals = [
+        (1, "git"),
+        (2, "tests"),
+        (3, "server"),
+        (4, "logs"),
+        (5, ""),
+    ]
+    .map(|(id, name)| Terminal {
+        id,
+        project_id: 1,
+        folder: "/w".into(),
+        name: (!name.is_empty()).then(|| name.into()),
+        shell: ShellName("0".repeat(32)),
+        state: TerminalState::Open,
+        busy: id > 2,
+        cols: None,
+        rows: None,
+        exit_code: None,
+        opened_at: NOW,
+    })
+    .to_vec();
+    let size = (777., 900.);
+    let mut section = crate::canvas::section::Home::new(size, true).layout(1, (60., 100.));
+    let window = |number: u32, cards: &[TerminalId]| ViewsWindow {
+        id: number.into(),
+        number,
+        cards: (cards.iter())
+            .map(|&terminal| Card::Terminal { terminal })
+            .collect(),
+        ..Default::default()
+    };
+    let named = ViewsWindow {
+        name: "servers".into(),
+        ..window(2, &[3])
+    };
+    let away = ViewsWindow {
+        minimised: true,
+        ..window(4, &[5])
+    };
+    section.windows = vec![window(1, &[1, 2]), named, window(3, &[4]), away];
+    section.stacks = vec![ViewsStack {
+        tabs: vec![2, 3],
+        shown: 2,
+    }];
+    let saved = CanvasLayout {
+        sections: vec![section],
+        ..Default::default()
+    };
+    laid_out(&mut m, saved);
+    m.select(Some(2));
+    drawn(&m, &ui_of(size))
 }

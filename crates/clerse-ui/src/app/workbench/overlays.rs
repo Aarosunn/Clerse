@@ -93,7 +93,7 @@ impl Workbench {
         let world = canvas(
             World {
                 scene: &scene,
-                windows: &self.windows,
+                cards: self.card_views(),
                 rects: &shown.rects,
                 look: &shown.look,
                 frames: &shown.frames,

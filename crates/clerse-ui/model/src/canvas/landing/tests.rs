@@ -1,4 +1,5 @@
 use clerse_protocol::SectionTile;
+use clerse_theme::tokens::VIEWS_WIN_TAB_KEEP;
 
 use super::*;
 use crate::canvas::section::tests::{

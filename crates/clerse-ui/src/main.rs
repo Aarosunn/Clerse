@@ -55,6 +55,13 @@ const OPENS: &[(&str, Open)] = &[
     ("canvas-draft", |wb, window, cx| wb.show_draft(window, cx)),
     ("canvas-chips", |wb, _, cx| wb.show_chips(cx)),
     ("sent-files", |wb, _, cx| wb.show_sent_files(cx)),
+    ("canvas-terminal-windows", |wb, window, cx| {
+        wb.show_printed(
+            clerse_ui::fixtures::terminal::RECORDED.as_bytes(),
+            window,
+            cx,
+        );
+    }),
     ("canvas-l3b", |wb, window, cx| {
         wb.show_l3b_states(window, cx);
     }),

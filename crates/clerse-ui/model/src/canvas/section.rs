@@ -139,7 +139,7 @@ const TILES: Mins<SectionTile> = Mins {
     gap: GAP,
 };
 
-fn own(widths: &[TileWidth], t: SectionTile) -> f64 {
+pub(super) fn own(widths: &[TileWidth], t: SectionTile) -> f64 {
     (widths.iter().find(|w| w.tile == t)).map_or(0., |w| w.w)
 }
 

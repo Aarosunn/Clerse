@@ -5,27 +5,26 @@ use clerse_protocol::{
 };
 use clerse_theme::motion;
 use clerse_theme::tokens::{PULL_GRAB, TAB_GRAB};
-use gpui::{AppContext as _, Context, Entity, Pixels, Point, Window};
+use gpui::{AppContext as _, Context, Pixels, Point, Window};
 
-use crate::app::workbench::{Source, Workbench, glide_ms};
+use crate::app::workbench::{EscapeEndsADrag, Source, Workbench, glide_ms};
 use crate::canvas::carry::{Carry, Peek, Place, Pose, Pt};
 use crate::canvas::drag::arrange_live;
 use crate::canvas::landing::{self, Held, TabAt, Target};
 use crate::canvas::motion::{Shown, lerp};
-use crate::canvas::paint::nested_zoom;
+use crate::canvas::paint::{CardView, CardViews, nested_zoom};
 use crate::canvas::relax::Mover;
 use crate::canvas::scene::{Rect, Scene, Win, WinId};
 use crate::canvas::section::{self, Drawn, Solved};
 use crate::canvas::views_window::{self, ViewsWin};
 use crate::chat::live::Live;
-use crate::chat::window::ThreadWindow;
 use crate::viewer::{self, place};
 use crate::views::window::{TabPlaces, WinKey};
 
 pub const CARRY_SLOP: f32 = 5.;
 
 pub(crate) enum Mini {
-    Window(Entity<ThreadWindow>),
+    Card(CardView),
     Views(ViewsWin),
 }
 
@@ -79,12 +78,13 @@ pub(crate) struct Carrying {
     tiled: bool,
     solved: HashMap<NodeId, Solved>,
     last_asked: Option<((NodeId, Target), Landed)>,
+    as_guest: Option<Held>,
     tab: Option<WinKey>,
     peek: Peek<WinKey>,
     opened_stacks: Vec<WinKey>,
     let_go_at: Rect,
     drawn_scale: f32,
-    _keys: Option<gpui::Subscription>,
+    _keys: Option<(gpui::Subscription, EscapeEndsADrag)>,
 }
 
 type Landed = Option<(SectionLayout, Rect)>;
@@ -100,7 +100,7 @@ pub struct InHand {
     pub size: (f32, f32),
     pub windows: Vec<(WinId, Rect)>,
     pub views: Option<ViewsWin>,
-    pub mini: Option<Entity<ThreadWindow>>,
+    pub mini: Option<CardView>,
     pub small: bool,
 }
 
@@ -178,7 +178,7 @@ impl Carrying {
     }
 
     fn place(&mut self, l: &Live, scene: &Scene, tabs: &TabPlaces, p: Pt) -> Option<(Place, Rect)> {
-        self.tab = None;
+        (self.tab, self.as_guest) = (None, None);
         if scene.is_expanded() {
             return None;
         }
@@ -188,8 +188,12 @@ impl Carrying {
                 return None;
             }
         }
-        let crosses = matches!(self.held, Held::Card(_)) && self.pulled.is_none();
         let own = |d: &&Drawn| d.layout.root == self.chat;
+        let from = l.sections.iter().find(own);
+        let crosses = match self.held {
+            Held::Card(_) => self.pulled.is_none(),
+            held => from.is_some_and(|d| !landing::windows_that_cross(d, held).is_empty()),
+        };
         let others = (l.sections.iter())
             .filter(|d| crosses && !own(d) && d.layout.root != crate::derive::NO_CHAT);
         for d in l
@@ -200,27 +204,41 @@ impl Carrying {
             .collect::<Vec<_>>()
         {
             let by = l.ui.slid.by(&d.layout);
-            match self.place_in(&l.ui.slid.drawn(d), by, tabs, p) {
+            match self.place_in(&l.ui.slid.drawn(d), from.filter(|_| crosses), by, tabs, p) {
                 Asked::Here(t, r) => return Some((Place::In(d.layout.root, t), r)),
                 Asked::Home => return None,
                 Asked::Next => {}
             }
         }
-        let Held::Card(_) = self.held else {
+        let Held::Card(Card::View(_)) = self.held else {
             return None;
         };
         Some((Place::Free, self.floats(p)))
     }
 
-    fn place_in(&mut self, d: &Drawn, aside: f32, tabs: &TabPlaces, p: Pt) -> Asked {
+    fn place_in(
+        &mut self,
+        d: &Drawn,
+        crosses_from: Option<&Drawn>,
+        aside: f32,
+        tabs: &TabPlaces,
+        p: Pt,
+    ) -> Asked {
         let chat = d.layout.root;
-        if chat != self.chat && !landing::over(d, p) {
+        let over = landing::over(d, p);
+        if chat != self.chat && !over {
             return Asked::Next;
         }
+        let guest = (crosses_from.filter(|from| from.layout.root != chat))
+            .and_then(|from| landing::guest(from, self.held, d));
+        let (d, held) = guest
+            .as_ref()
+            .map_or((d, self.held), |(d, held)| (d, *held));
+        self.as_guest = guest.is_some().then_some(held);
         let now = (self.solved.entry(chat)).or_insert_with(|| section::solve(&d.layout));
-        if matches!(self.held, Held::Card(_)) && d.frame().contains(p) {
+        if matches!(held, Held::Card(_)) && d.frame().contains(p) {
             let places = tabs.borrow();
-            let may = |w| landing::fits(&d.layout, self.held, w);
+            let may = |w| landing::fits(&d.layout, held, w);
             let row = (places.iter()).filter(|(k, _)| k.0 == chat && may(k.1));
             if let Some(tab) = landing::hidden_tab(d, now, row.map(|(k, t)| (k.1, t.rect)), p) {
                 self.tab = Some((chat, tab));
@@ -228,14 +246,14 @@ impl Carrying {
             }
             self.peek.off();
         }
-        let row = own_row(d, self.held, tabs);
-        if let Some(t) = landing::target(d, now, self.held, &row, p) {
+        let row = own_row(d, held, tabs);
+        if let Some(t) = landing::target(d, now, held, &row, p) {
             if self
                 .last_asked
                 .as_ref()
                 .is_none_or(|(at, _)| *at != (chat, t))
             {
-                let got = landing::preview(d, self.held, t, &row);
+                let got = landing::preview(d, held, t, &row);
                 let home = |s: SectionLayout| SectionLayout {
                     x: s.x - f64::from(aside),
                     ..s
@@ -245,8 +263,11 @@ impl Carrying {
             let got = self.last_asked.as_ref().and_then(|(_, got)| got.as_ref());
             return got.map_or(Asked::Home, |(_, r)| Asked::Here(t, *r));
         }
-        if !matches!(self.held, Held::Card(_)) {
-            return Asked::Home;
+        if !matches!(held, Held::Card(_)) {
+            return match over || crosses_from.is_none() {
+                true => Asked::Home,
+                false => Asked::Next,
+            };
         }
         let window =
             (now.tiles.iter()).any(|(t, r)| matches!(t, SectionTile::Views(_)) && r.contains(p));
@@ -320,6 +341,7 @@ impl Workbench {
             },
             solved: HashMap::new(),
             last_asked: None,
+            as_guest: None,
             tab: None,
             peek: Peek::default(),
             opened_stacks: vec![],
@@ -363,21 +385,25 @@ impl Workbench {
 
     pub(crate) fn grab_card(
         &mut self,
-        view: ViewId,
+        card: Card,
         at: Point<Pixels>,
         double: bool,
         cx: &mut Context<Self>,
     ) {
         let chat = (self.live_ref()).and_then(|l| {
-            let win = viewer::view_win(view);
+            let win = viewer::card_win(card);
             let own = (l.sections.iter())
-                .find(|d| d.open.views.contains(&Card::View(view)) || d.views.contains(&win));
+                .find(|d| d.open.views.contains(&card) || d.views.contains(&win))
+                .map(|d| d.layout.root);
+            let Card::View(view) = card else {
+                return own;
+            };
             let v = l.model.views.iter().find(|v| v.id == view)?;
             let root = || v.node_id.and_then(|n| l.model.root_of(n));
-            own.map(|d| d.layout.root).or_else(root).or(Some(0))
+            own.or_else(root).or(Some(0))
         });
         if let Some(chat) = chat {
-            self.start_carry(Held::Card(Card::View(view)), chat, at, None, cx);
+            self.start_carry(Held::Card(card), chat, at, None, cx);
             if let Some(c) = &mut self.carrying {
                 c.double = double;
             }
@@ -403,7 +429,7 @@ impl Workbench {
             Pull::Reply { .. } | Pull::Figure { .. } => Held::Card(landing::NEW_CARD),
         };
         let small = Small {
-            draw: Mini::Window(cx.new(|_| win)),
+            draw: Mini::Card(CardView::Window(cx.new(|_| win))),
             size,
             from,
             grab: PULL_GRAB,
@@ -497,7 +523,7 @@ impl Workbench {
                 c.let_go_at = place::pulled_out(home);
             }
             let this = cx.entity().downgrade();
-            c._keys = Some(cx.intercept_keystrokes(move |e, _, cx| {
+            let hears = cx.intercept_keystrokes(move |e, _, cx| {
                 if e.keystroke.key == "escape" {
                     let ended = this
                         .update(cx, super::super::app::workbench::Workbench::carry_home)
@@ -506,7 +532,8 @@ impl Workbench {
                         cx.stop_propagation();
                     }
                 }
-            }));
+            });
+            c._keys = Some((hears, self.shells.escape_ends_a_drag()));
             self.box_fade = None;
             self.dim_pulled(true, cx);
         }
@@ -562,6 +589,10 @@ impl Workbench {
         }
         self.carry_moved(at, cx);
         let (p, now) = (self.drawn_camera().world(at), self.now_ms());
+        let views = CardViews {
+            windows: &self.windows,
+            terminals: &self.terminals,
+        };
         let Source::Live(l) = &mut self.source else {
             return false;
         };
@@ -580,7 +611,7 @@ impl Workbench {
                     if let (Held::Card(v), Place::In(_, Target::Symbol(_))) = (c.held, to)
                         && c.small.is_none()
                     {
-                        c.lift(self.windows.get(&viewer::card_win(v)), lifted);
+                        c.lift(views.get(viewer::card_win(v)), lifted);
                     }
                     if let Some(on) = &mut c.carried {
                         on.over(p, to, rect, now);
@@ -594,6 +625,9 @@ impl Workbench {
                 let stays_in_section = matches!(to, Place::In(at, _) if at == c.chat);
                 let went_out = c.landing_kept() && !stays_in_section;
                 let key = c.landed_in(to).filter(|_| went_out);
+                if let (Place::In(chat, _), Some(held), true) = (to, c.as_guest, c.landing_kept()) {
+                    (c.chat, c.held) = (chat, held);
+                }
                 self.keep_camera = went_out;
                 if let Some(key) = key {
                     self.select_landed(key, cx);
@@ -634,6 +668,10 @@ impl Workbench {
     }
 
     fn peek_frame(&mut self, now: f64) -> bool {
+        let views = CardViews {
+            windows: &self.windows,
+            terminals: &self.terminals,
+        };
         let Source::Live(l) = &mut self.source else {
             return false;
         };
@@ -658,7 +696,7 @@ impl Workbench {
             && views_window::tabs(&d.layout, &d.open, tab).contains(&own.id)
             && let Some((at, _)) = standing(&self.scene, chat, c.held)
         {
-            c.lift(self.windows.get(&viewer::card_win(v)), at);
+            c.lift(views.get(viewer::card_win(v)), at);
         }
         c.tab = None;
         l.ui.peeked.push((chat, tab));
@@ -793,7 +831,7 @@ impl Workbench {
         let was = std::mem::replace(&mut c.drawn_scale, pose.scale);
         if let Some(s) = &c.small {
             if s.lifted
-                && let Mini::Window(w) = &s.draw
+                && let Mini::Card(CardView::Window(w)) = &s.draw
             {
                 let ratio = nested_zoom(cam.zoom * pose.scale) / nested_zoom(cam.zoom * was);
                 if ratio != 1. {
@@ -807,10 +845,10 @@ impl Workbench {
                 windows: vec![],
                 views: match &s.draw {
                     Mini::Views(v) => Some(v.clone()),
-                    Mini::Window(_) => None,
+                    Mini::Card(_) => None,
                 },
                 mini: match &s.draw {
-                    Mini::Window(w) => Some(w.clone()),
+                    Mini::Card(w) => Some(w.clone()),
                     Mini::Views(_) => None,
                 },
                 small: true,
@@ -980,9 +1018,9 @@ impl Workbench {
 }
 
 impl Carrying {
-    fn lift(&mut self, w: Option<&Entity<ThreadWindow>>, at: Rect) {
+    fn lift(&mut self, w: Option<CardView>, at: Rect) {
         self.small = w.map(|w| Small {
-            draw: Mini::Window(w.clone()),
+            draw: Mini::Card(w),
             size: (at.w, at.h),
             from: at,
             grab: (self.carried.as_ref()).map_or((0., 0.), Carry::grab),
@@ -991,7 +1029,13 @@ impl Carrying {
     }
 
     fn landed_in(&self, to: Place) -> Option<WinKey> {
-        let (Held::Card(v), Place::In(chat, target)) = (self.held, to) else {
+        let Place::In(chat, target) = to else {
+            return None;
+        };
+        if let Some(Held::Tile(SectionTile::Views(id))) = self.as_guest {
+            return Some((chat, id));
+        }
+        let Held::Card(v) = self.held else {
             return None;
         };
         let (layout, _) = self.last_asked.as_ref()?.1.as_ref()?;
@@ -1093,11 +1137,11 @@ fn put_down(
         return false;
     };
     let (tile, tab) = match c.held {
-        Held::Card(Card::Terminal { .. }) => return false,
-        Held::Card(Card::View(v)) if chat != c.chat => {
-            return cross_card(l, v, c, &d, layout, target);
+        Held::Card(card) if chat != c.chat => {
+            return cross_card(l, card, c, &d, layout, target);
         }
-        Held::Card(card @ Card::View(v)) => {
+        held if chat != c.chat => return cross_windows(l, held, c.chat, &d, layout),
+        Held::Card(card) => {
             let mut layout = layout;
             let left =
                 views_window::of_card(&d.layout, card).filter(|_| d.open.views.contains(&card));
@@ -1105,7 +1149,7 @@ fn put_down(
                 layout = landing::left_stack(layout, w.id, card, &d.home, &d.open);
             }
             let was = c.before(&d);
-            return tile_card(l, v, &d, &was, layout, target);
+            return tile_card(l, card, &d, &was, layout, target);
         }
         Held::Tile(t) => (t, false),
         Held::Tab(w) => (SectionTile::Views(w), true),
@@ -1188,36 +1232,42 @@ fn pull_out(l: &mut Live, what: &Pull) -> Option<(Comes, Vec<Call>)> {
     (!asked.is_empty()).then_some((comes, asked))
 }
 
+fn card_name(l: &Live, card: Card) -> Option<String> {
+    match card {
+        Card::View(id) => {
+            let v = l.model.views.iter().find(|v| v.id == id)?;
+            Some(format!("View {}", v.item.title))
+        }
+        Card::Terminal { terminal } => {
+            let t = l.model.terminals.iter().find(|t| t.id == terminal)?;
+            Some(crate::derive::terminal_name(t))
+        }
+    }
+}
+
 fn tile_card(
     l: &mut Live,
-    view: ViewId,
+    card: Card,
     d: &Drawn,
     was: &SectionLayout,
     layout: SectionLayout,
     target: Target,
 ) -> bool {
-    let Some(v) = l.model.views.iter().find(|v| v.id == view) else {
+    let Some(name) = card_name(l, card) else {
         return false;
     };
-    let (name, chat) = (v.item.title.clone(), d.layout.root);
     let into = match target {
         Target::Symbol(id) => views_window::find(&d.layout, id).map(views_window::name),
         _ => None,
     };
-    let step = place::step(&l.model, view, None, chat);
+    let step = (card.view()).and_then(|view| place::step(&l.model, view, None, d.layout.root));
     let (label, said) = match (into, &step) {
         (Some(w), _) => (
-            format!("put View {name} into {w}"),
-            format!("View {name} is in {w}, which stays minimised (u undoes)"),
+            format!("put {name} into {w}"),
+            format!("{name} is in {w}, which stays minimised (u undoes)"),
         ),
-        (None, Some(_)) => (
-            format!("tile View {name}"),
-            format!("View {name} tiled (u undoes)"),
-        ),
-        (None, None) => (
-            format!("move View {name}"),
-            format!("View {name} moved (u undoes)"),
-        ),
+        (None, Some(_)) => (format!("tile {name}"), format!("{name} tiled (u undoes)")),
+        (None, None) => (format!("move {name}"), format!("{name} moved (u undoes)")),
     };
     let moved = match step {
         Some((undo, redo)) => {
@@ -1235,7 +1285,7 @@ fn tile_card(
         None => arrange_live(l, was, layout, mover(d), &label),
     };
     if moved {
-        l.ui.card_max.take_if(|v| *v == view);
+        l.ui.card_max.take_if(|v| Card::View(*v) == card);
         l.model.status = said;
     }
     moved
@@ -1243,40 +1293,42 @@ fn tile_card(
 
 fn cross_card(
     l: &mut Live,
-    view: ViewId,
+    card: Card,
     c: &Carrying,
     d: &Drawn,
     layout: SectionLayout,
     target: Target,
 ) -> bool {
     let chat = d.layout.root;
-    let Some((undo, redo)) = place::cross(&l.model, view, chat) else {
+    let steps = match card {
+        Card::View(view) => place::cross(&l.model, view, chat),
+        Card::Terminal { .. } => Some((vec![], vec![])),
+    };
+    let (Some((undo, redo)), Some(name)) = (steps, card_name(l, card)) else {
         return false;
     };
-    let name = (l.model.views.iter().find(|v| v.id == view))
-        .map_or(String::new(), |v| v.item.title.clone());
     let into = match target {
         Target::Symbol(id) => views_window::find(&d.layout, id).map(views_window::name),
         _ => None,
     };
     let (label, said) = match into {
         Some(w) => (
-            format!("put View {name} into {w}"),
-            format!("View {name} is in {w}, which stays minimised (u undoes)"),
+            format!("put {name} into {w}"),
+            format!("{name} is in {w}, which stays minimised (u undoes)"),
         ),
         None => {
             let to = viewer::chat_name(&l.model, chat);
             let verb = if c.tiled { "move" } else { "tile" };
             (
-                format!("{verb} View {name}"),
-                format!("View {name} moved to the section of {to} (u undoes)"),
+                format!("{verb} {name}"),
+                format!("{name} moved to the section of {to} (u undoes)"),
             )
         }
     };
     let (mut was, mut changed) = (vec![c.before(d)], vec![layout]);
     if let Some(from) = l.sections.iter().find(|s| s.layout.root == c.chat) {
         let before = c.before(from);
-        changed.push(landing::without(from, &before, Card::View(view)));
+        changed.push(landing::without(from, &before, card));
         was.push(before);
     }
     let (drawn, new) = section::moves(&l.sections, &was, changed, mover(d));
@@ -1284,8 +1336,30 @@ fn cross_card(
     let moved = !calls.is_empty();
     l.send_all(calls);
     if moved {
-        l.ui.card_max.take_if(|v| *v == view);
+        l.ui.card_max.take_if(|v| Card::View(*v) == card);
         l.model.status = said;
+    }
+    moved
+}
+
+fn cross_windows(l: &mut Live, held: Held, from: NodeId, d: &Drawn, layout: SectionLayout) -> bool {
+    let Some(from) = l.sections.iter().find(|s| s.layout.root == from) else {
+        return false;
+    };
+    let all = landing::windows_that_cross(from, held);
+    let name = match all[..] {
+        [id] => views_window::find(&from.layout, id).map_or_else(String::new, views_window::name),
+        _ => format!("{} terminal windows", all.len()),
+    };
+    let was = [d.layout.clone(), from.layout.clone()];
+    let changed = vec![layout, landing::without_windows(from, held)];
+    let (drawn, new) = section::moves(&l.sections, &was, changed, mover(d));
+    let calls = l.model.arrange(&drawn, &new, Some(&format!("move {name}")));
+    let moved = !calls.is_empty();
+    l.send_all(calls);
+    if moved {
+        let to = viewer::chat_name(&l.model, d.layout.root);
+        l.model.status = format!("{name} moved to the section of {to} (u undoes)");
     }
     moved
 }

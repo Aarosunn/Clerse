@@ -3,7 +3,8 @@ use std::collections::HashMap;
 use std::rc::Rc;
 
 use clerse_protocol::{
-    Call, Card, NodeId, SectionLayout, SectionTile, ViewId, ViewState, ViewsWindowId,
+    Call, Card, CardKind, NodeId, SectionLayout, SectionTile, ViewId, ViewState, ViewsWindow,
+    ViewsWindowId,
 };
 use clerse_theme::components::{self as ui, TabTone, ViewsWinHit};
 use clerse_theme::tokens::u;
@@ -72,6 +73,7 @@ pub(crate) fn element(
     .tabs(stack_tabs(v))
     .field(field)
     .menu(menu);
+    let el = of_kind(el, v.kind);
     let el = if v.tabs.is_empty() {
         el
     } else {
@@ -98,6 +100,13 @@ pub(crate) fn element(
         .into_any_element()
 }
 
+fn of_kind(el: ui::ViewsWindow, kind: CardKind) -> ui::ViewsWindow {
+    match kind {
+        CardKind::View => el,
+        CardKind::Terminal => el.terminals(),
+    }
+}
+
 fn stack_tabs(v: &ViewsWin) -> Vec<ui::RowTab> {
     (v.tabs.iter())
         .map(|t| ui::RowTab {
@@ -105,7 +114,7 @@ fn stack_tabs(v: &ViewsWin) -> Vec<ui::RowTab> {
             label: t.label.clone().into(),
             shown: t.id == v.id,
             own: t.own,
-            mark: None,
+            mark: t.running.then_some(ui::SideMark::Running),
             tip: None,
         })
         .collect()
@@ -118,9 +127,8 @@ pub(crate) fn ghost(v: &ViewsWin, size: (f32, f32)) -> AnyElement {
     } else {
         TabTone::Rest
     };
-    ui::views_window(id, v.label(), size, tone, |_, _, _| {})
-        .tabs(stack_tabs(v))
-        .into_any_element()
+    let el = ui::views_window(id, v.label(), size, tone, |_, _, _| {}).tabs(stack_tabs(v));
+    of_kind(el, v.kind).into_any_element()
 }
 
 pub(crate) fn symbols(
@@ -139,19 +147,23 @@ pub(crate) fn symbols(
         let r = views_window::symbol_rect(at, i, of.len());
         let (key, on) = ((m.chat, m.id), on.clone());
         let tip = ui::symbol_tip(&m.name, m.cards);
-        div().absolute().left(u(r.x)).top(u(r.y)).child(
-            ui::views_symbol(views_window::window_id(m.chat, m.id), tip, move |w, cx| {
-                on(key, ViewsWinHit::Back, w, cx);
-            })
-            .own(m.own)
-            .dim(!accent),
-        )
+        let id = views_window::window_id(m.chat, m.id);
+        let symbol = ui::views_symbol(id, tip, move |w, cx| on(key, ViewsWinHit::Back, w, cx));
+        let symbol = match m.kind {
+            CardKind::View => symbol,
+            CardKind::Terminal => symbol.terminals(m.running),
+        };
+        (div().absolute().left(u(r.x)).top(u(r.y))).child(symbol.own(m.own).dim(!accent))
     })
 }
 
 pub(crate) fn window_of(l: &Live, view: ViewId) -> Option<WinKey> {
+    window_of_card(l, Card::View(view))
+}
+
+pub(crate) fn window_of_card(l: &Live, card: Card) -> Option<WinKey> {
     (l.sections.iter()).find_map(|s| {
-        let w = views_window::of_card(&s.layout, Card::View(view))?;
+        let w = views_window::of_card(&s.layout, card)?;
         Some((s.layout.root, w.id))
     })
 }
@@ -170,7 +182,7 @@ pub(crate) fn reveal(l: &mut Live, view: ViewId) {
     }
 }
 
-fn cards_of(l: &Live, (chat, id): WinKey) -> Vec<Card> {
+pub(crate) fn cards_of(l: &Live, (chat, id): WinKey) -> Vec<Card> {
     let Some(s) = l.sections.iter().find(|s| s.layout.root == chat) else {
         return vec![];
     };
@@ -179,15 +191,28 @@ fn cards_of(l: &Live, (chat, id): WinKey) -> Vec<Card> {
     all.filter(|v| held.contains(v)).copied().collect()
 }
 
-fn name_of(l: &Live, (chat, id): WinKey) -> Option<String> {
+fn stored_window(l: &Live, (chat, id): WinKey) -> Option<&ViewsWindow> {
     let s = l.sections.iter().find(|s| s.layout.root == chat)?;
-    views_window::find(&s.layout, id).map(views_window::name)
+    views_window::find(&s.layout, id)
 }
 
-fn away_line(name: &str, n: usize) -> String {
+fn name_of(l: &Live, key: WinKey) -> Option<String> {
+    stored_window(l, key).map(views_window::name)
+}
+
+fn kind_of(l: &Live, key: WinKey) -> CardKind {
+    stored_window(l, key).map_or(CardKind::View, views_window::kind)
+}
+
+fn away_line(name: &str, n: usize, of: CardKind) -> String {
+    let runs = match (of, n) {
+        (CardKind::View, _) => "",
+        (CardKind::Terminal, 1) => ", which keeps running",
+        (CardKind::Terminal, _) => ", which keep running",
+    };
     let with = match n {
         0 => String::new(),
-        n => format!(" with {}", its_cards(n)),
+        n => format!(" with {}{runs}", its_cards(n)),
     };
     format!("{name} minimised{with}: the round symbol at the section's top right brings it back")
 }
@@ -199,7 +224,7 @@ pub(crate) fn last_card_line(l: &Live, view: ViewId) -> Option<String> {
     let mut others = s.open.views.iter().filter(|c| **c != Card::View(view));
     (!others.any(|v| cards.contains(v)))
         .then(|| name_of(l, key))?
-        .map(|name| away_line(&name, cards.len()))
+        .map(|name| away_line(&name, cards.len(), CardKind::View))
 }
 
 fn its_cards(n: usize) -> String {
@@ -279,7 +304,19 @@ fn settle_with(
 
 pub(crate) fn rename(l: &mut Live, root: NodeId, id: ViewsWindowId, name: String) {
     let name: String = name.chars().filter(|c| !c.is_control()).take(80).collect();
-    arrange(
+    let (label, said) = match stored_window(l, (root, id)) {
+        Some(w) if views_window::kind(w) == CardKind::Terminal => {
+            let was = views_window::name(w);
+            let now = views_window::name(&ViewsWindow {
+                name: name.clone(),
+                ..w.clone()
+            });
+            let said = format!("terminal window renamed to {now} (u undoes)");
+            (format!("rename {was} to {now}"), Some(said))
+        }
+        _ => ("rename the Views window".into(), None),
+    };
+    let renamed = arrange(
         l,
         root,
         |s| {
@@ -287,8 +324,11 @@ pub(crate) fn rename(l: &mut Live, root: NodeId, id: ViewsWindowId, name: String
                 w.name = name;
             }
         },
-        Some("rename the Views window"),
+        Some(&label),
     );
+    if let Some(said) = said.filter(|_| renamed) {
+        l.model.status = said;
+    }
 }
 
 impl Workbench {
@@ -349,7 +389,10 @@ impl Workbench {
         window: &mut Window,
         cx: &mut Context<Self>,
     ) {
+        let kind = (self.live_ref()).map_or(CardKind::View, |l| kind_of(l, key));
+        let shells = kind == CardKind::Terminal;
         match hit {
+            ViewsWinHit::Add | ViewsWinHit::Close | ViewsWinHit::CloseTab(_) if shells => {}
             ViewsWinHit::Add => {
                 self.select_views(key, cx);
                 self.views_menu = match self.views_menu {
@@ -365,20 +408,36 @@ impl Workbench {
             ViewsWinHit::Rename => self.start_views_rename(key, window, cx),
             ViewsWinHit::Hold(at) => {
                 self.views_menu = None;
-                self.select_views(key, cx);
+                match kind {
+                    CardKind::View => self.select_views(key, cx),
+                    CardKind::Terminal => self.keys_to_a_shell_of(key, window, cx),
+                }
                 let held = Held::Tile(SectionTile::Views(key.1));
                 self.start_carry(held, key.0, at, None, cx);
             }
             ViewsWinHit::HoldTab(id, at, tab) => {
                 self.views_menu = None;
+                if shells {
+                    self.keys_to_a_shell_of(key, window, cx);
+                }
                 let tab = self.drawn_camera().world_rect(tab);
                 self.start_tab_carry(id, key.0, tab, at, cx);
             }
             ViewsWinHit::Show(_) if std::mem::take(&mut self.suppress_head_click) => {}
-            ViewsWinHit::Show(id) => self.show_views((key.0, id), cx),
+            ViewsWinHit::Show(id) => {
+                self.show_views((key.0, id), cx);
+                if shells {
+                    self.keys_to_a_shell_of((key.0, id), window, cx);
+                }
+            }
             ViewsWinHit::CloseTab(id) => self.close_views((key.0, id), cx),
             ViewsWinHit::RenameTab(id) => self.start_views_rename((key.0, id), window, cx),
-            ViewsWinHit::Back => self.bring_back_views(key, cx),
+            ViewsWinHit::Back => {
+                self.bring_back_views(key, cx);
+                if shells {
+                    self.keys_to_a_shell_of(key, window, cx);
+                }
+            }
         }
     }
 
@@ -434,10 +493,10 @@ impl Workbench {
         let Some(name) = name_of(l, key) else {
             return;
         };
-        let n = cards_of(l, key).len();
+        let (n, kind) = (cards_of(l, key).len(), kind_of(l, key));
         let away = |s: &mut SectionLayout| views_window::minimise(s, key.1, true);
         change(l, key.0, away, &format!("minimise {name}"));
-        l.model.status = away_line(&name, n);
+        l.model.status = away_line(&name, n, kind);
         cx.notify();
     }
 

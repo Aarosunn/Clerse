@@ -9,8 +9,8 @@ use crate::state::{IdMap, IdSet};
 use std::collections::{BTreeSet, HashMap, HashSet};
 
 use clerse_protocol::{
-    AgentStatus, Author, Card, Driver, EndReason, FIRST_ACCOUNT, FileChange, FilePatch, Node,
-    NodeId, NodeStatus, PermissionOutcome, PermissionRequest, PlanTask, ProjectId, Role,
+    AgentStatus, Author, Card, CardKind, Driver, EndReason, FIRST_ACCOUNT, FileChange, FilePatch,
+    Node, NodeId, NodeStatus, PermissionOutcome, PermissionRequest, PlanTask, ProjectId, Role,
     RuleSource, SectionLayout, SectionTile, TaskStatus, ToolCall, ToolKind, ToolStop,
 };
 use serde_json::Value;
@@ -64,6 +64,7 @@ pub struct UiState {
     pub reply_editing: Option<NodeId>,
     pub context_open: Option<WinId>,
     pub lit: Option<Lit>,
+    pub keys_in: Option<Card>,
     pub view_owners: HashMap<clerse_protocol::ViewId, ViewOwner>,
     pub card_max: Option<clerse_protocol::ViewId>,
     pub dock_pick: HashMap<NodeId, NodeId>,
@@ -558,7 +559,7 @@ fn derive_scene(model: &Model, ui: &UiState, now_ms: i64, scope: &Scope) -> Deri
         w
     };
     let mut view_rect: Vec<Option<(Rect, Option<SectionId>)>> = vec![None; views.len()];
-    let chat_of: HashMap<WinId, NodeId> = (chats.iter().zip(&chat_w))
+    let mut chat_of: HashMap<WinId, NodeId> = (chats.iter().zip(&chat_w))
         .flat_map(|((root, ..), (main, branches))| {
             (std::iter::once(main).chain(branches)).map(|w| (w.id, *root))
         })
@@ -583,7 +584,7 @@ fn derive_scene(model: &Model, ui: &UiState, now_ms: i64, scope: &Scope) -> Deri
         let mut open_branches: Vec<NodeId> = branches.iter().map(|&ti| threads[ti].head).collect();
         open_branches.sort_unstable();
         let ids = tiled.iter().map(|&i| Card::View(views[i].0.id)).collect();
-        let open = Open {
+        let mut open = Open {
             branches: open_branches,
             agents: (open_sides.iter())
                 .filter(|(chat, _)| chat == root)
@@ -612,6 +613,7 @@ fn derive_scene(model: &Model, ui: &UiState, now_ms: i64, scope: &Scope) -> Deri
         for (_, tab) in ui.peeked.iter().filter(|(chat, _)| chat == root) {
             views_window::show(&mut base, *tab);
         }
+        open.views.extend(windows::terminals_in(model, &base));
         let mut layout = section::settle(&base, &home, &open);
         if flows {
             let saved = model.layout.iter().flat_map(|l| &l.sections);
@@ -652,9 +654,22 @@ fn derive_scene(model: &Model, ui: &UiState, now_ms: i64, scope: &Scope) -> Deri
             }
             _ => None,
         };
-        for w in views_wins.iter_mut().filter(|w| Some(w.id) == sel) {
-            w.sel = true;
-            d.scene.views_lit = true;
+        let has_keys = ui.keys_in.map(viewer::card_win);
+        for w in &mut views_wins {
+            w.sel = match w.kind {
+                CardKind::View => Some(w.id) == sel && has_keys.is_none(),
+                CardKind::Terminal => has_keys.is_some_and(|id| w.cards.contains(&id)),
+            };
+            d.scene.views_lit |= w.sel;
+            for tab in w.tabs.iter_mut().filter(|t| t.id != w.id) {
+                tab.running = views_window::find(&drawn.layout, tab.id)
+                    .is_some_and(|w| windows::is_busy(model, w));
+            }
+        }
+        let mut symbols = views_window::symbols(&drawn.layout, &drawn.open);
+        for m in &mut symbols {
+            m.running =
+                views_window::find(&drawn.layout, m.id).is_some_and(|w| windows::is_busy(model, w));
         }
         let max = (ui.card_max).and_then(|m| {
             let (id, _) = solved
@@ -702,7 +717,7 @@ fn derive_scene(model: &Model, ui: &UiState, now_ms: i64, scope: &Scope) -> Deri
                 pinned: model.pinned(*root),
                 gutters: solved.gutters.clone(),
                 views: views_wins,
-                symbols: views_window::symbols(&drawn.layout, &drawn.open),
+                symbols,
             }),
         });
         for (i, r) in free {
@@ -730,6 +745,13 @@ fn derive_scene(model: &Model, ui: &UiState, now_ms: i64, scope: &Scope) -> Deri
             let r = solved.tile(SectionTile::Branch(w.id as NodeId));
             let r = r.expect("every open branch is a tile");
             d.scene.windows.push(placed(w, r));
+        }
+        for (card, r) in solved.cards.iter().flat_map(|(_, c)| &c.cards) {
+            if let Some(mut w) = windows::terminal_window(model, *card, *r) {
+                w.section = Some(id);
+                chat_of.insert(w.id, *root);
+                d.scene.windows.push(w);
+            }
         }
         d.sections.push(drawn);
     }
@@ -1147,9 +1169,9 @@ pub use sides::Sides;
 pub use sides::agent_text;
 use tested::{sweep_test_counts, test_counts};
 pub use tool_rows::*;
-pub use windows::KeptThreads;
 pub use windows::written;
 pub(crate) use windows::*;
+pub use windows::{KeptThreads, terminal_name};
 
 #[cfg(test)]
 mod abroad_tests;

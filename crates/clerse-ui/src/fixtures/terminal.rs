@@ -9,7 +9,7 @@ const RECORDED_AT: TerminalSize = TerminalSize {
     columns: 77,
     rows: 16,
 };
-const RECORDED: &str = concat!(
+pub const RECORDED: &str = concat!(
     "\x1b]133;A\x07\x1b[34m~/clerse\x1b[m \x1b[33mmain\x1b[m \x1b[90m$ \x1b[m",
     "\x1b]133;B\x07git status\r\n\x1b]133;C\x07",
     "On branch main\r\n",

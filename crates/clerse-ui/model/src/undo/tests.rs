@@ -568,3 +568,35 @@ fn undo_brings_a_terminal_back_to_its_section_and_leaves_view_3() {
     assert_eq!(step.applied(&without, true), with);
     assert_eq!(step.applied(&with, false), without);
 }
+
+#[test]
+fn a_shell_opened_since_stands_once_in_the_window_an_undo_would_take() {
+    use clerse_protocol::{Card, SectionLayout, ViewsWindow};
+    let window = |id, cards: &[i64]| ViewsWindow {
+        id,
+        cards: (cards.iter())
+            .map(|&terminal| Card::Terminal { terminal })
+            .collect(),
+        ..Default::default()
+    };
+    let canvas = |windows: [&[ViewsWindow]; 2]| {
+        let home = crate::canvas::section::Home::new((860., 900.), false);
+        let section = |(root, windows): (i64, &[ViewsWindow])| SectionLayout {
+            windows: windows.to_vec(),
+            ..home.layout(root, (0., 0.))
+        };
+        CanvasLayout {
+            sections: [1, 2].into_iter().zip(windows).map(section).collect(),
+            ..Default::default()
+        }
+    };
+    let before = canvas([&[window(1, &[1, 2])], &[]]);
+    let after = canvas([&[window(1, &[2])], &[window(1, &[1])]]);
+    let step = Placements::between(1, &before, &after);
+    for since in [&[3][..], &[3, 4, 5]] {
+        let now = canvas([&[window(1, &[2])], &[window(1, &[&[1], since].concat())]]);
+        let back = canvas([&[window(1, &[1, 2])], &[window(1, since)]]);
+        assert_eq!(step.applied(&now, true), back);
+        assert_eq!(step.applied(&back, false), now);
+    }
+}
