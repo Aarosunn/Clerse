@@ -35,7 +35,7 @@ struct State {
     protocol: u32,
     refuses_to_open: bool,
     refuses_to_close: bool,
-    holds: Option<(&'static str, Hold)>,
+    holds: Vec<(&'static str, Hold)>,
     connections: usize,
 }
 
@@ -103,7 +103,7 @@ impl Keeper {
                 protocol: PROTOCOL,
                 refuses_to_open: false,
                 refuses_to_close: false,
-                holds: None,
+                holds: vec![],
                 connections: 0,
             }),
             news: watch::Sender::new(()),
@@ -177,7 +177,7 @@ impl Keeper {
 
     pub(super) fn holds_the_next(&self, call: &'static str) -> Hold {
         let hold = Hold(Arc::new(Barrier::new(2)));
-        self.state().holds = Some((call, hold.clone()));
+        self.state().holds.push((call, hold.clone()));
         hold
     }
 
@@ -309,7 +309,8 @@ impl Keeper {
         let held = {
             let mut state = self.state();
             state.asked.push(asked);
-            state.holds.take_if(|(call, _)| *call == asked)
+            let at = state.holds.iter().position(|(call, _)| *call == asked);
+            at.map(|at| state.holds.remove(at))
         };
         let listed_before_the_hold = self.lists();
         if let Some((_, hold)) = held {

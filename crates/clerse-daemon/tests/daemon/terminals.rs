@@ -1086,6 +1086,18 @@ async fn a_client_that_never_reads_has_a_limit() {
 }
 
 #[tokio::test]
+async fn forty_waiting_reads_are_no_limit() {
+    let stage = Stage::new().await;
+    let mut window = stage.window().await;
+    let (quiet, other) = (window.opens().await.shell.0, window.opens().await.shell.0);
+    window.sends_all(waiting_reads(&quiet, 40)).await;
+    until("all reads wait", || stage.keeper.was_asked_to("read") == 40).await;
+    window.types(&other, b"word").await;
+    let shown = window.try_read(&other, 0).await.unwrap();
+    assert_eq!(text(&shown), "word");
+}
+
+#[tokio::test]
 async fn keys_of_a_cut_connection_are_dropped() {
     let stage = Stage::new().await;
     let (mut cut, mut other) = (stage.window().await, stage.window().await);
@@ -1110,6 +1122,40 @@ async fn keys_of_a_cut_connection_are_dropped() {
     other.types(&shell, b"z").await;
     assert_eq!(text(&other.try_read(&shell, 0).await.unwrap()), "0z");
     assert_eq!(stage.keeper.was_asked_to("write"), 3, "0, a and z");
+}
+
+#[tokio::test]
+async fn keys_of_a_cut_connection_are_dropped_also_while_another_call_of_it_goes_on() {
+    let stage = Stage::new().await;
+    let (mut cut, mut other) = (stage.window().await, stage.window().await);
+    let shell = other.opens().await.shell.0;
+    let connections = stage.keeper.connections();
+    let [open, write] = ["open", "write"].map(|call| stage.keeper.holds_the_next(call));
+    let new = json!({"project_id": cut.project, "cols": 80, "rows": 24});
+    cut.sends_all([
+        (1, "terminal.open", new),
+        (2, "terminal.write", sent(&shell, b"a")),
+        (3, "terminal.write", sent(&shell, b"b")),
+    ])
+    .await;
+    open.has_the_call().await;
+    write.has_the_call().await;
+    cut.until_all_is_taken().await;
+    drop(cut);
+    for _ in 0..3 {
+        other.list().await;
+    }
+    write.lets_it_go_on().await;
+    let typed = async { while text(&other.try_read(&shell, 0).await.unwrap()).is_empty() {} };
+    timeout(WAIT, typed).await.expect("what it had is typed");
+    other.types(&shell, b"z").await;
+    assert_eq!(text(&other.try_read(&shell, 0).await.unwrap()), "az");
+    assert_eq!(
+        stage.keeper.connections(),
+        connections + 1,
+        "its line stays"
+    );
+    open.lets_it_go_on().await;
 }
 
 #[tokio::test]

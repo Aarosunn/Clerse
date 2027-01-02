@@ -646,6 +646,53 @@ fn what_an_agent_runs_gets_in_nowhere_and_ends_no_shell() {
     stage.only_the_keeper_is_left();
 }
 
+#[test]
+fn what_was_missed_comes_or_the_gap_is_named() {
+    const KEPT: u64 = 2 * 1024 * 1024;
+    let stage = Stage::new();
+    let mut daemon = stage.starts("bin");
+    let mut window = stage.window();
+    let terminal = window.opens();
+    let mut reader = Reader::at_a_plain_prompt(&mut window, &terminal);
+    let (words, done) = (stage.file("words"), stage.file("done"));
+    let (fifo, touch) = (words.display(), done.display());
+    reader.runs(&mut window, &format!("mkfifo {fifo}; exec 3<>{fifo}"));
+    let prints = "read -r n <&3; i=0; while [ $i -lt $n ]; do i=$((i+1)); echo line $i; done";
+    let prints_while_away = |reader: &mut Reader, window: Window, count: u32| {
+        let mut window = window;
+        reader.types(&mut window, &format!("{prints}; touch {touch}\n"));
+        drop(window);
+        says(&words, &count.to_string());
+        wait_until("all that is printed", || done.exists());
+        std::fs::remove_file(&done).unwrap();
+        stage.window()
+    };
+
+    window = prints_while_away(&mut reader, window, 1000);
+    let missed: String = (1..=1000).map(|n| format!("line {n}\r\n")).collect();
+    assert_eq!(reader.until(&mut window, PROMPT), missed);
+
+    window = prints_while_away(&mut reader, window, 200_000);
+    let asks = |from: u64| json!({"shell": terminal.shell, "from": from, "wait": true});
+    let shown = window.asks("terminal.read", asks(reader.at));
+    let shown: TerminalOutput = serde_json::from_value(shown).unwrap();
+    let gap = shown.shown.from - reader.at;
+    assert!(gap > 0 && shown.shown.start.is_some(), "a gap of {gap}");
+    assert_eq!(shown.shown.skipped, None, "nobody asked to skip");
+    let first = String::from_utf8(bytes(&shown)).unwrap();
+    assert!(first.starts_with("line "), "it begins with a line");
+    reader.at = shown.shown.end;
+    reader.unread = first;
+    let all = reader.until(&mut window, PROMPT);
+    assert!(all.ends_with("line 199999\r\nline 200000\r\n"));
+    assert!(all.len() as u64 <= KEPT && all.len() as u64 > KEPT - 8192);
+
+    window.closes(&terminal);
+    window.stops();
+    assert!(daemon.wait().unwrap().success());
+    stage.only_the_keeper_is_left();
+}
+
 const ASKS_FOR_A_PERMISSION: &str = r#"#!/bin/sh
 while read -r line; do
     case "$line" in
