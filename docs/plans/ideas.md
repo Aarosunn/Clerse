@@ -185,7 +185,7 @@ leaves out the `description` that Claude sends with every call; the permission c
 1. Show that description as the headline, the command beneath it.
 2. Format the command with the crate `tree-sitter-bash` (Rust, accepts half-written commands): one step per line for `|`, `&&`, `;`; the
    command's name stands out, flags are dim; a long heredoc folds to "heredoc, N lines" and opens on a click. Colours from
-   `crates/clerse-ui/src/hub/live/shell.rs`. A pure function in `crates/clerse-ui/src/derive/`, with unit tests.
+   `crates/clerse-ui/model/src/hub/live/shell.rs`. A pure function in `crates/clerse-ui/model/src/derive/`, with unit tests.
 3. Later, only if wanted: sort commands (read, write, delete, network, install) and mark `rm -rf`, `curl | sh`, `sudo`, `eval` and writes
    outside the repo. Display only: it never blocks or allows anything. `sh -c`, `eval` and `$(...)` read "can't summarize", never "safe".
 
@@ -202,7 +202,7 @@ Owner, 2026-12-20: full keyboard control is planned but put off. Features only n
 When it starts:
 - A key to close a chat (only the button exists, and `u` to open it again) and one for New chat (`ctrl-n` adds a project).
 - With two permission cards open in one chat `y` answers the oldest, or the one clicked last (`front` in
-  `crates/clerse-ui/src/state/mod.rs`). Is that the right one?
+  `crates/clerse-ui/model/src/state/mod.rs`). Is that the right one?
 - Esc stops the reply (today only `ctrl-c` and the stop button do).
 - Reach a Views window with the keyboard (`a` and `o` open lists only).
 - The `?` sheet lists only some keys; the round buttons, drags and the rail have none.
