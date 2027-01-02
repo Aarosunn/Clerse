@@ -893,6 +893,65 @@ fn a_late_window_gets_the_same_picture_when_much_is_gone() {
     assert!(whole.cursor == late.cursor, "the cursors differ");
 }
 
+#[test]
+fn a_reader_far_behind_may_skip_to_the_last_lines() {
+    const LEFT: usize = 64 * 1024;
+    const SKIPS_ABOVE: usize = 256 * 1024;
+    let (data, mut daemon, mut reader) = with_a_shell();
+    let line = |n| format!("\x1b[3{}mline {n} of many words 漢\n", n % 8);
+    let long = (0..12_000).map(line).collect::<String>();
+    std::fs::write(data.home.path().join("long"), long).unwrap();
+    reader.runs(&mut daemon, r"printf '\033[1;44m'");
+    reader.runs(&mut daemon, "cat long");
+    let all = &reader.all;
+    let mut small = clerse_shells::Kept::new(LEFT, COLS, ROWS);
+    small.add(all);
+    let begins = small.since(0).first;
+
+    let mut asks = |from: u64, most: Option<u32>, skip| {
+        let shell = reader.shell.clone();
+        let wait = false;
+        let read = Call::Read {
+            shell,
+            from,
+            wait,
+            most,
+            skip,
+        };
+        let shown: TerminalShown = serde_json::from_value(daemon.asks(read).unwrap()).unwrap();
+        let (from, end) = (shown.from as usize, shown.end as usize);
+        assert!(bytes(&shown) == all[from..end], "other bytes");
+        (
+            from,
+            end - from,
+            shown.skipped,
+            shown.start.map(|start| start.0),
+        )
+    };
+    let begins_at = begins as usize;
+    let from = 7;
+    let skipped = Some(begins - from);
+    assert_eq!(
+        asks(from, Some(1000), true),
+        (begins_at, 1000, skipped, Some(small.start()))
+    );
+    let rest = all.len() - begins_at;
+    assert_eq!(
+        asks(from, None, true),
+        (begins_at, rest, skipped, Some(small.start()))
+    );
+    assert_eq!(asks(from, Some(1000), false), (7, 1000, None, None));
+    assert_eq!(asks(begins, Some(1), true), (begins_at, 1, None, None));
+    let not_far = all.len() - SKIPS_ABOVE;
+    let whole = (not_far, SKIPS_ABOVE, None, None);
+    assert_eq!(asks(not_far as u64, None, true), whole);
+    let too_far = asks(not_far as u64 - 1, None, true);
+    assert_eq!(
+        (too_far.0, too_far.2),
+        (begins_at, Some(begins - not_far as u64 + 1))
+    );
+}
+
 fn most_memory(pid: i32) -> usize {
     let status = std::fs::read_to_string(format!("/proc/{pid}/status")).unwrap();
     let line = status.lines().find_map(|l| l.strip_prefix("VmHWM:"));

@@ -112,7 +112,8 @@ async fn a_client_that_says_who_it_is_gets_in_and_an_answer_without_new_fields()
     assert_eq!(refused.0, "bad_request", "{}", refused.1);
     let who = json!({"key": env.key(), "client": UPLOAD, "lean": true});
     let version = c.ask("daemon.version", who).await;
-    assert_eq!(version["can"], json!(["numbers", "once", "files"]));
+    let can = version["can"].as_array().unwrap();
+    assert_eq!(can[..3], ["numbers", "once", "files"]);
     assert_eq!(version["lean"], true);
     for new in ["machine", "now", "locked"] {
         assert_eq!(version.get(new), None, "{version}");

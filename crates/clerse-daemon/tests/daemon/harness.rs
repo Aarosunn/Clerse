@@ -73,18 +73,7 @@ impl Env {
     }
 
     pub(crate) async fn build(dir: tempfile::TempDir, fixture: &str, extra_env: &str) -> Env {
-        let script = dir.path().join("claude.sh");
-        std::fs::write(
-            &script,
-            format!(
-                "#!/bin/sh\nFAKE_CLAUDE_LOG='{}' FAKE_CLAUDE_FIXTURE='{fixture}' {} exec '{}' \"$@\"\n",
-                dir.path().join("fake.log").display(),
-                extra_env,
-                env!("CARGO_BIN_EXE_clerse-fake-claude"),
-            ),
-        )
-        .unwrap();
-        std::fs::set_permissions(&script, std::fs::Permissions::from_mode(0o755)).unwrap();
+        write_fake_claude(dir.path(), fixture, extra_env);
         std::fs::create_dir(dir.path().join("proj")).unwrap();
         let mut env = Env {
             dir,
@@ -193,6 +182,21 @@ impl Env {
     pub(crate) fn log(&self) -> String {
         std::fs::read_to_string(self.dir.path().join("fake.log")).unwrap_or_default()
     }
+}
+
+pub(crate) fn write_fake_claude(dir: &Path, fixture: &str, extra_env: &str) {
+    let script = dir.join("claude.sh");
+    std::fs::write(
+        &script,
+        format!(
+            "#!/bin/sh\nFAKE_CLAUDE_LOG='{}' FAKE_CLAUDE_FIXTURE='{fixture}' {} exec '{}' \"$@\"\n",
+            dir.join("fake.log").display(),
+            extra_env,
+            env!("CARGO_BIN_EXE_clerse-fake-claude"),
+        ),
+    )
+    .unwrap();
+    std::fs::set_permissions(&script, std::fs::Permissions::from_mode(0o755)).unwrap();
 }
 
 pub(crate) struct Db(rusqlite::Connection);

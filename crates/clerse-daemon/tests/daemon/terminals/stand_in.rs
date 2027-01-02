@@ -31,6 +31,7 @@ struct State {
     shells: Vec<Held>,
     opened: Vec<Open>,
     asked: Vec<&'static str>,
+    reads_answered: usize,
     protocol: u32,
     refuses_to_open: bool,
     refuses_to_close: bool,
@@ -98,6 +99,7 @@ impl Keeper {
                 shells: vec![],
                 opened: vec![],
                 asked: vec![],
+                reads_answered: 0,
                 protocol: PROTOCOL,
                 refuses_to_open: false,
                 refuses_to_close: false,
@@ -193,8 +195,22 @@ impl Keeper {
         self.state().asked.clone()
     }
 
+    pub(super) fn was_asked_to(&self, what: &str) -> usize {
+        let asked = self.asked().into_iter();
+        asked.filter(|call| *call == what).count()
+    }
+
+    pub(super) fn reads_answered(&self) -> usize {
+        self.state().reads_answered
+    }
+
     pub(super) fn connections(&self) -> usize {
         self.state().connections
+    }
+
+    pub(super) fn prints(&self, shell: &str, bytes: &[u8]) {
+        let printed = |held: &mut Held| held.shown.extend(bytes);
+        self.change(&ShellName(shell.into()), printed).unwrap();
     }
 
     pub(super) fn is_busy(&self, shell: &str) {
@@ -268,6 +284,7 @@ impl Keeper {
         let mut is_silent = self.0.is_silent.subscribe();
         is_silent.wait_for(|is_silent| !is_silent).await.unwrap();
         let Request { id, call } = request;
+        let is_read = matches!(call, Call::Read { .. });
         let outcome = self.carries_out(call).await;
         let outcome = outcome.map_or_else(Outcome::Error, Outcome::Result);
         let said = encode(&Said::Response(Response {
@@ -276,6 +293,7 @@ impl Keeper {
             outcome,
         }));
         let _it_is_gone = out.lock().await.write_all(said.as_bytes()).await;
+        self.state().reads_answered += usize::from(is_read);
     }
 
     async fn carries_out(&self, call: Call) -> Result<Value, RpcError> {
