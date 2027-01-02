@@ -11,7 +11,7 @@ license=('MIT')
 # Linked (ldd on the built binaries): glibc, libgcc (libgcc_s), libxcb, libxkbcommon, libxkbcommon-x11.
 # Loaded at run time by the app itself (/proc/<pid>/maps of a running window): vulkan-icd-loader
 # (libvulkan.so.1), wayland (libwayland-client.so.0). Fonts are bundled and read without libfontconfig.
-# The daemon links only glibc and libgcc. The `claude`, `codex` and `agy` CLIs are your own installs, not dependencies.
+# The daemon and clerse-shells link only glibc and libgcc. The `claude`, `codex` and `agy` CLIs are your own installs, not dependencies.
 depends=('glibc' 'libgcc' 'libxcb' 'libxkbcommon' 'libxkbcommon-x11' 'vulkan-icd-loader' 'wayland')
 optdepends=('vulkan-driver: Vulkan for your GPU (mesa or the vendor driver); the window needs one'
             'yazi: the folder picker for new workspaces (with $TERMINAL set)'
@@ -28,7 +28,7 @@ build() {
   export CARGO_TARGET_DIR="$_root/.target"
   # No path of the builder's home in the programs.
   export RUSTFLAGS="--remap-path-prefix=$_root=clerse --remap-path-prefix=${CARGO_HOME:-$HOME/.cargo}=cargo"
-  cargo build --release --locked --bin clerse --bin clerse-daemon
+  cargo build --release --locked --bin clerse --bin clerse-daemon --bin clerse-shells
 }
 
 _licence() {
@@ -38,6 +38,7 @@ _licence() {
 package() {
   install -Dm755 "$_root/.target/release/clerse" "$pkgdir/usr/bin/clerse"
   install -Dm755 "$_root/.target/release/clerse-daemon" "$pkgdir/usr/bin/clerse-daemon"
+  install -Dm755 "$_root/.target/release/clerse-shells" "$pkgdir/usr/bin/clerse-shells"
   install -Dm644 "$_root/dev/packaging/clerse.desktop" "$pkgdir/usr/share/applications/clerse.desktop"
   install -Dm644 "$_root/dev/packaging/clerse.svg" "$pkgdir/usr/share/icons/hicolor/scalable/apps/clerse.svg"
   install -Dm644 "$_root/LICENSE" "$pkgdir/usr/share/licenses/$pkgname/LICENSE"
