@@ -668,7 +668,9 @@ impl Model {
         of.late.retain(stays);
         let now = self.inbox(chat);
         let held: &[Scheduled] = match now {
-            Some(inbox) if inbox.halted.is_some() => &inbox.scheduled,
+            Some(inbox) if inbox.halted.is_some() || self.asks_about_folder(chat) => {
+                &inbox.scheduled
+            }
             _ => &[],
         };
         let gone = before.iter().filter(|w| !waits.contains(&w.schedule));

@@ -997,3 +997,71 @@ fn a_folder_that_agents_wait_for_is_one_row_that_leads_to_its_chat() {
     l.folder_waits.to_mut().clear();
     assert!(texts(&l, &st).is_empty());
 }
+
+#[test]
+fn a_chat_whose_message_waits_for_the_folder_stands_in_waiting() {
+    let asks = |chat, project, since, says: &str| crate::state::AskingChat {
+        chat,
+        project,
+        about: clerse_protocol::FolderAsked {
+            driver: Driver::Claude,
+            path: "/there".into(),
+        },
+        says: says.into(),
+        since,
+    };
+    let mut l = asks_nothing();
+    l.asking_chats = vec![asks(4, 2, NOW - 60_000, "look at it")].into();
+    let mut st = opened(&l);
+    let seen = |l: &Live, st: &MenuState| {
+        let w = waiting_of(l, st);
+        let (i, open) = open_row(&w);
+        let lines = open.code.lines.iter().map(|l| l[0].text.clone());
+        let lines: Vec<String> = lines.collect();
+        (
+            w.rows.len(),
+            w.rows[i].place.clone(),
+            lines,
+            open.reason.unwrap(),
+        )
+    };
+    let title = "This folder has its own Claude settings";
+    let says = |who| format!("{title}. {who} for your answer, in the thread.");
+    let (rows, place, lines, reason) = seen(&l, &st);
+    assert_eq!((rows, place.as_str()), (1, "there / theirs"));
+    assert_eq!(
+        (lines, reason),
+        (vec!["look at it".into()], says("This message waits"))
+    );
+    let there = Action::Open {
+        project: 2,
+        node: Some(4),
+    };
+    assert_eq!(keys(&mut st, &l, &["enter"]), [there]);
+    let ws = workspaces(&l);
+    let busy = ws.iter().find(|w| w.p.id == 2).unwrap().busy;
+    assert_eq!(busy, Some(Busy::Waiting { deadline_ms: None }));
+
+    (l.asking_chats.to_mut()).push(asks(3, 2, NOW - 30_000, "and this"));
+    let (rows, _, lines, reason) = seen(&l, &st);
+    assert_eq!((rows, lines.len()), (1, 2));
+    assert_eq!(reason, says("These messages wait"));
+    l.folder_waits = vec![folder_wait(1, 2, 4, NOW)].into();
+    let (rows, _, lines, reason) = seen(&l, &st);
+    assert_eq!(
+        (rows, lines),
+        (
+            1,
+            ["task 1", "look at it", "and this"]
+                .map(String::from)
+                .into()
+        )
+    );
+    assert_eq!(reason, says("These agents and messages wait"));
+}
+
+fn asks_nothing() -> Live<'static> {
+    let mut l = asks();
+    l.pending.to_mut().clear();
+    l
+}

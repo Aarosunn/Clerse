@@ -59,7 +59,7 @@ pub(super) fn ws_of<'a>(live: &'a Live<'_>, p: &'a Project) -> Ws<'a> {
     let mut asked = (live.pending.iter())
         .filter(|r| r.project_id == p.id)
         .map(|r| r.deadline_ms)
-        .chain((live.folder_waits.iter().any(|a| a.project_id == p.id)).then_some(None))
+        .chain((live.folder_waiters_in(p.id).next().is_some()).then_some(None))
         .peekable();
     let waiting = (asked.peek().is_some()).then(|| asked.flatten().min());
     let on_canvas = (live.nodes.on_canvas.as_ref()).is_some_and(|(open, _)| *open == p.id);
@@ -111,28 +111,28 @@ fn chat_hit(w: &Ws, words: &str) -> Option<NodeId> {
 #[derive(Clone, Copy)]
 pub(super) enum Wait<'a> {
     Request(&'a PermissionRequest),
-    Folder(&'a Agent),
+    Folder(FolderWaiter<'a>),
 }
 
 impl Wait<'_> {
     pub(super) fn id(self) -> String {
         match self {
             Wait::Request(r) => r.request_id.clone(),
-            Wait::Folder(a) => format!("folder:{}", a.project_id),
+            Wait::Folder(w) => format!("folder:{}", w.at().0),
         }
     }
 
     pub(super) fn at(self) -> (ProjectId, NodeId) {
         match self {
             Wait::Request(r) => (r.project_id, r.node_id),
-            Wait::Folder(a) => (a.project_id, a.parent_node_id),
+            Wait::Folder(w) => w.at(),
         }
     }
 
     fn times(self) -> (Option<i64>, Option<i64>) {
         match self {
             Wait::Request(r) => (r.requested_at, r.deadline_ms),
-            Wait::Folder(a) => (Some(a.started_at), None),
+            Wait::Folder(w) => (Some(w.since()), None),
         }
     }
 }
@@ -186,7 +186,8 @@ impl<'a> Ctx<'a> {
     }
 
     pub(super) fn pending(&self) -> Vec<Wait<'a>> {
-        let folders = folders_asked(&self.live.folder_waits).map(Wait::Folder);
+        let folders = folders_asked(&self.live.folder_waits, &self.live.asking_chats);
+        let folders = folders.into_iter().map(Wait::Folder);
         let requests = waiting(&self.live.pending, self.s).map(Wait::Request);
         let mut v: Vec<Wait> = requests.chain(folders).collect();
         v.sort_by_cached_key(|w| {
