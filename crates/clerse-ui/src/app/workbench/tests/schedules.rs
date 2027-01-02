@@ -485,6 +485,49 @@ fn a_missed_one_stands_in_the_box_with_its_word(cx: &mut TestAppContext) {
 }
 
 #[gpui::test]
+fn each_cross_on_a_missed_one_gives_its_own_six_seconds(cx: &mut TestAppContext) {
+    let (wb, cx) = a_chat(cx);
+    hears(&wb, cx, &[missed(1, utc("2027-01-03T19:00:00Z"))]);
+    advance_chats(cx, 1.);
+
+    press(cx, "set-x-1");
+    advance_chats(cx, 2.);
+    press(cx, "set-undo-1");
+    press(cx, "set-x-1");
+    advance_chats(cx, 5.);
+    says(cx, "set-at-1", "Yesterday 2:00 PM removed");
+    assert_eq!(asked(&wb, cx), [], "the first cross was undone");
+    assert!(is_there(cx, "set-undo-1"));
+
+    advance_chats(cx, 1.5);
+    assert_eq!(asked(&wb, cx), [Call::ScheduleDelete { schedule_id: 1 }]);
+    assert!(!is_there(cx, "missed-1"));
+}
+
+#[gpui::test]
+fn a_cross_after_a_refused_one_gives_its_own_six_seconds(cx: &mut TestAppContext) {
+    let (wb, cx) = a_chat(cx);
+    hears(&wb, cx, &[once(1, utc("2027-01-05T13:30:00Z"))]);
+    press(cx, "later-clock");
+    let delete = Call::ScheduleDelete { schedule_id: 1 };
+
+    press(cx, "set-x-1");
+    assert_eq!(asked(&wb, cx), std::slice::from_ref(&delete));
+    answers(&wb, cx, &delete, Err(no("try again")));
+    says(cx, "set-at-1", "Tomorrow 8:30 AM");
+    advance_chats(cx, 2.);
+
+    press(cx, "set-x-1");
+    assert_eq!(asked(&wb, cx), std::slice::from_ref(&delete));
+    hears(&wb, cx, &[]);
+    answers(&wb, cx, &delete, Ok(json!(null)));
+    advance_chats(cx, 5.);
+    assert!(is_there(cx, "set-undo-1"), "the second cross still stands");
+    advance_chats(cx, 1.5);
+    assert!(!is_there(cx, "set-at-1"));
+}
+
+#[gpui::test]
 fn more_than_three_missed_ones_open_with_a_click(cx: &mut TestAppContext) {
     let (wb, cx) = a_chat(cx);
     let at = |id: i64| missed(id, NOW.get() - 10 * HOUR + id * MIN);

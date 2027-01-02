@@ -30,6 +30,7 @@ pub(crate) struct Schedules {
     asked: Option<Asked>,
     told: Vec<Told>,
     removed: Vec<Removed>,
+    last_removal: RemovalId,
     sending: HashSet<ScheduleId>,
     late: HashSet<ScheduleId>,
     sent: HashSet<NodeId>,
@@ -121,8 +122,12 @@ pub(crate) enum Told {
     },
 }
 
+#[derive(Debug, Default, Clone, Copy, PartialEq, Eq)]
+pub(crate) struct RemovalId(u64);
+
 #[derive(Debug)]
 struct Removed {
+    id: RemovalId,
     row: Row,
     gone: Gone,
     undo: Undo,
@@ -374,18 +379,20 @@ impl Model {
         }
     }
 
-    pub(crate) fn remove_schedule(&mut self, chat: NodeId, id: ScheduleId) -> Vec<Call> {
+    pub(crate) fn remove_schedule(
+        &mut self,
+        chat: NodeId,
+        id: ScheduleId,
+    ) -> Option<(RemovalId, Vec<Call>)> {
         let rows = self.schedule_rows(chat);
-        let Some(row) = rows.into_iter().find(|r| r.of.id == id) else {
-            return vec![];
-        };
+        let row = rows.into_iter().find(|r| r.of.id == id)?;
         let waiting = self.waiting_of(id).map(|w| w.message);
         let now = (self.clock)();
         let soon = row.of.next_at.is_some_and(|at| at <= now + COMES_SOON_MS);
         let held = row.stand == Stand::Missed && !soon;
         let calls: Vec<Call> = match row.stand {
-            Stand::Removed => return vec![],
-            Stand::Waits if waiting.is_none() => return vec![],
+            Stand::Removed => return None,
+            Stand::Waits if waiting.is_none() => return None,
             _ if held => vec![],
             _ => {
                 let listed = self
@@ -395,7 +402,10 @@ impl Model {
                 message.into_iter().chain(listed).collect()
             }
         };
+        self.schedules.last_removal.0 += 1;
+        let removal = self.schedules.last_removal;
         self.schedules.removed.push(Removed {
+            id: removal,
             row,
             gone: calls
                 .last()
@@ -403,7 +413,7 @@ impl Model {
             undo: Undo::No,
             over: false,
         });
-        calls
+        Some((removal, calls))
     }
 
     pub(crate) fn undo_removal(&mut self, id: ScheduleId) -> Vec<Call> {
@@ -474,13 +484,14 @@ impl Model {
         vec![]
     }
 
-    pub(crate) fn removal_over(&mut self, id: ScheduleId) -> Vec<Call> {
-        let listed = self.schedule(id).is_some();
-        let removed = &mut self.schedules.removed;
-        let over = |r: &Removed| r.row.of.id == id && r.undo == Undo::No;
-        let Some(i) = removed.iter().position(over) else {
+    pub(crate) fn removal_over(&mut self, removal: RemovalId) -> Vec<Call> {
+        let over = |r: &Removed| r.id == removal && r.undo == Undo::No;
+        let Some(i) = self.schedules.removed.iter().position(over) else {
             return vec![];
         };
+        let id = self.schedules.removed[i].row.of.id;
+        let listed = self.schedule_listed(id);
+        let removed = &mut self.schedules.removed;
         if !listed {
             removed.remove(i);
             return vec![];

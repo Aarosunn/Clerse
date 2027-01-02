@@ -617,15 +617,19 @@ impl Workbench {
         window: &mut Window,
         cx: &mut Context<Self>,
     ) {
+        let mut begun = None;
         self.with_live(window, cx, |l| {
-            let calls = l.model.remove_schedule(chat, id);
-            l.send_all(calls);
+            if let Some((removal, calls)) = l.model.remove_schedule(chat, id) {
+                l.send_all(calls);
+                begun = Some(removal);
+            }
         });
+        let Some(removal) = begun else { return };
         cx.spawn_in(window, async move |this, cx| {
             cx.background_executor().timer(STANDS).await;
             this.update_in(cx, |t, w, cx| {
                 t.with_live(w, cx, |l| {
-                    let calls = l.model.removal_over(id);
+                    let calls = l.model.removal_over(removal);
                     l.send_all(calls);
                     l.dirty = true;
                 });
