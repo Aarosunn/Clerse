@@ -376,7 +376,9 @@ impl Workbench {
         window: &mut Window,
         cx: &mut Context<Self>,
     ) {
-        if !self.is_selected(win) {
+        if self.is_selected(win) {
+            self.end_drawn_refusal();
+        } else {
             self.win_event(WinEvent::Select(win), window, cx);
         }
         self.leave_coming(cx);

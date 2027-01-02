@@ -738,8 +738,8 @@ impl Workbench {
         self.settle_later_words(cx);
         self.input_win = box_at.filter(|_| coming.is_none());
         let status = self.status_at(box_at);
-        let goes_first = matches!(status, Some((_, Tone::Failed { .. } | Tone::Answer)));
-        let refused = self.draw_refused_drop(box_at.filter(|_| !goes_first), cx);
+        let error = matches!(status, Some((_, Tone::Failed { .. })));
+        let refused = self.draw_refused_drop(box_at.filter(|_| !error), cx);
         let status = refused.or(status);
         let for_coming = self.typed_for_coming(cx);
         let shown = self.cursor_shown;

@@ -95,6 +95,7 @@ fn a_new_chat(cx: &mut TestAppContext) -> (Entity<Workbench>, Cx<'_>) {
         m.select(Some(1));
     });
     super::super::side::settle(&wb, cx);
+    advance_chats(cx, 1.);
     sent_all(&wb, cx);
     (wb, cx)
 }
