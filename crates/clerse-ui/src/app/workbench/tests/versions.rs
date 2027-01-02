@@ -645,22 +645,82 @@ fn a_chat_gone_back_to_stays_on_its_own_line_when_a_docked_branch_is_newer(
     );
 }
 
+const NAMES_IT: &str =
+    "the branch \u{201c}Try a table keyed by tool\u{201d}: what you type goes to it";
+
+fn line_over(wb: &Entity<Workbench>, cx: &mut VisualTestContext, chat: WinId) -> Option<String> {
+    draw(cx);
+    wb.read_with(cx, |t, cx| {
+        let said = t.windows[&chat].read(cx).status.clone();
+        said.map(|(line, _)| line)
+    })
+}
+
 #[gpui::test]
 fn the_line_that_names_the_branch_stands_only_over_the_box_of_its_chat(cx: &mut TestAppContext) {
     let (wb, cx) = open_beside_chat_20(cx, true);
-    let line = |cx: &mut VisualTestContext, chat: WinId| {
-        draw(cx);
-        wb.read_with(cx, |t, cx| {
-            let said = t.windows[&chat].read(cx).status.clone();
-            said.map(|(line, _)| line)
-        })
-    };
-    let says = "the branch \u{201c}Try a table keyed by tool\u{201d}: what you type goes to it";
-    assert_eq!(line(cx, 1).as_deref(), Some(says));
+    assert_eq!(line_over(&wb, cx, 1).as_deref(), Some(NAMES_IT));
     click_on(cx, "rail-chat-2");
-    assert_eq!(line(cx, 20), None, "chat 20 has no such branch");
+    assert_eq!(line_over(&wb, cx, 20), None, "chat 20 has no such branch");
     click_on(cx, "rail-chat-1");
-    assert_eq!(line(cx, 1).as_deref(), Some(says));
+    assert_eq!(line_over(&wb, cx, 1).as_deref(), Some(NAMES_IT));
+}
+
+#[gpui::test]
+fn a_line_about_the_branch_shown_goes_when_its_answer_finishes(cx: &mut TestAppContext) {
+    let (wb, cx) = open_beside_chat_20(cx, true);
+    let answers = |cx: &mut VisualTestContext| {
+        let mut node = said(6, Some(5), Role::Assistant, "One");
+        node.status = clerse_protocol::NodeStatus::Streaming;
+        says(&wb, cx, Event::NodeUpdated { node });
+    };
+    let finishes = |cx: &mut VisualTestContext| {
+        let end = Event::Result {
+            node_id: 6,
+            text: "One table".into(),
+            cost_usd: None,
+            usage: json!({}),
+            is_error: false,
+            reason: None,
+        };
+        says(&wb, cx, end);
+    };
+    answers(cx);
+    assert_eq!(line_over(&wb, cx, 1).as_deref(), Some(NAMES_IT));
+    finishes(cx);
+    let named = line_over(&wb, cx, 1);
+
+    answers(cx);
+    let ask = item_of(&wb, cx, 5);
+    click_on(cx, sel(format!("att-1-{ask}-prev")));
+    let refused = crate::derive::FLIP_REFUSED;
+    assert_eq!(line_over(&wb, cx, 1).as_deref(), Some(refused));
+    finishes(cx);
+    let waits = line_over(&wb, cx, 1);
+    assert_eq!((named, waits), (None, None));
+}
+
+#[gpui::test]
+fn a_chat_gone_to_right_after_its_window_turned_keeps_the_branch(cx: &mut TestAppContext) {
+    type Turn = fn(&mut Workbench, usize, &mut gpui::Context<Workbench>);
+    let turns: [(&str, Turn); 2] = [
+        ("its counter", |t, ask, cx| {
+            let next = clerse_theme::components::AttemptsHit::Next;
+            t.step_version(1, ask, 0, next, cx);
+        }),
+        ("a chat named in a list", |t, _, cx| t.go_to_worker(5, cx)),
+    ];
+    let shown = turns.map(|(way, turn)| {
+        let (wb, cx) = open_beside_chat_20(cx, false);
+        click_on(cx, "rail-chat-2");
+        let ask = item_of(&wb, cx, 3);
+        wb.update_in(cx, |t, w, cx| {
+            turn(t, ask, cx);
+            t.go_to_chat(1, w, cx);
+        });
+        (way, box_branch(&wb, cx, 1))
+    });
+    assert_eq!(shown, turns.map(|(way, _)| (way, "try-a-table".into())));
 }
 
 #[gpui::test]
