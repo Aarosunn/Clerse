@@ -524,6 +524,14 @@ impl Model {
             }
             | Call::AccountAdd { .. }
             | Call::DaemonStop { .. } => return None,
+            Call::TerminalList { .. }
+            | Call::TerminalOpen { .. }
+            | Call::TerminalStart { .. }
+            | Call::TerminalRename { .. }
+            | Call::TerminalClose { .. }
+            | Call::TerminalRead { .. }
+            | Call::TerminalWrite { .. }
+            | Call::TerminalResize { .. } => return None,
             Call::BranchCreate { .. }
                 if self.first_message.is_some() || self.sets_time_in_first() =>
             {

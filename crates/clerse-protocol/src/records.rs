@@ -9,6 +9,7 @@ mod copies;
 mod permissions;
 mod repos;
 mod schedules;
+mod terminals;
 mod tools;
 mod usage;
 pub use canvas::*;
@@ -19,6 +20,7 @@ use permissions::some_mode;
 pub use permissions::*;
 pub use repos::*;
 pub use schedules::*;
+pub use terminals::*;
 pub use tools::*;
 pub use usage::*;
 
