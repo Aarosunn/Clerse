@@ -949,6 +949,7 @@ fn a_call_is_answered_after_one_piece_of_a_full_shell_at_most() {
     let keeper = data.keeper();
     for round in 1..=20 {
         let before = reader.at;
+        wait_until("its rest", || stat(keeper).unwrap().state == "S");
         send(keeper, Signal::STOP);
         wait_until("its stop", || stat(keeper).unwrap().state == "T");
         std::fs::write(&go, "\n").unwrap();
