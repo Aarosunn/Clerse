@@ -941,6 +941,7 @@ dependencies = [
  "base64 0.22.1",
  "clerse-math",
  "clerse-protocol",
+ "clerse-sprig",
  "directories",
  "ignore",
  "jiff",
@@ -1039,6 +1040,15 @@ dependencies = [
 ]
 
 [[package]]
+name = "clerse-sprig"
+version = "0.2.3"
+dependencies = [
+ "serde",
+ "serde_json",
+ "tempfile",
+]
+
+[[package]]
 name = "clerse-tape"
 version = "0.2.3"
 dependencies = [
@@ -1063,6 +1073,7 @@ dependencies = [
  "ashpd 0.11.1",
  "clerse-math",
  "clerse-protocol",
+ "clerse-sprig",
  "futures",
  "gpui",
  "gpui_platform",

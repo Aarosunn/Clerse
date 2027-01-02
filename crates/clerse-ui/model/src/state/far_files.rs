@@ -230,7 +230,8 @@ impl FarFiles {
             self.size = next_size(self.size, full, since.elapsed());
         }
         drop(asked.answer.send(said.clone()));
-        Some(self.next_piece())
+        let is_for_the_canvas_too = matches!(call, Call::ViewList { .. });
+        (!is_for_the_canvas_too).then(|| self.next_piece())
     }
 
     pub(super) fn lost(&mut self, call: &Call) -> bool {

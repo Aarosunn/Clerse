@@ -5,6 +5,8 @@ use std::borrow::Cow;
 use std::collections::VecDeque;
 use std::ops::Range;
 
+use clerse_theme::sprig::Piece;
+
 pub use clerse_theme::components::{
     Align, Block, Blocks, Inline, ListItem, PartsBefore, Place, Table,
 };
@@ -251,7 +253,9 @@ fn fit(blocks: &mut Vec<Block>) {
                 items.iter_mut().for_each(|i| fit(&mut i.blocks));
             }
             Block::Quote(inner) => fit(inner),
-            Block::CodeBlock { text, .. } | Block::Formula(text) => text.shrink_to_fit(),
+            Block::CodeBlock { text, .. }
+            | Block::Formula(text)
+            | Block::Sprig(Piece { source: text, .. }) => text.shrink_to_fit(),
             Block::Table(t) => {
                 t.align.shrink_to_fit();
                 t.rows.shrink_to_fit();
@@ -282,7 +286,9 @@ fn clean_and_link(blocks: &mut [Block]) {
                 items.iter_mut().for_each(|i| clean_and_link(&mut i.blocks));
             }
             Block::Quote(inner) => clean_and_link(inner),
-            Block::CodeBlock { text, .. } | Block::Formula(text) => clean(text),
+            Block::CodeBlock { text, .. }
+            | Block::Formula(text)
+            | Block::Sprig(Piece { source: text, .. }) => clean(text),
             Block::Table(t) => {
                 (t.rows.iter_mut().flatten().chain(&mut t.header)).for_each(runs);
             }
@@ -304,7 +310,8 @@ fn shows_something(block: &Block) -> bool {
         | Block::CodeBlock { .. }
         | Block::Rule
         | Block::Table { .. }
-        | Block::Formula(_) => true,
+        | Block::Formula(_)
+        | Block::Sprig(_) => true,
     }
 }
 
@@ -327,7 +334,11 @@ fn flatten<'a>(blocks: impl IntoIterator<Item = &'a Block>, out: &mut Vec<Inline
             }
             Block::List { items, .. } => items.iter().for_each(|i| flatten(&i.blocks, out)),
             Block::Quote(inner) => flatten(inner, out),
-            Block::CodeBlock { .. } | Block::Rule | Block::Table(_) | Block::Formula(_) => {}
+            Block::CodeBlock { .. }
+            | Block::Rule
+            | Block::Table(_)
+            | Block::Formula(_)
+            | Block::Sprig(_) => {}
         }
     }
 }
@@ -609,6 +620,7 @@ impl Builder {
                     self.flush();
                     self.push_block(match found {
                         Found::Formula(source) => Block::Formula(source),
+                        Found::Piece(piece) => Block::Sprig(piece),
                         Found::Unfinished(source) => Block::Paragraph(vec![Inline::plain(source)]),
                     });
                     return;

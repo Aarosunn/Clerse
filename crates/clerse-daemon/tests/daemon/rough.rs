@@ -57,13 +57,13 @@ async fn at_rest(c: &mut Client) -> Vec<Node> {
     nodes
 }
 
-struct Daemon {
-    env: Env,
-    child: Child,
+pub(crate) struct Daemon {
+    pub(crate) env: Env,
+    pub(crate) child: Child,
 }
 
 impl Daemon {
-    async fn new(mut env: Env) -> Self {
+    pub(crate) async fn new(mut env: Env) -> Self {
         env.daemon.take().unwrap().shutdown().await;
         let child = Self::spawn(&env).await;
         Self { env, child }

@@ -2,6 +2,7 @@
 //! when it falls behind. A word lands whole and fades in as one; the last one received waits at
 //! most [`WORD_WAIT`] for its end.
 
+use clerse_theme::sprig::Piece;
 use std::collections::{HashMap, VecDeque};
 use std::hash::Hash;
 
@@ -114,7 +115,7 @@ fn take_block(b: &Block, left: &mut usize) -> Block {
                 text: text[..cut].to_string(),
             }
         }
-        Block::Formula(source) => {
+        Block::Formula(source) | Block::Sprig(Piece { source, .. }) => {
             let cut = floor(source, *left);
             if cut == source.len() {
                 *left -= cut;
@@ -244,7 +245,9 @@ impl Finder {
                         self.blocks(&i.blocks);
                     }
                 }
-                Block::CodeBlock { text, .. } | Block::Formula(text) => self.text(text),
+                Block::CodeBlock { text, .. }
+                | Block::Formula(text)
+                | Block::Sprig(Piece { source: text, .. }) => self.text(text),
                 Block::Quote(inner) => self.blocks(inner),
                 Block::Rule => {}
                 Block::Table(t) => {
