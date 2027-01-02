@@ -45,6 +45,7 @@ struct Added {
 pub enum FolderWait {
     Message,
     Agent,
+    Inbox,
     Nothing,
 }
 
@@ -125,9 +126,17 @@ impl Model {
         }
     }
 
-    fn asked_by_agents(&self, project: ProjectId) -> Vec<AskedFolder> {
+    fn asked_by_others(&self, project: ProjectId) -> Vec<AskedFolder> {
         let agents = self.agents.ask_folder(project);
-        agents.filter_map(|a| self.asked_by(a)).collect()
+        let chats = self.chats_asking(project).map(asked_by_chat);
+        (agents.filter_map(|a| self.asked_by(a)))
+            .chain(chats)
+            .collect()
+    }
+
+    fn chats_asking(&self, project: ProjectId) -> impl Iterator<Item = &AskingChat> {
+        let all = self.asking_chats().iter();
+        all.filter(move |a| a.project == project)
     }
 
     fn asks_about(
@@ -154,12 +163,12 @@ impl Model {
 
     pub fn folder_request(&mut self, now_ms: u64) -> Option<Call> {
         let open = self.project?;
-        let of_agents = self.asked_by_agents(open);
-        if self.folder_asks.is_empty() && of_agents.is_empty() {
+        let of_others = self.asked_by_others(open);
+        if self.folder_asks.is_empty() && of_others.is_empty() {
             return None;
         }
         for (about, ask) in &mut self.folder_asks {
-            let is_shown = ask.waits_in(open) || of_agents.contains(about);
+            let is_shown = ask.waits_in(open) || of_others.contains(about);
             if is_shown && ask.card.is_some() && ask.shown.is_none_or(|s| s.project_id != open) {
                 ask.shown = Some(Shown {
                     project_id: open,
@@ -171,9 +180,9 @@ impl Model {
             return None;
         }
         self.folder_asks
-            .retain(|about, ask| ask.is_waited_for() || ask.answering || of_agents.contains(about));
+            .retain(|about, ask| ask.is_waited_for() || ask.answering || of_others.contains(about));
         let is_new = |about: &AskedFolder| !self.folder_asks.contains_key(about);
-        let about = of_agents.into_iter().find(is_new)?;
+        let about = of_others.into_iter().find(is_new)?;
         let mut ask = FolderAsk::new(open);
         let read = ask.read(about.clone()).pop();
         self.folder_asks.insert(about, ask);
@@ -190,7 +199,7 @@ impl Model {
 
     pub fn waiting_count(&self) -> usize {
         crate::hub::live::waiting(&self.permissions, &self.menu).count()
-            + crate::hub::live::folders_asked(&self.folder_waits).count()
+            + crate::hub::live::folders_asked(&self.folder_waits, self.asking_chats()).len()
     }
 
     pub(super) fn any_node(&self, node: NodeId) -> Option<&Node> {
@@ -227,7 +236,14 @@ impl Model {
             let card = self.folder_asks.get(&self.asked_by(a)?)?.card.as_ref()?;
             Some((a.parent_node_id, card, FolderWait::Agent))
         });
-        of_agent.or_else(|| {
+        let of_chat = || {
+            let mut here = self.chats_asking(open).filter(|a| shows(a.chat));
+            here.find_map(|a| {
+                let card = self.folder_asks.get(&asked_by_chat(a))?.card.as_ref()?;
+                Some((a.chat, card, FolderWait::Inbox))
+            })
+        };
+        of_agent.or_else(of_chat).or_else(|| {
             self.folder_asks.values().find_map(|ask| {
                 let mut at = ask.added.iter().filter_map(|a| self.added_at(a, open));
                 let from = at.find(|&n| shows(n))?;
@@ -340,6 +356,9 @@ impl Model {
         };
         self.agents.folder_answered(ends);
         self.folder_waits.retain(|w| !ends(w));
+        let (answered, asking) = (std::mem::take(&mut self.inboxes.asking).into_iter())
+            .partition(|w| (w.about.driver, Some(&w.about.path)) == (a.driver, a.path.as_ref()));
+        self.inboxes.asking = asking;
         let mut kept = vec![];
         self.folder_asks.retain(|(driver, path), ask| {
             let its = |at: &String| [&its_path, &a.path].iter().any(|p| p.as_ref() == Some(at));
@@ -350,7 +369,27 @@ impl Model {
             }
             !is_answered
         });
-        kept.into_iter().flat_map(|k| self.turn(k.call)).collect()
+        (kept.into_iter())
+            .filter_map(|k| self.behind_the_inbox(k.call, &answered))
+            .collect::<Vec<_>>()
+            .into_iter()
+            .flat_map(|call| self.turn(call))
+            .collect()
+    }
+
+    fn behind_the_inbox(&mut self, call: Call, goes_first: &[AskingChat]) -> Option<Call> {
+        match call {
+            Call::TurnSend {
+                node_id,
+                prompt: text,
+                attachments: files,
+                ..
+            } if goes_first.iter().any(|w| self.one_window(w.chat, node_id)) => {
+                self.went_on.push((node_id, Message { text, files }));
+                None
+            }
+            call => Some(call),
+        }
     }
 
     pub(super) fn folder_answer_failed(&mut self, path: Option<&str>, driver: Driver) {
@@ -447,7 +486,7 @@ impl Model {
         let here = |k: &Kept| k.project_id == open && self.waits_at(&k.call).is_some_and(shows);
         let (back, kept): (Vec<_>, Vec<_>) = all.into_iter().partition(here);
         let any = !back.is_empty();
-        let others = is_added || self.asked_by_agents(open).contains(about);
+        let others = is_added || self.asked_by_others(open).contains(about);
         if any && kept.is_empty() && !others {
             self.folder_asks.remove(about);
         } else if let Some(ask) = self.folder_asks.get_mut(about) {
@@ -487,6 +526,10 @@ impl Model {
             self.on_send_failed(&call);
         }
     }
+}
+
+fn asked_by_chat(a: &AskingChat) -> AskedFolder {
+    (a.about.driver, a.about.path.clone())
 }
 
 impl FolderAsk {

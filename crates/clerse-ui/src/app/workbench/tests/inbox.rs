@@ -1,4 +1,5 @@
 use super::agent_talk::talk_is;
+use super::held::answer;
 use super::refused::{no_spaces, read};
 use super::side::settle;
 use super::*;
@@ -57,6 +58,7 @@ pub(super) fn inbox(waiting: &[ChatMessage]) -> ChatInbox {
         receives: true,
         paused: None,
         error: None,
+        asks_about: None,
         in_row: 0,
         waiting: waiting.to_vec(),
     }
@@ -298,4 +300,37 @@ fn a_chat_that_is_gone_says_so_and_leads_nowhere(cx: &mut TestAppContext) {
     }
     click_on(cx, "waits-cut-7");
     assert_eq!(goes_out(&wb, cx), [Call::MessageDelete { message_id: 7 }]);
+}
+
+#[gpui::test]
+fn a_chat_asks_about_its_folder_before_what_waits_goes_out(cx: &mut TestAppContext) {
+    let (wb, cx) = three_chats(cx);
+    let driver = Driver::Claude;
+    let path = "/w".to_owned();
+    let asks = ChatInbox {
+        asks_about: Some(clerse_protocol::FolderAsked { driver, path }),
+        ..inbox(&two())
+    };
+    now(&wb, cx, asks);
+    let read = Call::FolderGet {
+        project_id: 1,
+        path: Some("/w".into()),
+        driver,
+    };
+    assert_eq!(goes_out(&wb, cx), std::slice::from_ref(&read));
+    let found = json!([{"kind": "hook", "file": ".claude/settings.json", "name": "Stop",
+                        "text": "make lint"}]);
+    let record = json!({"project_id": 1, "seen": "ab", "files": [".claude/settings.json"],
+                        "found": found, "problems": []});
+    answer(&wb, cx, &read, Ok(record));
+    advance_chats(cx, 1.);
+    assert!(is_there(cx, "folder-yes-1"));
+    assert!(is_there(cx, "waits-from-7"), "what waits stays there");
+    assert!(!is_there(cx, "waits-halt-1"), "no word of a failed reply");
+    click_on(cx, "folder-yes-1");
+    let calls = goes_out(&wb, cx);
+    assert!(
+        matches!(&calls[..], [Call::FolderAnswer { path: Some(p), .. }] if p == "/w"),
+        "{calls:?}"
+    );
 }

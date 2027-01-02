@@ -70,6 +70,8 @@ pub struct ChatInbox {
     pub paused: Option<Pause>,
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub error: Option<String>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub asks_about: Option<FolderAsked>,
     pub in_row: u32,
     pub waiting: Vec<ChatMessage>,
 }
@@ -174,6 +176,7 @@ mod tests {
             receives: true,
             paused: Some(Pause::Failed),
             error: Some("no more today".into()),
+            asks_about: None,
             in_row: 2,
             waiting: vec![message],
         };
@@ -183,6 +186,24 @@ mod tests {
                 "receives": true, "paused": "failed", "error": "no more today", "in_row": 2,
                 "waiting": [{"id": 5, "node_id": 3, "writer": "chat", "chat": 4, "reply": 6,
                     "state": "waiting", "text": "look", "created_at": 9, "schedule_id": 7}]}}),
+        );
+        let asks = ChatInbox {
+            node_id: 3,
+            project_id: 1,
+            receives: true,
+            paused: None,
+            error: None,
+            asks_about: Some(FolderAsked {
+                driver: Driver::Claude,
+                path: "/repo".into(),
+            }),
+            in_row: 0,
+            waiting: vec![],
+        };
+        same(
+            asks,
+            json!({"node_id": 3, "project_id": 1, "receives": true, "in_row": 0, "waiting": [],
+                "asks_about": {"driver": "claude", "path": "/repo"}}),
         );
         let content = NodeContent {
             written_by: Some(by),

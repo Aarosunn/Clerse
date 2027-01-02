@@ -92,7 +92,8 @@ One MCP server for all three CLIs, as built for `spawn_agent`: the CLI starts `c
 | The chat replies, or too many chats reply at once | it waits; the end of any turn is the next try |
 | 10 in a row without the user | paused, `row` |
 | The user presses Stop | paused, `stopped`: Stop must not start the next reply |
-| The last reply failed, or the turn cannot start (login, folder question, usage limit) | paused, `failed`, with the words of the error |
+| The last reply failed, or the turn cannot start (login, usage limit) | paused, `failed`, with the words of the error |
+| The chat's folder brings settings that nobody has answered about (ADR 0032) | not paused: the question shows in the chat by itself and in Waiting, and the message goes out after the answer |
 | The daemon starts and something waits | paused, `restart`: a start sends nothing (ADR 0036) |
 | The user sends something in that chat, or presses "Go on" | open again, and the count starts anew |
 
