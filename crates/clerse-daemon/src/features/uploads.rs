@@ -35,3 +35,6 @@ impl Uploads {
 }
 
 pub(crate) async fn remove_old(_app: Arc<App>) {}
+
+#[cfg(test)]
+mod tests;

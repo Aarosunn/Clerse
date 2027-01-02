@@ -46,3 +46,6 @@ impl Found {
         Err(NoFile::Gone)
     }
 }
+
+#[cfg(test)]
+mod tests;
