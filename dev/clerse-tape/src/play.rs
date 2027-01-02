@@ -148,6 +148,11 @@ fn reply_for(plan: &mut Plan, method: &str, id: Value) -> Value {
             replaced: false,
             locked: false,
             pid: 0,
+            can: vec![],
+            machine: None,
+            at: None,
+            now: None,
+            lean: false,
         };
         return json!({"id": id, "result": version});
     }
