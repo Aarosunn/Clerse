@@ -30,7 +30,7 @@ impl App {
 
     fn connects(&mut self, dir: &Path) {
         let found = Finder::default().find(&dir.join("run/clerse.sock"), None);
-        let (conn, mut said) = found.ok().expect("the daemon runs");
+        let (conn, mut said) = found.expect("the daemon runs");
         let (tell, comes) = channel();
         std::thread::spawn(move || {
             while let Some(msg) = futures::executor::block_on(said.next()) {

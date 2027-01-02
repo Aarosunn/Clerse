@@ -212,8 +212,7 @@ impl Conn {
     }
 
     fn repeat(&mut self, open: Open) {
-        // On a broken line it waits here too: the end of this connection gives it back.
-        self.write(&open).ok();
+        let _comes_back_as_lost = self.write(&open);
         self.pending.insert(open.id, (self.sent, open));
     }
 

@@ -133,7 +133,7 @@ fn an_answer_goes_again_only_to_the_request_that_was_shown() {
         let waits = app.live.model.permissions.iter().map(|p| &p.input);
         let waits: Vec<_> = waits.collect();
         match goes_again {
-            true => assert_eq!(waits, [&json!({}); 0], "the card is answered"),
+            true => assert!(waits.is_empty(), "the card is answered"),
             false => assert_eq!(waits, [&now.input], "the card of the other one waits"),
         }
     }
@@ -221,7 +221,7 @@ fn a_stop_that_did_not_arrive_goes_out_anew_only_to_the_reply_it_was_for() {
         let stop = Call::TurnCancel {
             node_id: Some(reply),
         };
-        clicks(&mut app, stop.clone());
+        clicks(&mut app, stop);
         app.cut_before_it_arrives();
         if !runs_on {
             daemon.ends_replies();

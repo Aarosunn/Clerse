@@ -287,8 +287,7 @@ impl Model {
     }
 
     /// The socket closed with request `req` in flight: `call` may or may not have been done. What
-    /// becomes of each kind: ADR 0036, "Values set without a daemon" and "Clicks are asked
-    /// about".
+    /// becomes of each kind: ADR 0036, from "Values set without a daemon" on.
     pub fn on_lost(&mut self, req: u64, call: &Call) {
         let entry = self.undo.entry_of(req);
         if self.goes_again(call, entry) {
