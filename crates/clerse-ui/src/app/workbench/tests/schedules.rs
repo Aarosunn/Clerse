@@ -512,13 +512,13 @@ fn a_cross_after_a_refused_one_gives_its_own_six_seconds(cx: &mut TestAppContext
     let delete = Call::ScheduleDelete { schedule_id: 1 };
 
     press(cx, "set-x-1");
-    assert_eq!(asked(&wb, cx), [delete.clone()]);
+    assert_eq!(asked(&wb, cx), std::slice::from_ref(&delete));
     answers(&wb, cx, &delete, Err(no("try again")));
     says(cx, "set-at-1", "Tomorrow 8:30 AM");
     advance_chats(cx, 2.);
 
     press(cx, "set-x-1");
-    assert_eq!(asked(&wb, cx), [delete.clone()]);
+    assert_eq!(asked(&wb, cx), std::slice::from_ref(&delete));
     hears(&wb, cx, &[]);
     answers(&wb, cx, &delete, Ok(json!(null)));
     advance_chats(cx, 5.);
