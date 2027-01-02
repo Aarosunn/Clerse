@@ -137,7 +137,7 @@ fn read_only(path: &Path, on: bool) {
     std::fs::set_permissions(path, std::fs::Permissions::from_mode(mode)).unwrap();
 }
 
-fn cards_are_read(wb: &Entity<Workbench>, cx: &mut VisualTestContext) {
+pub(super) fn cards_are_read(wb: &Entity<Workbench>, cx: &mut VisualTestContext) {
     wb.update_in(cx, |t, w, cx| {
         t.with_live(w, cx, |l| {
             let cards = json!(l.model.views.clone());

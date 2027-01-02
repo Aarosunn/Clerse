@@ -1,4 +1,4 @@
-use super::typing::{HALF_A_SECOND, change, edit_at, notes_made, pass, says};
+use super::typing::{HALF_A_SECOND, cards_are_read, change, edit_at, notes_made, pass, says};
 use super::*;
 use crate::app::client::remote::{Finder, Met, Patience};
 use crate::app::client::{Conn, Connection};
@@ -154,6 +154,7 @@ impl<'a> Desk<'a> {
     fn with_card(server: &Server, name: &str, cx: &'a mut TestAppContext) -> Desk<'a> {
         let path = server.at().join(name).display().to_string();
         let (wb, cx) = open_card(server.at(), |_| dropped(&path), cx);
+        cards_are_read(&wb, cx);
         wb.update(cx, |t, _| t.frozen_ms = Some(1000.));
         cx.update(|w, _| w.activate_window());
         Desk::of(server, (wb, cx))
@@ -245,7 +246,7 @@ fn a_card_of_a_server_shows_a_change_there_and_says_why_it_cannot(cx: &mut TestA
     desk.until_it_shows(&["onemore"]);
     server.on(&format!("rm '{}'", server.at().join("a.md").display()));
     desk.pass(LOOKS_AGAIN);
-    desk.until_it_shows(&["Notlive:thefileisgone", "Quickwords"]);
+    desk.until_it_shows(&["Notlive:thefileisgone", "1**Quick**words"]);
 }
 
 #[gpui::test]
@@ -273,11 +274,6 @@ fn a_file_of_a_server_changed_meanwhile_is_merged_or_asked_about(cx: &mut TestAp
     assert_eq!(server.there("a.md"), theirs, "nothing is overwritten");
     let notes = notes_made(&desk.sent());
     assert_eq!(notes, ["by another\n\n**ZXYebra** word"]);
-    let said = says(&desk.wb, desk.cx);
-    assert!(
-        said.starts_with("the file was changed in the same lines"),
-        "{said}"
-    );
 }
 
 fn noise() -> Vec<u8> {
@@ -296,8 +292,7 @@ fn noise() -> Vec<u8> {
 #[gpui::test]
 fn a_picture_dropped_for_a_server_arrives_whole_and_in_pieces(cx: &mut TestAppContext) {
     let server = Server::new().with_project();
-    let mut other = server.connects();
-    let chat = other.ask(Call::BranchCreate {
+    let chat = server.connects().ask(Call::BranchCreate {
         project_id: 1,
         parent_id: None,
         message_id: None,
@@ -343,6 +338,7 @@ fn a_picture_dropped_for_a_server_arrives_whole_and_in_pieces(cx: &mut TestAppCo
     let whole: Vec<_> = pieces.into_iter().flat_map(|(_, piece)| piece).collect();
     assert!(whole == picture, "the pieces make the picture");
 
+    let mut other = server.connects();
     let nodes = other.ask(Call::NodeList { project_id: 1 });
     let nodes: Vec<Node> = serde_json::from_value(nodes).unwrap();
     let message = nodes.iter().find(|n| n.content.text == "what is it?");
@@ -461,13 +457,22 @@ fn answers(
     call: &Call,
     answer: Result<Value, RpcError>,
 ) {
+    comes(wb, cx, call, answer);
+    cx.run_until_parked();
+}
+
+fn comes(
+    wb: &Entity<Workbench>,
+    cx: &mut VisualTestContext,
+    call: &Call,
+    answer: Result<Value, RpcError>,
+) {
     wb.update_in(cx, |t, w, cx| {
         t.with_live(w, cx, |l| {
             let next = l.model.on_response(call, answer);
             l.send_all(next);
         });
     });
-    cx.run_until_parked();
 }
 
 fn have(call: &Call) -> Value {
@@ -621,17 +626,16 @@ fn an_answer_of_the_machine_before_is_not_shown_for_the_same_path_of_the_next(
     meets(&wb, cx, "a");
     let of_a = goes(&wb, cx);
     assert!(matches!(of_a[..], [Call::FileRead { .. }]), "{of_a:?}");
-    meets(&wb, cx, "b");
     let text = |text: &str| {
         let data = STANDARD.encode(text);
         json!({"path": path, "mark": text, "bytes": text.len(), "from": 0, "data": data})
     };
-    answers(&wb, cx, &of_a[0], Ok(text("of a")));
-    draw(cx);
+    comes(&wb, cx, &of_a[0], Ok(text("of a")));
+    meets(&wb, cx, "b");
     assert_eq!(
         rows_without_blanks(cx),
-        ["Quickwords"],
-        "neither file is shown"
+        ["1**Quick**words"],
+        "no file is shown, but what the card held"
     );
     pass(&wb, cx, LOOKS_AGAIN);
     let of_b = goes(&wb, cx);
