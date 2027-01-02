@@ -1,6 +1,6 @@
 use super::*;
+use crate::chat::agents::AgentTalk;
 use crate::chat::slash::{CLEAR, CLEAR_BUSY, Work};
-use crate::chat::window::AgentTalk;
 use crate::hub::live::AgentSetting;
 use clerse_protocol::SessionElsewhere;
 use lost::Of;
@@ -2113,8 +2113,11 @@ impl Model {
                         self.status = match (&aside.status, &aside.content.error) {
                             (NodeStatus::Error, Some(e)) => format!("side question failed: {e}"),
                             _ => {
-                                let words =
-                                    crate::btw::answer_start(&aside.content.text, false, 160);
+                                let words = crate::btw::words::answer_start(
+                                    &aside.content.text,
+                                    false,
+                                    160,
+                                );
                                 format!("btw: {words}")
                             }
                         };

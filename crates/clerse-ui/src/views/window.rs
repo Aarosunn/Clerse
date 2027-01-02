@@ -11,7 +11,6 @@ use gpui::{
 
 use crate::app::rename::Rename;
 use crate::app::workbench::{FieldAt, Workbench};
-use crate::canvas::drag;
 use crate::canvas::landing::{Held, TabAt};
 use crate::canvas::paint::Camera;
 use crate::canvas::relax::Mover;
@@ -228,7 +227,7 @@ pub(crate) fn arrange(
         dir: None,
     };
     let calls = match label {
-        Some(label) => drag::arrange(&mut l.model, &l.sections, &was, now, mover, label),
+        Some(label) => section::arrange(&mut l.model, &l.sections, &was, now, mover, label),
         None => {
             let mut new = section::pushed(&l.sections, std::slice::from_ref(&now), Some(mover));
             new.push(now);

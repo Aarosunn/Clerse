@@ -83,7 +83,7 @@ pub(crate) fn model() -> Model {
     m
 }
 
-fn aside(id: i64, node: Option<NodeId>, status: NodeStatus) -> Aside {
+pub(crate) fn aside(id: i64, node: Option<NodeId>, status: NodeStatus) -> Aside {
     Aside {
         id,
         project_id: 1,

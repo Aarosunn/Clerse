@@ -7,42 +7,8 @@ use super::window;
 use crate::app::workbench::Workbench;
 use crate::canvas::placement::hardly_seen;
 use crate::canvas::scene::WinId;
-use crate::chat::live::Live;
 use crate::viewer::copy_folder::branch_of_main_folder;
 use crate::viewer::{state_call, view_win};
-
-struct CardToShow {
-    view: ViewId,
-    is_here: bool,
-    is_open: bool,
-    is_loose: bool,
-}
-
-impl Live {
-    fn card_to_show(&self, from: WinId, path: &str) -> Option<CardToShow> {
-        let here = self.section_of(from as NodeId);
-        let cards = self.model.cards_of_copies().filter(|(of, _)| *of == path);
-        let on_canvas = cards.filter_map(|(_, v)| {
-            Some(CardToShow {
-                view: v.id,
-                is_here: *self.section_of_copy_card.get(&v.id)? == here,
-                is_open: v.state == ViewState::Open,
-                is_loose: v.place.is_some(),
-            })
-        });
-        on_canvas.max_by_key(|card| (card.is_here, card.is_open))
-    }
-
-    pub(crate) fn ask_for_copies(&mut self) {
-        if !self.model.open_copy_cards().is_empty() {
-            self.model.look_at_copies_again();
-            let mut calls = self.model.copies_to_read();
-            calls.extend(self.model.copies_request());
-            self.send_all(calls);
-            self.dirty = true;
-        }
-    }
-}
 
 impl Workbench {
     pub(crate) fn open_copy(&mut self, from: WinId, path: &str, cx: &mut Context<Self>) {

@@ -300,7 +300,7 @@ fn one_click_says_whether_figures_are_drawn() {
 
 #[test]
 fn one_click_says_how_talk_between_agents_looks() {
-    use crate::chat::window::AgentTalk;
+    use crate::chat::agents::AgentTalk;
     let mut l = live(vec![]);
     let mut st = opened(Section::Debug);
     let shown = |l: &Live, st: &MenuState| sheet(l, st).page;

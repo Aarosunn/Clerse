@@ -246,11 +246,7 @@ impl Store {
     fn make_own(&self) -> io::Result<Own> {
         make_dir(&self.root)?;
         let _alone = self.alone()?;
-        let name = format!(
-            "{:013}-{}",
-            crate::chat::live::unix_ms(),
-            std::process::id()
-        );
+        let name = format!("{:013}-{}", crate::state::unix_ms(), std::process::id());
         let mut dir = self.root.join(&name);
         let mut n = 0;
         while dir.exists() {

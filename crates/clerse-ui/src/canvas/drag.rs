@@ -1,4 +1,4 @@
-use clerse_protocol::{Call, NodeId, SectionLayout, SectionTile, SplitDir};
+use clerse_protocol::{NodeId, SectionLayout, SectionTile, SplitDir};
 use clerse_theme::components::{HitZone, SectionHit};
 use clerse_theme::tokens::SECTION_TAB;
 use gpui::{
@@ -11,11 +11,9 @@ use crate::canvas::landing::Held;
 use crate::canvas::paint::size_f;
 use crate::canvas::relax::{self, Heading, Mover};
 use crate::canvas::resize::Resize;
-use crate::canvas::room::Shift;
 use crate::canvas::scene::{Rect, SectionId, Win, WinId, WinKind};
-use crate::canvas::section::{self, Drawn, GutterId};
+use crate::canvas::section::{self, Drawn, GutterId, Shift};
 use crate::chat::live::Live;
-use crate::state::Model;
 
 pub const REACH_X: f32 = 140.;
 pub const REACH_TOP: f32 = 4.;
@@ -126,35 +124,6 @@ pub fn hold_cursor(style: CursorStyle) -> impl IntoElement {
     .size_0()
 }
 
-pub fn arrange(
-    model: &mut Model,
-    sections: &[Drawn],
-    was: &SectionLayout,
-    changed: SectionLayout,
-    mover: Mover,
-    label: &str,
-) -> Vec<Call> {
-    let (drawn, new) = moves(sections, std::slice::from_ref(was), vec![changed], mover);
-    model.arrange(&drawn, &new, Some(label))
-}
-
-pub fn moves(
-    sections: &[Drawn],
-    was: &[SectionLayout],
-    changed: Vec<SectionLayout>,
-    mover: Mover,
-) -> (Vec<SectionLayout>, Vec<SectionLayout>) {
-    let mut new = section::pushed(sections, &changed, Some(mover));
-    for c in changed {
-        if new.iter().all(|n| n.root != c.root) {
-            new.push(c);
-        }
-    }
-    let before = |s: &SectionLayout| was.iter().find(|w| w.root == s.root).unwrap_or(s).clone();
-    let drawn = sections.iter().map(|s| before(&s.layout)).collect();
-    (drawn, new)
-}
-
 pub(crate) fn arrange_live(
     l: &mut Live,
     was: &SectionLayout,
@@ -169,7 +138,7 @@ pub(crate) fn arrange_live(
         }
         return true;
     }
-    let calls = arrange(&mut l.model, &l.sections, was, changed, mover, label);
+    let calls = section::arrange(&mut l.model, &l.sections, was, changed, mover, label);
     let moved = !calls.is_empty();
     l.send_all(calls);
     moved
@@ -515,39 +484,5 @@ mod tests {
         assert_eq!(at(HitZone::Right), (100., 200., 50., 0.));
         assert_eq!(at(HitZone::Bottom), (100., 200., 0., 60.));
         assert_eq!(at(HitZone::Corner), (100., 200., 50., 60.));
-    }
-
-    #[test]
-    fn a_grown_section_pushes_its_neighbour() {
-        let a = drawn(0, 1, &[], 0., 0.);
-        let b = drawn(1, 20, &[], a.layout.w + 80., 0.);
-        let far = drawn(2, 30, &[], 0., 5000.);
-        let grown = section::drag_edges(&a.layout, (100., 0.));
-        let mover = Mover {
-            section: a.id,
-            dir: None,
-        };
-        let all = [a, b.clone(), far];
-        assert!(section::pushed(&all, &[], None).is_empty(), "80 is clear");
-        let moved = section::pushed(&all, std::slice::from_ref(&grown), Some(mover));
-        assert_eq!(
-            moved,
-            [SectionLayout {
-                x: b.layout.x + 100.,
-                ..b.layout.clone()
-            }]
-        );
-        let less = SectionLayout {
-            h: b.layout.h - 50.,
-            ..b.layout.clone()
-        };
-        let was = [all[0].layout.clone(), b.layout.clone()];
-        let (drawn, new) = moves(&all, &was, vec![grown.clone(), less.clone()], mover);
-        let pushed = SectionLayout {
-            x: b.layout.x + 100.,
-            ..less
-        };
-        assert_eq!(new, [pushed, grown]);
-        assert_eq!(drawn.len(), 3);
     }
 }

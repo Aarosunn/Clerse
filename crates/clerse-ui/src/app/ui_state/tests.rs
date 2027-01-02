@@ -616,3 +616,11 @@ fn retain_drops_closed_or_deleted_windows() {
     assert_eq!(c.composer(1, own("")).cue, None);
     assert!(c.composer(2, own("")).cue.is_some());
 }
+
+#[test]
+fn cache_reset_cue_matches_ux_copy() {
+    assert_eq!(
+        CACHE_RESET_CUE,
+        "Next message re-reads the chat (cache reset)"
+    );
+}

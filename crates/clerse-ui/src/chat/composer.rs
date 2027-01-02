@@ -4,7 +4,7 @@ use std::time::Duration;
 use clerse_protocol::{
     AccountId, AttachmentInput, Call, Driver, FIRST_ACCOUNT, NodeId, PermissionMode,
 };
-use clerse_theme::components::{ComposerHit, SuggestHit};
+use clerse_theme::components::{ComposerHit, PillClick, SuggestHit};
 use futures::channel::mpsc;
 use futures::{SinkExt, StreamExt};
 use gpui::{App, ClipboardItem, Context, KeyDownEvent, Window};
@@ -20,14 +20,8 @@ use crate::app::picker::Own;
 use crate::app::ui_state::{AttachRow, Hit, Menu, UiAction, popover_key};
 use crate::app::workbench::{BoxAt, Dropped, Source, Workbench};
 use crate::canvas::scene::{Body, Composer, WinId};
-use crate::chat::window::PillClick;
 use crate::derive::{EMPTY_WIN, Lack, lacks};
 use crate::state::{Mode, View};
-
-pub const CACHE_RESET_CUE: &str = "Next message re-reads the chat (cache reset)";
-
-pub const BYPASS_OFF_CUE: &str = "Bypass off here: pick it again if you want it";
-pub const NO_BYPASS_CUE: &str = "Bypass off: this account has none";
 
 fn mode_in(l: &Live, win: WinId, account: AccountId) -> Option<PermissionMode> {
     match l.daemon_window.get(&win) {
@@ -1198,14 +1192,6 @@ mod history_tests {
             h.push(format!("msg-{i}"));
         }
         assert_eq!(h.typed("msg-0"), "abc", "the walk goes on at the oldest");
-    }
-
-    #[test]
-    fn cache_reset_cue_matches_ux_copy() {
-        assert_eq!(
-            CACHE_RESET_CUE,
-            "Next message re-reads the chat (cache reset)"
-        );
     }
 
     #[test]

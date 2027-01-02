@@ -2,6 +2,7 @@ use super::*;
 use crate::canvas::carrying::{Pull, Pulled};
 use crate::canvas::scene::{TabStatus, WinKind};
 use crate::canvas::section;
+use crate::chat::live::reply_text;
 use crate::chat::pane::WindowKind;
 use crate::derive::{branch_name, can_dock, pull_out, title_of};
 
@@ -345,16 +346,6 @@ impl Workbench {
             Some(Body::Thread { items, .. }) => from(items),
             _ => vec![],
         }
-    }
-}
-
-pub(super) fn reply_text(
-    n: &clerse_protocol::Node,
-    show_orig: &std::collections::BTreeSet<clerse_protocol::NodeId>,
-) -> String {
-    match n.content.display_text.as_deref() {
-        Some(e) if !e.is_empty() && !show_orig.contains(&n.id) => e.to_string(),
-        _ => n.content.text.clone(),
     }
 }
 

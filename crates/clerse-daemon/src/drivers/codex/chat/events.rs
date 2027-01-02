@@ -4,7 +4,7 @@ use super::super::images::Images;
 use super::super::translate::{AskKind, Event, Status, usage};
 use super::super::wire::{Answer, Input, PlanStep as Step};
 use super::super::{asks, translate};
-use super::{Asked, CodexSession, Done, GONE, Phase, failure_text};
+use super::{Asked, CodexSession, Done, GONE, Phase, text_and_log};
 use crate::drivers::Gone;
 use crate::drivers::event::{
     AgentLine, AskId, ContextNow, DriverEvent, End, PlanStep, TaskStartedLine, ToolEnd, ToolStart,
@@ -133,8 +133,7 @@ impl CodexSession {
         let what = "Codex changed this chat's rights";
         let message = format!("{what}: {}", differs.join("; "));
         if matches!(self.phase, Phase::Starting | Phase::Running { .. }) {
-            eprintln!("clerse-daemon: warn: {what}");
-            self.fail(EndReason::CliError, message.clone());
+            self.fail(EndReason::CliError, message.clone(), what.into());
         }
         self.end(Gone {
             reason: EndReason::CliError,
@@ -236,11 +235,13 @@ impl CodexSession {
             translate::TurnEnd::Completed => End::Completed,
             translate::TurnEnd::Interrupted => End::Interrupted,
             translate::TurnEnd::Failed(failure) => {
-                text = failure_text(&self.app, &self.cli, &failure);
+                let log;
+                (text, log) = text_and_log(&self.app, &self.cli, &failure);
                 End::Failed {
                     reason: failure.kind.end_reason(),
                     api_status: None,
                     message: text.clone(),
+                    log,
                 }
             }
         };

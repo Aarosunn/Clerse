@@ -1468,6 +1468,7 @@ async fn however_a_turn_ends_after_a_stop_it_was_stopped_unless_the_reply_was_co
         reason: EndReason::Overloaded,
         api_status: Some(529),
         message: "overloaded".into(),
+        log: None,
     };
     for (end, reason) in [
         (failed, EndReason::Cancelled),
@@ -1724,6 +1725,7 @@ async fn what_a_failed_turn_left_running_is_ended_or_stays_a_shell() {
             reason: EndReason::CliError,
             api_status: None,
             message: "no".into(),
+            log: None,
         };
         script.says.send(ended(failed)).unwrap();
         turn.run_once(idle, &Origin::New, &prompt()).await;
@@ -1757,6 +1759,7 @@ async fn a_failed_turn_of_an_archived_chat_keeps_no_process() {
         reason: EndReason::CliError,
         api_status: None,
         message: "no".into(),
+        log: None,
     };
     script.says.send(ended(failed)).unwrap();
     turn.run_once(idle, &Origin::New, &prompt()).await;
@@ -2208,13 +2211,19 @@ async fn a_reply_whose_cli_died_is_logged_with_its_signal_and_not_its_last_words
 
 #[tokio::test]
 async fn a_reply_that_its_cli_ends_as_failed_is_logged_with_reason_and_status_and_no_words() {
-    for (api_status, said) in [(Some(529), " (api_status 529)"), (None, "")] {
+    for (api_status, log, said) in [
+        (Some(529), None, " (api_status 529)"),
+        (Some(529), Some("no room"), " (api_status 529): no room"),
+        (None, Some("no room"), ": no room"),
+        (None, None, ""),
+    ] {
         let (_dir, _app, mut turn) = new_turn();
         crate::log::take_said();
         turn.handle(ended(End::Failed {
             reason: EndReason::Overloaded,
             api_status,
             message: "Quittenbaum".into(),
+            log: log.map(str::to_owned),
         }));
         let id = turn.node.id;
         let line = format!("clerse-daemon: turn for node {id} failed: Overloaded{said}");
@@ -2325,6 +2334,13 @@ async fn a_cli_that_is_not_started_says_why_in_the_log() {
     }
 }
 
+fn about_failures() -> Vec<String> {
+    let mut said = crate::log::take_said();
+    assert!(!said.concat().contains("Quittenbaum"), "{said:?}");
+    said.retain(|line| line.contains("warn:") || line.contains("failed"));
+    said
+}
+
 #[tokio::test]
 async fn a_mode_that_was_not_picked_is_logged_without_its_name() {
     use std::os::unix::fs::PermissionsExt;
@@ -2353,22 +2369,22 @@ done
     turn.run_once(None, &Origin::New, &prompt()).await;
     let error = turn.node.content.error.clone().unwrap();
     assert!(error.contains("Quittenbaum"), "the chat shows it: {error}");
-    let said = crate::log::take_said();
-    let failed = format!(
-        "clerse-daemon: turn for node {} failed: CliError",
+    let line = format!(
+        "clerse-daemon: turn for node {} failed: CliError: Antigravity went into a mode that was \
+         not picked",
         turn.node.id
     );
-    let why = "clerse-daemon: warn: Antigravity went into a mode that was not picked";
-    assert!(said.contains(&why.to_owned()), "{said:?}");
-    assert!(said.contains(&failed), "{said:?}");
-    assert!(!said.concat().contains("Quittenbaum"), "{said:?}");
+    assert_eq!(about_failures(), [line]);
 }
 
 #[tokio::test]
 async fn an_antigravity_that_fails_without_a_reason_is_logged() {
     use std::os::unix::fs::PermissionsExt;
     let silent = "Antigravity failed and did not say why";
-    for (message, shown, is_silent) in [("", silent, true), ("Quittenbaum", "Quittenbaum", false)] {
+    for (message, shown, why) in [
+        ("", silent, ": Antigravity failed and did not say why"),
+        ("Quittenbaum", "Quittenbaum", ""),
+    ] {
         let (dir, _app, mut turn) = new_turn();
         let bin = dir.path().join("agy");
         let agy = r#"#!/bin/sh
@@ -2392,13 +2408,9 @@ done
         crate::log::take_said();
         turn.run_once(None, &Origin::New, &prompt()).await;
         assert_eq!(turn.node.content.error.as_deref(), Some(shown));
-        let said = crate::log::take_said();
         let id = turn.node.id;
-        let failed = format!("clerse-daemon: turn for node {id} failed: CliError");
-        assert!(said.contains(&failed), "{said:?}");
-        let why = format!("clerse-daemon: warn: {silent}");
-        assert_eq!(said.contains(&why), is_silent, "{said:?}");
-        assert!(!said.concat().contains("Quittenbaum"), "{said:?}");
+        let line = format!("clerse-daemon: turn for node {id} failed: CliError{why}");
+        assert_eq!(about_failures(), [line]);
     }
 }
 
@@ -2436,13 +2448,45 @@ done
         crate::log::take_said();
         turn.run_once(None, &Origin::New, &prompt()).await;
         assert_eq!(turn.node.content.error.as_deref(), Some(why));
-        let said = crate::log::take_said();
         let id = turn.node.id;
-        let failed = format!("clerse-daemon: turn for node {id} failed: CliError");
-        assert!(said.contains(&failed), "{said:?}");
-        let warned = said.iter().filter(|s| s.contains(why)).collect::<Vec<_>>();
-        assert_eq!(warned, [&format!("clerse-daemon: warn: {why}")], "{said:?}");
+        let line = format!("clerse-daemon: turn for node {id} failed: CliError: {why}");
+        assert_eq!(about_failures(), [line]);
     }
+}
+
+#[tokio::test]
+async fn a_stopped_reply_that_its_cli_ends_as_failed_is_not_logged_as_failed() {
+    use std::os::unix::fs::PermissionsExt;
+    let (dir, app, mut turn) = new_turn();
+    let bin = dir.path().join("claude.sh");
+    let claude = r#"#!/bin/sh
+while read -r line; do
+    case "$line" in
+        *'"interrupt"'*)
+            echo '{"type":"result","is_error":true,"result":"","session_id":"s"}' ;;
+        *'"user"'*)
+            echo '{"type":"system","subtype":"init","session_id":"s","model":"m"}'
+            echo '{"type":"assistant","parent_tool_use_id":null,"message":{"content":[{"type":"text","text":"half"}]}}' ;;
+    esac
+done
+"#;
+    std::fs::write(&bin, claude).unwrap();
+    std::fs::set_permissions(&bin, std::fs::Permissions::from_mode(0o755)).unwrap();
+    turn.setup.cli.bin = bin;
+    let (mut events, cancel) = (app.events.subscribe(), turn.cancel.clone());
+    let user = async {
+        while !matches!(
+            events.recv().await.unwrap().1.event,
+            Event::AssistantDelta { .. }
+        ) {}
+        cancel.notify_one();
+    };
+    let prompt = prompt();
+    crate::log::take_said();
+    tokio::join!(turn.run_once(None, &Origin::New, &prompt), user);
+    assert_eq!(turn.node.content.end, Some(EndReason::Cancelled));
+    assert_eq!(turn.node.content.text, "half");
+    assert_eq!(about_failures(), [""; 0]);
 }
 
 #[tokio::test]
@@ -2471,9 +2515,9 @@ async fn is_logged_as_not_whole(agents_open: bool, untold: Vec<String>, why: &st
     turn.run_once(Some(idle), &Origin::New, &prompt).await;
     let error = turn.node.content.error.clone().unwrap();
     assert!(error.contains(why), "{error}");
-    let said = crate::log::take_said();
-    let told: Vec<_> = said.iter().filter(|line| line.contains(why)).collect();
-    assert_eq!(told, [&format!("clerse-daemon: warn: {error}")], "{said:?}");
+    let id = turn.node.id;
+    let line = format!("clerse-daemon: turn for node {id} failed: CliError: {error}");
+    assert_eq!(about_failures(), [line]);
 }
 
 #[tokio::test]
