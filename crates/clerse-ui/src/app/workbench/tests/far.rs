@@ -311,3 +311,92 @@ fn a_settings_folder_of_a_far_account_is_not_looked_for_here(cx: &mut TestAppCon
         }
     }
 }
+
+/// A path of a chat comes into these only as `FileAt::Here` or from `on_this_disk`.
+const TOUCH_THE_DISK: [(&str, &str); 18] = [
+    ("src/app/ui_map.rs", "the map of the window, for tests"),
+    ("src/args.rs", "the folder named at the start"),
+    ("src/main.rs", "the socket of a tape"),
+    (
+        "model/src/app/client.rs",
+        "socket, key and log of the daemon here",
+    ),
+    ("model/src/app/gpu.rs", "drivers of this machine"),
+    ("model/src/app/machines.rs", "the list of machines"),
+    ("model/src/app/prefs.rs", "the settings of the app"),
+    ("model/src/app/stats.rs", "its own numbers"),
+    ("model/src/app/unsent.rs", "texts not yet sent"),
+    (
+        "model/src/state/copy.rs",
+        "texts put away before they are erased",
+    ),
+    ("model/src/app/client/remote.rs", "ssh"),
+    (
+        "model/src/hub/picker.rs",
+        "yazi, for a folder of this machine",
+    ),
+    (
+        "src/app/workbench/routing.rs",
+        "the system's dialog, the same",
+    ),
+    (
+        "model/src/chat/attach.rs",
+        "what the user dropped, pasted or picked",
+    ),
+    (
+        "model/src/state/keys.rs",
+        "the settings folder of an account here",
+    ),
+    (
+        "model/src/viewer/copy_folder.rs",
+        "the branch of a copy here",
+    ),
+    ("model/src/viewer/on_disk.rs", "the file of a card here"),
+    ("model/src/viewer/rights.rs", "its rights"),
+];
+
+#[test]
+fn no_other_file_of_the_app_touches_the_disk() {
+    const WAYS: [&str; 12] = [
+        "std::fs",
+        "File::open",
+        "OpenOptions",
+        ".exists()",
+        ".is_dir()",
+        ".is_file()",
+        ".metadata()",
+        "canonicalize(",
+        "read_dir(",
+        "Command::new",
+        "directories: true",
+        "reveal_path",
+    ];
+    fn look(top: &Path, folder: &Path, found: &mut Vec<String>) {
+        for entry in std::fs::read_dir(folder).unwrap() {
+            let path = entry.unwrap().path();
+            let name = path.strip_prefix(top).unwrap().to_str().unwrap().to_owned();
+            let is_of_tests = ["tests", "tests.rs", "lib.rs", "test_support.rs"];
+            if is_of_tests.iter().any(|end| path.ends_with(end)) {
+                continue;
+            }
+            if path.is_dir() {
+                look(top, &path, found);
+                continue;
+            }
+            let text = std::fs::read_to_string(&path).unwrap();
+            let code = text.split("\nmod tests {").next().unwrap();
+            if WAYS.iter().any(|way| code.contains(way)) {
+                found.push(name);
+            }
+        }
+    }
+    let top = Path::new(env!("CARGO_MANIFEST_DIR"));
+    let mut found = vec![];
+    for folder in ["src", "model/src"] {
+        look(top, &top.join(folder), &mut found);
+    }
+    found.sort_unstable();
+    let mut known = TOUCH_THE_DISK.map(|(file, _)| file);
+    known.sort_unstable();
+    assert_eq!(found, known);
+}

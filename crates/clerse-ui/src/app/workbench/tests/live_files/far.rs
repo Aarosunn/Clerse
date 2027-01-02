@@ -561,3 +561,53 @@ fn an_answer_of_the_machine_before_is_not_shown_for_the_same_path_of_the_next(
     draw(cx);
     assert_eq!(rows_without_blanks(cx), ["ofb"]);
 }
+
+#[gpui::test]
+fn a_sent_picture_of_a_server_is_read_in_pieces(cx: &mut TestAppContext) {
+    let mut message = node(1, None, Role::User);
+    message.content.attachments = vec![clerse_protocol::AttachmentRef {
+        id: 7,
+        kind: clerse_protocol::AttachmentKind::Image,
+        name: "7.png".into(),
+        media_type: Some("image/png".into()),
+        size: 8,
+        view_id: None,
+    }];
+    let (wb, cx) = open_live(cx);
+    cx.simulate_resize(gpui::size(px(1600.), px(1000.)));
+    meets(&wb, cx, "a");
+    answers(
+        &wb,
+        cx,
+        &Call::NodeList { project_id: 1 },
+        Ok(json!([message, node(2, Some(1), Role::Assistant)])),
+    );
+    draw(cx);
+    let picture = noise();
+    let mut pieces = 0;
+    let mut have = 0;
+    while have < picture.len() {
+        let calls = wb.update(cx, |t, _| std::mem::take(&mut t.live_mut().unwrap().outbox));
+        assert!(
+            !calls
+                .iter()
+                .any(|c| matches!(c, Call::AttachmentGet { .. }))
+        );
+        let is_read = |c: &Call| matches!(c, Call::PictureRead { .. });
+        let reads: Vec<_> = calls.into_iter().filter(is_read).collect();
+        let [Call::PictureRead { from, most, .. }] = reads[..] else {
+            panic!("{reads:?}");
+        };
+        assert_eq!(from, have as u64);
+        let piece = &picture[have..picture.len().min(have + most as usize)];
+        let data = STANDARD.encode(piece);
+        let piece = json!({"bytes": picture.len(), "from": from, "data": data});
+        have += data.len() / 4 * 3 - data.matches('=').count();
+        answers(&wb, cx, &reads[0], Ok(piece));
+        pieces += 1;
+    }
+    assert!(pieces > 2);
+    draw(cx);
+    let shown = wb.read_with(cx, |t, cx| t.pictures.read(cx).shown(7).is_some());
+    assert!(shown);
+}

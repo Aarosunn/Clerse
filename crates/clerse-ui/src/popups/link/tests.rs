@@ -298,6 +298,9 @@ fn a_link_of_a_far_chat_opens_no_file_and_no_program_here(cx: &mut TestAppContex
         assert!(shown(&wb, cx).is_some(), "{address}");
         let offered = cx.debug_bounds("link-open").is_some();
         assert_eq!(offered, is_offered, "{address}");
+        let says_why = cx.debug_bounds("link-not-opened").is_some();
+        let is_file = address.to_lowercase().starts_with("file:");
+        assert_eq!(says_why, is_file, "{address}");
         click(cx, "link-copy");
         let copied = cx.read_from_clipboard().and_then(|c| c.text());
         assert_eq!(copied.as_deref(), Some(address));
