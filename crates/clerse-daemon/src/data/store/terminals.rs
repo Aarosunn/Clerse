@@ -34,8 +34,7 @@ impl Store {
 
     fn some_terminals(&self, which: &str, values: impl Params) -> DbResult<Vec<Card>> {
         let db = self.db();
-        let sql =
-            format!("SELECT {COLUMNS} FROM terminals WHERE closed_at IS NULL {which} ORDER BY id");
+        let sql = format!("SELECT {COLUMNS} FROM terminals {which} ORDER BY id");
         let mut stmt = db.prepare(&sql)?;
         stmt.query_map(values, from_row)?.collect()
     }
@@ -75,7 +74,7 @@ impl Store {
     }
 
     pub(crate) fn terminals(&self, project: ProjectId) -> DbResult<Vec<Card>> {
-        self.some_terminals("AND project_id = ?1", [project])
+        self.some_terminals("WHERE closed_at IS NULL AND project_id = ?1", [project])
     }
 
     pub(crate) fn all_terminals(&self) -> DbResult<Vec<Card>> {

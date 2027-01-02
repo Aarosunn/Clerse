@@ -1,6 +1,6 @@
 use crate::errors::{internal, not_found};
 use crate::in_time::lock;
-use clerse_protocol::keeper::{Call, Event, HeldShell, Hello, PROTOCOL, Request, Said};
+use clerse_protocol::keeper::{Call, Event, Hello, PROTOCOL, Request, Said};
 use clerse_protocol::{ErrorCode, Outcome, Response, RpcError, encode};
 use serde::de::DeserializeOwned;
 use serde_json::Value;
@@ -194,24 +194,30 @@ impl Waits {
     }
 }
 
-pub(super) enum News {
-    Connected,
-    Changed(HeldShell),
-    Ended,
-}
-
 pub(super) enum Hears {
-    All(mpsc::UnboundedSender<News>),
+    All(Arc<Notify>),
     Connected(Arc<Notify>),
 }
 
 impl Hears {
-    fn tell(&self, news: News) {
-        match (self, news) {
-            (Self::All(to), news) => drop(to.send(news)),
-            (Self::Connected(to), News::Connected) => to.notify_one(),
-            (Self::Connected(_), News::Changed(_) | News::Ended) => {}
+    fn is_connected(&self) -> HearsTheEnd<'_> {
+        let (Self::All(wakes) | Self::Connected(wakes)) = self;
+        wakes.notify_one();
+        HearsTheEnd(self)
+    }
+
+    fn something_changed(&self) {
+        if let Self::All(wakes) = self {
+            wakes.notify_one();
         }
+    }
+}
+
+struct HearsTheEnd<'a>(&'a Hears);
+
+impl Drop for HearsTheEnd<'_> {
+    fn drop(&mut self) {
+        self.0.something_changed();
     }
 }
 
@@ -282,7 +288,6 @@ impl<'a> Talk<'a> {
             () = self.hear(rd) => {}
             Over::Connection | Over::Line = self.speak(wr, first, asks) => {}
         }
-        self.hears.tell(News::Ended);
     }
 
     async fn hear(&self, rd: OwnedReadHalf) {
@@ -298,7 +303,7 @@ impl<'a> Talk<'a> {
             }
             match serde_json::from_slice(&line) {
                 Ok(Said::Response(response)) => self.answered(response),
-                Ok(Said::Event(Event::ShellChanged(held))) => self.hears.tell(News::Changed(held)),
+                Ok(Said::Event(Event::ShellChanged(_))) => self.hears.something_changed(),
                 Ok(Said::Event(Event::Unknown)) | Err(_) => {}
             }
         }
@@ -364,7 +369,7 @@ impl<'a> Talk<'a> {
             return Err(Over::Connection);
         };
         self.protocol.store(protocol, Ordering::SeqCst);
-        self.hears.tell(News::Connected);
+        let _until_it_ends = self.hears.is_connected();
         loop {
             let ask = match next.take() {
                 Some(ask) => ask,

@@ -205,7 +205,7 @@ kill 12345
 - **What waits for a connection that does not read holds no shell**, only a weak pointer to it. Otherwise a closed one would keep its 2 MB and its descriptors until that connection ends.
 - **When the keeper itself cannot read a terminal any more**, its shell is told as ended without a reason.
 
-`cargo nextest run -p clerse-shells` takes about 12 s: some tests wait for a time the program has to keep, such as the 3 s after which `close` kills. It builds the terminal engine too, because one test compares pictures. The tests of the keeper start the real program in short folders `/tmp/ks*` and end it by its number.
+`cargo nextest run -p clerse-shells` takes about 12 s: some tests wait for a time the program has to keep, such as the 3 s after which `close` kills. It builds the terminal engine too, because one test compares pictures. The tests of the keeper start the real program in short folders `/tmp/ks*` and end it by its number. `tests/with_daemon.rs` does the same in `/tmp/kd*` with the real daemon: the test program itself runs as the daemon, so this crate's tests build `clerse-daemon` too.
 
 ## A far machine in a test
 
