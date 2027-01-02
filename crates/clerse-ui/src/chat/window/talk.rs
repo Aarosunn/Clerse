@@ -9,47 +9,6 @@ use super::heights::{Face, Frame, Heights};
 use super::*;
 use crate::canvas::scene::{ByChat, Sender};
 
-#[derive(Clone, Copy, Debug, Default, PartialEq, Eq, serde::Serialize, serde::Deserialize)]
-pub enum AgentTalk {
-    #[default]
-    Boxes,
-    Views,
-    Off,
-}
-
-impl AgentTalk {
-    pub const ALL: [(AgentTalk, &str, &str, &str); 3] = [
-        (
-            AgentTalk::Boxes,
-            "boxes",
-            "Folded boxes",
-            "What agents wrote to each other is one box that you can open.",
-        ),
-        (
-            AgentTalk::Views,
-            "views",
-            "Two views",
-            "A chat has two views: yours, and what agents wrote.",
-        ),
-        (
-            AgentTalk::Off,
-            "off",
-            "Off",
-            "Every message of another chat stands in the chat.",
-        ),
-    ];
-
-    pub fn key(self) -> &'static str {
-        let all = Self::ALL.iter();
-        all.clone().find(|o| o.0 == self).map_or("", |o| o.1)
-    }
-
-    pub fn read(value: &serde_json::Value) -> Option<Self> {
-        let key = value.as_str()?;
-        Self::ALL.iter().find(|o| o.1 == key).map(|o| o.0)
-    }
-}
-
 #[derive(Clone, Copy, Debug, Default)]
 struct Kept {
     open: bool,

@@ -66,6 +66,7 @@ pub(crate) const NO_PROJECT: ProjectId = 0;
 pub(crate) const EVENTS_KEPT: usize = if cfg!(test) { 64 } else { 4096 };
 
 pub(crate) struct App {
+    pub(crate) uploads: features::uploads::Uploads,
     pub store: data::store::Store,
     /// After `store`: fields drop in order, so the database is closed before the lock goes.
     _data_lock: Option<std::fs::File>,
@@ -102,6 +103,7 @@ pub(crate) struct App {
     pub(crate) changing: features::changed::Running,
     pub(crate) folder_edits: features::same_folder::Edits,
     pub(crate) looking: in_time::Late,
+    pub(crate) far: features::far::Far,
     pub(crate) copies_read: tokio::sync::Mutex<i64>,
     pub(crate) copies_merging: tokio::sync::Mutex<()>,
     pub(crate) links: in_time::Late,
@@ -699,6 +701,7 @@ impl App {
 
     fn idle(store: data::store::Store, numbers: data::store::Numbers) -> Self {
         Self {
+            uploads: Default::default(),
             store,
             numbers: Mutex::new(numbers),
             at_work: Default::default(),
@@ -736,6 +739,7 @@ impl App {
             changing: Default::default(),
             folder_edits: Default::default(),
             looking: Default::default(),
+            far: Default::default(),
             copies_read: Default::default(),
             copies_merging: Default::default(),
             links: Default::default(),
@@ -841,6 +845,7 @@ pub async fn start(config: Config) -> io::Result<Handle> {
     let (agent_server, agent_listener) = agents.unzip();
     let listener = communication::socket::listen(&config.socket)?;
     let app = Arc::new(App {
+        uploads: features::uploads::Uploads::emptied(data_dir.join("uploads")),
         _data_lock: Some(data_lock),
         program: program::Program::this(),
         agent_server,
@@ -863,6 +868,7 @@ pub async fn start(config: Config) -> io::Result<Handle> {
     app.spawn(execution::reply::keep_on_disk(app.clone()));
     app.spawn(execution::inbox::run(app.clone()));
     app.spawn(features::quiet::run(app.clone()));
+    app.spawn(features::uploads::remove_old(app.clone()));
     app.spawn(features::schedules::run(app.clone(), data::store::now_ms));
     app.worked.notify_one();
     drivers::codex::remove_old_files(&app);

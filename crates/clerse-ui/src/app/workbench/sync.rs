@@ -25,67 +25,6 @@ fn follow_target(l: &Live, win: WinId, rect: Rect, section: Option<Rect>) -> Tar
     }
 }
 
-impl Live {
-    fn unfold_asked(&mut self) {
-        if self.ui.folded_chats.is_empty() {
-            return;
-        }
-        let m = &self.model;
-        let chat = match (
-            (m.side_list().map(|key| key.owner)).or_else(|| m.remote_popup()),
-            m.left_popup.is_some() || m.mode == Mode::Insert,
-        ) {
-            (Some(owner), _) => Some(owner),
-            (None, true) => (m.selected)
-                .and_then(|n| self.win_of_node.get(&n))
-                .map(|w| *w as NodeId),
-            (None, false) => None,
-        };
-        if let Some(chat) = chat {
-            self.ui.folded_chats.remove(&chat);
-        }
-    }
-
-    fn hand_over_new_chat_box(&mut self) {
-        let (Some(project), Some(saved)) = (self.model.project, self.model.saved_layout()) else {
-            return;
-        };
-        if !self.ui.new_chat_boxes.contains_key(&project) {
-            return;
-        }
-        let Some(root) = (self.model.nodes.iter())
-            .find(|n| n.is_chat() && !n.content.off_canvas)
-            .map(|n| n.id)
-        else {
-            return;
-        };
-        let placed = saved.sections.iter().any(|s| s.root == root);
-        if let Some(mine) = self.ui.new_chat_boxes.remove(&project)
-            && !placed
-        {
-            let mine = SectionLayout { root, ..mine };
-            let calls = self.model.arrange(&[], &[mine], None);
-            self.send_all(calls);
-        }
-    }
-
-    fn place_new_chat(&mut self, new: &section::Drawn, all: &[section::Drawn]) -> Option<Rect> {
-        let saved = &self.model.layout.as_ref()?.sections;
-        if new.way.is_some() || saved.iter().any(|s| s.root == new.layout.root) {
-            return None;
-        }
-        let others: Vec<_> = (saved.iter().cloned())
-            .chain(all.iter().map(|s| s.layout.clone()))
-            .collect();
-        let at = section::below(&new.layout, &others)?;
-        let frame = section::frame(&at);
-        let calls = self.model.arrange(&[], &[at], None);
-        self.send_all(calls);
-        self.dirty = true;
-        Some(frame)
-    }
-}
-
 impl Workbench {
     pub(crate) fn on_canvas(&self) -> bool {
         self.view() == View::Canvas

@@ -17,8 +17,8 @@ fn told(node_id: NodeId, mode: P) -> Value {
     })
 }
 
-fn click() -> crate::chat::window::PillClick {
-    crate::chat::window::PillClick::in_a_test()
+fn click() -> clerse_theme::components::PillClick {
+    clerse_theme::components::PillClick::in_a_test()
 }
 
 fn draft(id: NodeId) -> Node {

@@ -6,7 +6,7 @@ use std::{
 
 use clerse_theme::{
     Icon,
-    components::{self as ui, ComposerHit, DotState, FullComposer, Pill, TabLead},
+    components::{self as ui, ComposerHit, DotState, FullComposer, Pill, PillClick, TabLead},
     tokens::*,
 };
 use gpui::{
@@ -953,11 +953,10 @@ mod waits;
 pub(crate) use rows::row_ids;
 pub use rows::{RowId, RowKind};
 
+pub use crate::chat::agents::AgentTalk;
 pub use about::{ABOUT_CONTEXT, about_field};
 pub use actions::{HoverPart, message_field};
-pub use draw::PillClick;
 pub use later::Later;
-pub use talk::AgentTalk;
 pub(crate) use talk::KeptTalk;
 pub use waits::{Waits, WaitsFrom};
 

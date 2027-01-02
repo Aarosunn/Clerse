@@ -15,7 +15,7 @@ use clerse_protocol::{
 use serde_json::{Map, Value};
 use std::cell::RefCell;
 use std::collections::{BTreeMap, BTreeSet, HashMap, HashSet};
-use std::time::Instant;
+use std::time::{Instant, SystemTime, UNIX_EPOCH};
 
 use crate::chat::queue::Message;
 use crate::chat::slash::Said;
@@ -415,8 +415,8 @@ pub struct Model {
     pub undo: Undo,
     pub local_steps: Vec<crate::undo::Local>,
     pub refused_asks: Vec<(NodeId, Option<unsent::Card>, String)>,
-    pub(crate) figure_asks: HashMap<AsideId, crate::figures::Ask>,
-    pub(crate) figure_answers: HashMap<AsideId, crate::figures::Change>,
+    pub(crate) figure_asks: HashMap<AsideId, crate::figures::change::Ask>,
+    pub(crate) figure_answers: HashMap<AsideId, crate::figures::change::Change>,
     pub(crate) figures_caught_up: HashSet<ProjectId>,
     lost_reasons: HashMap<String, Words>,
     sent_words: HashMap<String, Words>,
@@ -498,7 +498,7 @@ pub struct Model {
     pub(crate) went_on: Vec<(NodeId, Message)>,
     pub questions_wait: Option<bool>,
     pub figures: Option<bool>,
-    pub agent_talk: Option<crate::chat::window::AgentTalk>,
+    pub agent_talk: Option<crate::chat::agents::AgentTalk>,
     agent_settings: menu_live::AgentSettings,
     pub on_timeout: Option<String>,
     pub accounts: Vec<Account>,
@@ -687,7 +687,7 @@ impl Model {
             clipboard: None,
             tz: Default::default(),
             system_tz: false,
-            clock: crate::chat::live::unix_ms,
+            clock: unix_ms,
             habits: Default::default(),
             activity: HashMap::new(),
             allow_rules: vec![],
@@ -1036,12 +1036,19 @@ impl TurnOut {
 }
 
 pub use answer::{Left, leaves_question};
+pub(crate) use chats::root_of;
 pub use no_daemon::{NoDaemon, Press};
 
 pub use clerse_protocol::is_task_tool;
 
 fn parse<T: serde::de::DeserializeOwned>(v: Value) -> Option<T> {
     serde_json::from_value(v).ok()
+}
+
+pub fn unix_ms() -> i64 {
+    SystemTime::now()
+        .duration_since(UNIX_EPOCH)
+        .map_or(0, |d| d.as_millis() as i64)
 }
 
 fn first_line_of(text: &str) -> &str {

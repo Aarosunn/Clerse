@@ -575,7 +575,7 @@ pub enum Page {
     Usage(UsagePage),
     Cost(Box<Cost>),
     Replies(bool),
-    Debug(crate::chat::window::AgentTalk),
+    Debug(crate::chat::agents::AgentTalk),
     Rules(RulesPage),
 }
 

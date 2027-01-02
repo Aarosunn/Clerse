@@ -14,7 +14,7 @@ pub use shown::*;
 use std::ffi::OsString;
 use std::os::fd::OwnedFd;
 use std::path::PathBuf;
-use std::process::Child;
+use std::process::{Child, Command};
 use std::sync::Arc;
 use std::{fmt, io};
 use tokio::io::Interest;
@@ -110,8 +110,12 @@ impl Drop for Unreaped {
 }
 
 pub fn open(start: &Start) -> io::Result<(Shell, Output)> {
+    open_with_args(start, &[])
+}
+
+pub fn open_with_args(start: &Start, args: &[String]) -> io::Result<(Shell, Output)> {
     let pty = Pty::open(start.size)?;
-    let leader = Unreaped(pty.spawn(start)?);
+    let leader = Unreaped(pty.spawn(start, args)?);
     let terminal = Arc::new(Terminal {
         main: pty::watch(pty.main)?,
         _shell_side_held_open: pty.shell_side,
@@ -124,6 +128,14 @@ pub fn open(start: &Start) -> io::Result<(Shell, Output)> {
         stage: Stage::Runs,
     };
     Ok((Shell(terminal), output))
+}
+
+pub fn watch(handle: OwnedFd) -> io::Result<AsyncFd<OwnedFd>> {
+    pty::watch(handle)
+}
+
+pub fn clean_in_its_own_session(command: &mut Command) {
+    pty::clean_in_its_own_session(command, pty::Terminal::None);
 }
 
 impl Shell {
@@ -143,6 +155,17 @@ impl Shell {
             bytes = &bytes[taken..];
         }
         Ok(())
+    }
+
+    pub fn printed_and_unread(&self) -> Vec<u8> {
+        let mut printed = vec![];
+        while printed.len() < LINUX_HOLDS_UNREAD_AT_MOST {
+            match read(self.0.main.get_ref(), READ_BYTES) {
+                Ok(bytes) if !bytes.is_empty() => printed.extend(bytes),
+                _ => break,
+            }
+        }
+        printed
     }
 
     pub fn resize(&self, size: Size) -> io::Result<()> {

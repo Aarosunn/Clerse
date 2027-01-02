@@ -86,7 +86,7 @@ pub(super) fn set_figures(draws: bool) -> Action {
     }))
 }
 
-pub(super) fn set_agent_talk(how: crate::chat::window::AgentTalk) -> Action {
+pub(super) fn set_agent_talk(how: crate::chat::agents::AgentTalk) -> Action {
     Action::Send(Box::new(Call::SettingsSet {
         scope: s("global"),
         key: s(crate::state::AGENT_TALK),

@@ -26,7 +26,7 @@ const SHELLS: [(&str, &str); 4] = [
 ];
 
 pub fn model() -> Model {
-    let now = crate::chat::live::unix_ms();
+    let now = crate::state::unix_ms();
     let shell = |id: ShellId, status, ago: i64, ran: i64| Shell {
         id,
         project_id: 1,

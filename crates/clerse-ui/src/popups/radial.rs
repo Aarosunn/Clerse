@@ -17,10 +17,10 @@ use gpui::{
 
 use super::fan::{Fan, Sched, Target};
 use crate::app::workbench::Workbench;
-use crate::btw::root_of;
 use crate::canvas::paint::shown_agent;
 use crate::canvas::room::Beside;
 use crate::canvas::scene::{Rect, Scene, TabStatus, WinId, WinKind};
+use crate::state::root_of;
 use crate::state::{Mode, Model};
 
 #[derive(Default)]

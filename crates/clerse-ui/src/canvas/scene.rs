@@ -111,6 +111,10 @@ impl Rect {
     }
 }
 
+pub fn intersects(a: Rect, b: Rect) -> bool {
+    a.x < b.x + b.w && b.x < a.x + a.w && a.y < b.y + b.h && b.y < a.y + a.h
+}
+
 #[derive(Debug, Clone, PartialEq)]
 pub struct Win {
     pub id: WinId,
@@ -517,6 +521,19 @@ pub enum DiffKind {
     Removed,
     Context,
     Gap,
+}
+
+impl From<DiffKind> for clerse_theme::components::DiffKind {
+    fn from(kind: DiffKind) -> Self {
+        use DiffKind as K;
+        use clerse_theme::components as ui;
+        match kind {
+            K::Added => ui::DiffKind::Added,
+            K::Removed => ui::DiffKind::Removed,
+            K::Context => ui::DiffKind::Context,
+            K::Gap => ui::DiffKind::Gap,
+        }
+    }
 }
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]

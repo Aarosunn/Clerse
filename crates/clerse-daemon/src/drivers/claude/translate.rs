@@ -894,16 +894,14 @@ impl Translator {
                 } else if !self.spoke && is_resume_miss(&text) {
                     End::SessionGone
                 } else {
+                    let silent = text
+                        .is_empty()
+                        .then(|| "claude reported an error".to_owned());
                     End::Failed {
                         reason: classify(is_error, api_status, &text),
                         api_status,
-                        message: if text.is_empty() {
-                            let why = "claude reported an error";
-                            eprintln!("clerse-daemon: warn: {why}");
-                            why.into()
-                        } else {
-                            text.clone()
-                        },
+                        message: silent.clone().unwrap_or_else(|| text.clone()),
+                        log: silent,
                     }
                 };
                 let failed = matches!(end, End::Failed { .. });
