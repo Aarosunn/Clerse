@@ -1,4 +1,5 @@
-use serde_json::{Value, json};
+use clerse_protocol::{Holder, lock_path};
+use serde_json::json;
 use std::fs::{File, OpenOptions, TryLockError};
 use std::io::{self, Write};
 use std::os::unix::fs::OpenOptionsExt;
@@ -42,16 +43,14 @@ pub(crate) async fn claim_data(db: &Path, socket: &Path) -> io::Result<File> {
     let db = db.canonicalize().unwrap_or_else(|_| db.to_owned());
     let holder = || {
         let text = std::fs::read_to_string(lock_path(&db)).ok()?;
-        serde_json::from_str::<Value>(&text).ok()
+        serde_json::from_str::<Holder>(&text).ok()
     };
-    let its_socket = |h: &Value| h["socket"].as_str().map(PathBuf::from);
-    let Some(mut lock) = take(&db, || its_socket(&holder()?)).await? else {
+    let Some(mut lock) = take(&db, || Some(holder()?.socket)).await? else {
         let has_it = format!("already has {} open", db.display());
-        let who = holder().and_then(|h| Some((h["pid"].as_u64()?, its_socket(&h)?)));
         return Err(io::Error::new(
             io::ErrorKind::AddrInUse,
-            match who {
-                Some((pid, socket)) => format!(
+            match holder() {
+                Some(Holder { pid, socket }) => format!(
                     "another clerse-daemon (process {pid}, socket {socket}) {has_it}: use that one \
                      (start Clerse with CLERSE_SOCKET={socket}), or stop it first (`kill {pid}`)",
                     socket = socket.display()
@@ -66,12 +65,6 @@ pub(crate) async fn claim_data(db: &Path, socket: &Path) -> io::Result<File> {
     let me = json!({"pid": std::process::id(), "socket": socket.to_string_lossy()});
     let _ = (lock.set_len(0)).and_then(|()| lock.write_all(me.to_string().as_bytes()));
     Ok(lock)
-}
-
-fn lock_path(path: &Path) -> PathBuf {
-    let mut p = path.as_os_str().to_owned();
-    p.push(".lock");
-    p.into()
 }
 
 pub(crate) fn named(path: &Path, e: io::Error) -> io::Error {

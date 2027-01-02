@@ -1,9 +1,12 @@
 use serde::{Deserialize, Serialize};
-use std::io;
+use std::fs::{File, TryLockError};
+use std::io::{self, Read};
 use std::path::{Path, PathBuf};
 
 pub const BRIDGE_ARG: &str = "connect";
 pub const BRIDGE: u32 = 1;
+
+const MAX_HOLDER: u64 = 16 * 1024;
 
 /// What `clerse-daemon connect` writes before it passes bytes on (REMOTE.md §1). It has no `Debug`:
 /// the key is in it.
@@ -53,8 +56,20 @@ pub fn lock_path(of: &Path) -> PathBuf {
     path.into()
 }
 
-pub fn holder(_: &Path) -> io::Result<Held> {
-    Ok(Held::NotNamedYet)
+pub fn holder(db: &Path) -> io::Result<Held> {
+    let db = db.canonicalize().unwrap_or_else(|_| db.to_owned());
+    let lock = match File::open(lock_path(&db)) {
+        Err(e) if e.kind() == io::ErrorKind::NotFound => return Ok(Held::Free),
+        opened => opened?,
+    };
+    match lock.try_lock_shared() {
+        Ok(()) => return Ok(Held::Free),
+        Err(TryLockError::WouldBlock) => {}
+        Err(TryLockError::Error(e)) => return Err(e),
+    }
+    let mut text = String::new();
+    lock.take(MAX_HOLDER).read_to_string(&mut text)?;
+    Ok(serde_json::from_str(&text).map_or(Held::NotNamedYet, Held::By))
 }
 
 #[cfg(test)]
