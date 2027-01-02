@@ -201,7 +201,7 @@ impl Shells {
     }
 
     pub(super) async fn close(&self, name: &ShellName, anyway: bool) -> Result<(), RpcError> {
-        let held = self.find(name).await?;
+        let held = self.find(name).await.map_err(|_never_opened| not_held())?;
         let _what_the_end_had_open = Frees(self.freed());
         held.close(anyway).await?;
         let is_it = |place: &Place| place.opened().is_some_and(|it| Arc::ptr_eq(&it, &held));

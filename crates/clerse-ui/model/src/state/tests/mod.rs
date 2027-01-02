@@ -10,6 +10,7 @@ mod answer;
 mod attempts;
 mod chat_read;
 mod chats;
+mod copy;
 mod daemon;
 mod files;
 mod folder;

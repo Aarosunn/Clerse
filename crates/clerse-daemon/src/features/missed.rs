@@ -108,6 +108,8 @@ pub(crate) fn change_by(app: &App, sent_to: ProjectId, event: &Event) -> Change 
         | Event::PermissionDeadline { .. }
         | Event::PermissionResolved { node_id: None, .. }
         | Event::CopiesUpdated(_)
+        | Event::TerminalUpdated { .. }
+        | Event::TerminalClosed { .. }
         | Event::Error { node_id: None, .. } => Change::Nothing,
     }
 }

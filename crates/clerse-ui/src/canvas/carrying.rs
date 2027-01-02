@@ -1,7 +1,7 @@
 use std::collections::HashMap;
 
 use clerse_protocol::{
-    Call, NodeId, SectionLayout, SectionTile, TurnOptions, ViewId, ViewsWindowId,
+    Call, Card, NodeId, SectionLayout, SectionTile, TurnOptions, ViewId, ViewsWindowId,
 };
 use clerse_theme::motion;
 use clerse_theme::tokens::{PULL_GRAB, TAB_GRAB};
@@ -133,7 +133,7 @@ fn standing(scene: &Scene, chat: NodeId, held: Held) -> Option<(Rect, Vec<WinId>
     };
     match held {
         Held::Tile(SectionTile::Branch(n)) => window(n as WinId),
-        Held::Card(v) => window(viewer::view_win(v)),
+        Held::Card(c) => window(viewer::card_win(c)),
         Held::Tile(SectionTile::Views(id)) | Held::Tab(id) => {
             let mut views = (scene.sections.iter())
                 .filter_map(|s| s.tiled.as_ref())
@@ -149,8 +149,8 @@ fn standing(scene: &Scene, chat: NodeId, held: Held) -> Option<(Rect, Vec<WinId>
     }
 }
 
-fn tiled(scene: &Scene, v: ViewId) -> bool {
-    let id = viewer::view_win(v);
+fn tiled(scene: &Scene, card: Card) -> bool {
+    let id = viewer::card_win(card);
     (scene.windows.iter()).any(|w| w.id == id && w.section.is_some())
 }
 
@@ -220,7 +220,8 @@ impl Carrying {
         let now = (self.solved.entry(chat)).or_insert_with(|| section::solve(&d.layout));
         if matches!(self.held, Held::Card(_)) && d.frame().contains(p) {
             let places = tabs.borrow();
-            let row = places.iter().filter(|(k, _)| k.0 == chat);
+            let may = |w| landing::fits(&d.layout, self.held, w);
+            let row = (places.iter()).filter(|(k, _)| k.0 == chat && may(k.1));
             if let Some(tab) = landing::hidden_tab(d, now, row.map(|(k, t)| (k.1, t.rect)), p) {
                 self.tab = Some((chat, tab));
                 return Asked::Home;
@@ -370,13 +371,13 @@ impl Workbench {
         let chat = (self.live_ref()).and_then(|l| {
             let win = viewer::view_win(view);
             let own = (l.sections.iter())
-                .find(|d| d.open.views.contains(&view) || d.views.contains(&win));
+                .find(|d| d.open.views.contains(&Card::View(view)) || d.views.contains(&win));
             let v = l.model.views.iter().find(|v| v.id == view)?;
             let root = || v.node_id.and_then(|n| l.model.root_of(n));
             own.map(|d| d.layout.root).or_else(root).or(Some(0))
         });
         if let Some(chat) = chat {
-            self.start_carry(Held::Card(view), chat, at, None, cx);
+            self.start_carry(Held::Card(Card::View(view)), chat, at, None, cx);
             if let Some(c) = &mut self.carrying {
                 c.double = double;
             }
@@ -579,7 +580,7 @@ impl Workbench {
                     if let (Held::Card(v), Place::In(_, Target::Symbol(_))) = (c.held, to)
                         && c.small.is_none()
                     {
-                        c.lift(self.windows.get(&viewer::view_win(v)), lifted);
+                        c.lift(self.windows.get(&viewer::card_win(v)), lifted);
                     }
                     if let Some(on) = &mut c.carried {
                         on.over(p, to, rect, now);
@@ -657,7 +658,7 @@ impl Workbench {
             && views_window::tabs(&d.layout, &d.open, tab).contains(&own.id)
             && let Some((at, _)) = standing(&self.scene, chat, c.held)
         {
-            c.lift(self.windows.get(&viewer::view_win(v)), at);
+            c.lift(self.windows.get(&viewer::card_win(v)), at);
         }
         c.tab = None;
         l.ui.peeked.push((chat, tab));
@@ -669,9 +670,9 @@ impl Workbench {
         let Some(c) = self.carrying.take_if(|c| c.carried.is_none()) else {
             return;
         };
-        if let Held::Card(v) = c.held
+        if let Held::Card(card @ Card::View(v)) = c.held
             && c.double
-            && tiled(&self.scene, v)
+            && tiled(&self.scene, card)
             && let Some(l) = self.live_mut()
         {
             crate::views::drag::max_toggle(l, v);
@@ -927,13 +928,16 @@ impl Workbench {
                 let Some(v) = note else {
                     return;
                 };
-                (Held::Card(v.id), Call::ViewDelete { view_id: v.id })
+                (
+                    Held::Card(Card::View(v.id)),
+                    Call::ViewDelete { view_id: v.id },
+                )
             }
             Comes::Figure { node, block } => {
                 let Some((v, made_by)) = l.model.figure_there(*node, block) else {
                     return;
                 };
-                (Held::Card(v), made_by)
+                (Held::Card(Card::View(v)), made_by)
             }
         };
         let Some(a) = self.arriving.take() else {
@@ -957,7 +961,7 @@ impl Workbench {
                 let calls = l.model.arrange_into(&drawn, &new, &made_by);
                 l.send_all(calls);
             }
-            (Goes::Free(rect), Held::Card(v)) => {
+            (Goes::Free(rect), Held::Card(Card::View(v))) => {
                 let rect = l.without_way(viewer::view_win(v), a.chat, rect);
                 if let Some(v) = l.model.views.iter_mut().find(|o| o.id == v) {
                     v.place = Some(place::place_of(rect));
@@ -996,7 +1000,7 @@ impl Carrying {
     }
 
     pub(crate) fn lands_loose(&self, id: WinId) -> bool {
-        matches!(self.held, Held::Card(v) if viewer::view_win(v) == id)
+        matches!(self.held, Held::Card(c) if viewer::card_win(c) == id)
             && self.carried.as_ref().is_some_and(Carry::free_landed)
     }
 
@@ -1076,7 +1080,7 @@ fn put_down(
         return arriving.is_some();
     }
     let Place::In(chat, target) = to else {
-        if let (Held::Card(v), Place::Free) = (c.held, to) {
+        if let (Held::Card(Card::View(v)), Place::Free) = (c.held, to) {
             return float_card(l, v, c.chat, rect);
         }
         return false;
@@ -1089,12 +1093,16 @@ fn put_down(
         return false;
     };
     let (tile, tab) = match c.held {
-        Held::Card(v) if chat != c.chat => return cross_card(l, v, c, &d, layout, target),
-        Held::Card(v) => {
+        Held::Card(Card::Terminal { .. }) => return false,
+        Held::Card(Card::View(v)) if chat != c.chat => {
+            return cross_card(l, v, c, &d, layout, target);
+        }
+        Held::Card(card @ Card::View(v)) => {
             let mut layout = layout;
-            let left = views_window::of_card(&d.layout, v).filter(|_| d.open.views.contains(&v));
+            let left =
+                views_window::of_card(&d.layout, card).filter(|_| d.open.views.contains(&card));
             if let Some(w) = left.filter(|w| c.opened_stacks.contains(&(chat, w.id))) {
-                layout = landing::left_stack(layout, w.id, v, &d.home, &d.open);
+                layout = landing::left_stack(layout, w.id, card, &d.home, &d.open);
             }
             let was = c.before(&d);
             return tile_card(l, v, &d, &was, layout, target);
@@ -1268,7 +1276,7 @@ fn cross_card(
     let (mut was, mut changed) = (vec![c.before(d)], vec![layout]);
     if let Some(from) = l.sections.iter().find(|s| s.layout.root == c.chat) {
         let before = c.before(from);
-        changed.push(landing::without(from, &before, view));
+        changed.push(landing::without(from, &before, Card::View(view)));
         was.push(before);
     }
     let (drawn, new) = section::moves(&l.sections, &was, changed, mover(d));

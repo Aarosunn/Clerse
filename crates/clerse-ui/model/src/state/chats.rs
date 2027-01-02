@@ -751,7 +751,9 @@ impl Model {
             .flat_map(|s| s.windows.iter().map(move |w| (s.root, w)))
             .filter(|(root, w)| !stays(*root, w.id))
             .flat_map(|(_, w)| &w.cards)
-            .filter_map(|v| crate::viewer::state_step(self, *v, clerse_protocol::ViewState::Closed))
+            .filter_map(|c| {
+                crate::viewer::state_step(self, c.view()?, clerse_protocol::ViewState::Closed)
+            })
             .unzip()
     }
 
@@ -853,7 +855,8 @@ impl Model {
             .filter(|s| {
                 s.windows
                     .iter()
-                    .any(|w| w.cards.iter().any(|c| orphans.contains(c)))
+                    .flat_map(|w| &w.cards)
+                    .any(|c| c.view().is_some_and(|v| orphans.contains(&v)))
             })
             .filter(|s| saved.sections.iter().all(|o| o.root != s.root))
             .cloned()

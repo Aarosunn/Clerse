@@ -1,7 +1,7 @@
 use super::derived::*;
 use crate::canvas::scene::Scene;
 use crate::derive::UiState;
-use clerse_protocol::{CanvasLayout, Event, View, ViewPlace, ViewsStack, ViewsWindow};
+use clerse_protocol::{CanvasLayout, Card, Event, View, ViewPlace, ViewsStack, ViewsWindow};
 
 #[derive(Clone, Copy, PartialEq)]
 pub(super) enum Look {
@@ -42,7 +42,7 @@ pub(super) fn views_window(look: Look) -> Scene {
         section.windows = [(1, vec![1, 2]), (2, vec![3])]
             .map(|(id, cards)| ViewsWindow {
                 id,
-                cards,
+                cards: cards.into_iter().map(Card::View).collect(),
                 ..Default::default()
             })
             .to_vec();
@@ -55,7 +55,7 @@ pub(super) fn views_window(look: Look) -> Scene {
         ]
         .map(|(id, cards, minimised)| ViewsWindow {
             id,
-            cards,
+            cards: cards.into_iter().map(Card::View).collect(),
             minimised,
             ..Default::default()
         })

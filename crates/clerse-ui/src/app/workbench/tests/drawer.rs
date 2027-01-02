@@ -139,7 +139,7 @@ fn the_views_window_plus_makes_a_linked_note_that_tiles_in_and_takes_the_keys(
     );
     view_made(&wb, cx, made, a_view(3, item.clone()));
     let calls = sent(&wb, cx);
-    let kept = |c: &Call| matches!(c, Call::CanvasSet { layout, .. } if layout.sections[0].windows[0].cards == [3]);
+    let kept = |c: &Call| matches!(c, Call::CanvasSet { layout, .. } if layout.sections[0].windows[0].cards == [clerse_protocol::Card::View(3)]);
     assert!(calls.iter().all(kept), "{calls:?}");
     let win = wb.read_with(cx, |t, _| {
         let s = t

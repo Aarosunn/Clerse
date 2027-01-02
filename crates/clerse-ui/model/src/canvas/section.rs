@@ -5,8 +5,8 @@ use std::borrow::Cow;
 use std::collections::{BTreeSet, HashMap, HashSet};
 
 use clerse_protocol::{
-    AwayTile, Call, CanvasLayout, NodeId, SectionLayout, SectionTile, SectionWas, SplitDir,
-    TileSide, TileTree, TileWidth, ViewId, ViewsWindowId,
+    AwayTile, Call, CanvasLayout, Card, NodeId, SectionLayout, SectionTile, SectionWas, SplitDir,
+    TileSide, TileTree, TileWidth, ViewsWindowId,
 };
 
 use crate::canvas::layout;
@@ -95,8 +95,8 @@ impl Home {
 pub struct Open {
     pub branches: Vec<NodeId>,
     pub agents: Vec<SectionTile>,
-    pub views: Vec<ViewId>,
-    pub resting: Vec<ViewId>,
+    pub views: Vec<Card>,
+    pub resting: Vec<Card>,
 }
 
 impl Open {
@@ -460,7 +460,7 @@ impl Solved {
         std::iter::once((SectionTile::Chat, self.chat)).chain(self.tiles.iter().copied())
     }
 
-    pub fn card(&self, v: ViewId) -> Option<Rect> {
+    pub fn card(&self, v: Card) -> Option<Rect> {
         self.cards.iter().find_map(|(_, c)| c.rect(v))
     }
 }

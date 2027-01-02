@@ -2,7 +2,9 @@ use std::cell::RefCell;
 use std::collections::HashMap;
 use std::rc::Rc;
 
-use clerse_protocol::{Call, NodeId, SectionLayout, SectionTile, ViewId, ViewState, ViewsWindowId};
+use clerse_protocol::{
+    Call, Card, NodeId, SectionLayout, SectionTile, ViewId, ViewState, ViewsWindowId,
+};
 use clerse_theme::components::{self as ui, TabTone, ViewsWinHit};
 use clerse_theme::tokens::u;
 use gpui::{
@@ -149,7 +151,7 @@ pub(crate) fn symbols(
 
 pub(crate) fn window_of(l: &Live, view: ViewId) -> Option<WinKey> {
     (l.sections.iter()).find_map(|s| {
-        let w = views_window::of_card(&s.layout, view)?;
+        let w = views_window::of_card(&s.layout, Card::View(view))?;
         Some((s.layout.root, w.id))
     })
 }
@@ -168,7 +170,7 @@ pub(crate) fn reveal(l: &mut Live, view: ViewId) {
     }
 }
 
-fn cards_of(l: &Live, (chat, id): WinKey) -> Vec<ViewId> {
+fn cards_of(l: &Live, (chat, id): WinKey) -> Vec<Card> {
     let Some(s) = l.sections.iter().find(|s| s.layout.root == chat) else {
         return vec![];
     };
@@ -194,7 +196,7 @@ pub(crate) fn last_card_line(l: &Live, view: ViewId) -> Option<String> {
     let key = window_of(l, view)?;
     let cards = cards_of(l, key);
     let s = l.sections.iter().find(|s| s.layout.root == key.0)?;
-    let mut others = s.open.views.iter().filter(|v| **v != view);
+    let mut others = s.open.views.iter().filter(|c| **c != Card::View(view));
     (!others.any(|v| cards.contains(v)))
         .then(|| name_of(l, key))?
         .map(|name| away_line(&name, cards.len()))
@@ -460,7 +462,7 @@ impl Workbench {
         let mut now = d.layout.clone();
         views_window::minimise(&mut now, key.1, false);
         let steps = (open.views.iter().filter(|v| cards.contains(v)))
-            .filter_map(|v| crate::viewer::state_step(&l.model, *v, ViewState::Open))
+            .filter_map(|c| crate::viewer::state_step(&l.model, c.view()?, ViewState::Open))
             .unzip();
         let calls = settle_with(l, &d, &now, &open, &format!("bring back {name}"), steps);
         l.send_all(calls);
@@ -492,7 +494,7 @@ impl Workbench {
         let mut now = d.layout.clone();
         views_window::close(&mut now, id);
         let steps = (cards.iter())
-            .filter_map(|v| crate::viewer::state_step(&l.model, *v, ViewState::Closed))
+            .filter_map(|c| crate::viewer::state_step(&l.model, c.view()?, ViewState::Closed))
             .unzip();
         let calls = settle_with(l, &d, &now, &open, &format!("close {name}"), steps);
         if !calls.is_empty() {

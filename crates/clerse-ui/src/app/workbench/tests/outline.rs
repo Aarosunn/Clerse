@@ -863,7 +863,12 @@ fn a_card_dropped_on_a_section_that_stands_aside_keeps_its_place(cx: &mut TestAp
     let saved = sections_saved(&sent(&wb, cx));
     let ten = saved.iter().flatten().find(|s| s.root == 10);
     let ten = ten.expect("the card came in");
-    assert!(ten.windows.iter().any(|w| w.cards.contains(&2)), "{ten:?}");
+    assert!(
+        ten.windows
+            .iter()
+            .any(|w| w.cards.contains(&clerse_protocol::Card::View(2))),
+        "{ten:?}"
+    );
     assert_eq!(ten.x, home, "its own place is saved");
 }
 

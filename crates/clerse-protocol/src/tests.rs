@@ -1232,7 +1232,7 @@ fn canvas_get_set_and_layout_round_trip() {
             zoom: 1.25,
         }),
         selected: Some(3),
-        sections: vec![],
+        ..Default::default()
     };
     let r = parse(
         json!({"id": 2, "method": "canvas.set", "params": {"project_id": 2,
