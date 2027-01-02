@@ -63,6 +63,10 @@ fn never_opened() -> RpcError {
     internal("This shell could not be opened.")
 }
 
+pub(super) fn not_held() -> RpcError {
+    RpcError::new(ErrorCode::NotFound, "No such shell is held here.")
+}
+
 impl Shells {
     pub(super) fn new(times: Times) -> Arc<Self> {
         let now = Some(Instant::now());
@@ -140,7 +144,12 @@ impl Shells {
     }
 
     pub(super) fn list(&self) -> Vec<HeldShell> {
-        self.held().iter().map(|held| held.as_it_is()).collect()
+        let held = self.held();
+        let news = held.iter().filter(|held| held.look_for_a_list()).count();
+        if news > 0 {
+            self.changed.send_replace(());
+        }
+        held.iter().map(|held| held.as_it_is()).collect()
     }
 
     fn place(&self, name: &ShellName) -> Option<Place> {
@@ -151,10 +160,7 @@ impl Shells {
     pub(super) async fn find(&self, name: &ShellName) -> Opened {
         match self.place(name) {
             Some(place) => place.once_opened().await,
-            None => Err(RpcError::new(
-                ErrorCode::NotFound,
-                "No such shell is held here.",
-            )),
+            None => Err(not_held()),
         }
     }
 

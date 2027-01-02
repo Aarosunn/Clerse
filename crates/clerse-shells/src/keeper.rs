@@ -6,6 +6,7 @@ mod lock;
 mod shells;
 
 use door::Door;
+use rustix::event::{PollFd, PollFlags, Timespec, poll};
 use rustix::io::retry_on_intr;
 use rustix::net::{SocketFlags, accept_with};
 use rustix::process::{DumpableBehavior, Pid, getppid, set_dumpable_behavior};
@@ -98,10 +99,8 @@ impl Asked {
 
 fn start(asked: &Asked) -> io::Result<()> {
     let folder = &asked.folder;
-    if !Door::of(folder)
-        .look()?
-        .is_holder(getppid().map(Pid::as_raw_pid))
-    {
+    let holder = Door::of(folder).holder()?;
+    if holder.is_none() || holder != getppid().map(Pid::as_raw_pid) {
         return Err(io::Error::other(format!(
             "Only the Clerse daemon that has {} open can start this program.",
             folder.display()
@@ -161,12 +160,20 @@ async fn let_in(listener: AsyncFd<OwnedFd>, door: Door, shells: Arc<Shells>) {
 }
 
 fn accept(listener: &OwnedFd, door: &Door) -> io::Result<(UnixStream, bool)> {
-    let look = door.look()?;
+    if !somebody_knocks(listener)? {
+        return Err(io::ErrorKind::WouldBlock.into());
+    }
+    let holder = door.holder()?;
     let flags = SocketFlags::CLOEXEC | SocketFlags::NONBLOCK;
     let stream = retry_on_intr(|| accept_with(listener, flags))?;
     let stream = UnixStream::from_std(stream.into())?;
     let pid = stream.peer_cred().ok().and_then(|peer| peer.pid());
-    Ok((stream, look.is_holder(pid)))
+    Ok((stream, holder.is_some() && holder == pid))
+}
+
+fn somebody_knocks(listener: &OwnedFd) -> io::Result<bool> {
+    let mut knocks = [PollFd::new(listener, PollFlags::IN)];
+    Ok(retry_on_intr(|| poll(&mut knocks, Some(&Timespec::default())))? > 0)
 }
 
 struct Frees(Arc<Notify>);
