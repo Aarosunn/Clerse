@@ -5,6 +5,15 @@ use std::fmt;
 
 pub type TerminalId = i64;
 
+const TERMINAL_METHODS: &[&str] = &[];
+
+pub fn terminal_method(name: &str) -> Option<&'static str> {
+    TERMINAL_METHODS
+        .iter()
+        .find(|known| **known == name)
+        .copied()
+}
+
 #[derive(Serialize, Deserialize, Debug, Clone, PartialEq, Eq, Hash)]
 #[serde(transparent)]
 pub struct ShellName(pub String);
