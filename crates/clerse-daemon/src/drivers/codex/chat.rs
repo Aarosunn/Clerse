@@ -7,7 +7,7 @@ use super::connection::{AskNumber, Connection, Error, ThreadEnd};
 use super::images::Images;
 use super::left::{Left, Stop as Ending};
 use super::session::Session as Thread;
-use super::translate::{Failure, FailureKind, InputQuestion};
+use super::translate::{Failure, FailureKind, InputQuestion, Why};
 use super::wire::{Access, Answer, Input, TurnStart};
 use crate::App;
 use crate::control::permissions::{No, Say, Verdict};
@@ -610,12 +610,15 @@ fn failure_text(app: &App, cli: &Cli, failure: &Failure) -> String {
             let line = accounts::sign_in_line(app, cli);
             format!("Codex is signed out. Run `{line}` in a terminal")
         }
-        _ if failure.message.is_empty() => {
-            let why = "Codex failed and did not say why";
+        _ => {
+            let why = match &failure.message {
+                Why::Theirs(text) if !text.is_empty() => return text.clone(),
+                Why::Theirs(_) => "Codex failed and did not say why",
+                Why::Ours(why) => why,
+            };
             eprintln!("clerse-daemon: warn: {why}");
             why.into()
         }
-        _ => failure.message.clone(),
     }
 }
 

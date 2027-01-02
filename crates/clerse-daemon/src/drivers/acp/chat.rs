@@ -7,7 +7,7 @@ use super::command::Launch;
 use super::connection::{AskNumber, Connection, Error, SessionEnd};
 use super::session::Session as Conversation;
 use super::shared::NAME;
-use super::translate::{self, AskKind, Event, Failure, FailureKind, InputQuestion};
+use super::translate::{self, AskKind, Event, Failure, FailureKind, InputQuestion, Why};
 use super::wire::{
     ASK_MODE, Access, Answer, Open, SessionOptions, Settings, is_session_gone, is_signed_out,
     mcp_server,
@@ -558,7 +558,7 @@ impl AcpSession {
             translate::TurnEnd::Completed if self.nobody_answered() => {
                 translate::TurnEnd::Failed(Failure {
                     kind: translate::unanswered_kind(&text),
-                    message: text.trim().into(),
+                    message: Why::Theirs(text.trim().into()),
                 })
             }
             end => end,
@@ -570,14 +570,17 @@ impl AcpSession {
             }
             translate::TurnEnd::Interrupted => End::Interrupted,
             translate::TurnEnd::Failed(failure) => {
-                text = match failure.kind {
-                    FailureKind::SignedOut => signed_out(&self.app, &self.cli),
-                    _ if failure.message.is_empty() => {
-                        let why = format!("{NAME} failed and did not say why");
+                text = match (failure.kind, failure.message) {
+                    (FailureKind::SignedOut, _) => signed_out(&self.app, &self.cli),
+                    (_, Why::Theirs(text)) if !text.is_empty() => text,
+                    (_, message) => {
+                        let why = match message {
+                            Why::Ours(why) => why,
+                            Why::Theirs(_) => "Antigravity failed and did not say why",
+                        };
                         eprintln!("clerse-daemon: warn: {why}");
-                        why
+                        why.into()
                     }
-                    _ => failure.message,
                 };
                 End::Failed {
                     reason: failure.kind.end_reason(),

@@ -1412,7 +1412,7 @@ fn a_message_of_only_an_image_has_no_text() {
 async fn a_signed_out_codex_says_which_command_helps() {
     let failure = Failure {
         kind: FailureKind::SignedOut,
-        message: "401".into(),
+        message: Why::Theirs("401".into()),
     };
     let chat = chat(Limits::default()).await;
     let said = failure_text(&chat.session.app, &chat.setup.cli, &failure);
