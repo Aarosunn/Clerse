@@ -549,7 +549,13 @@ fn a_message_whose_upload_is_forgotten_goes_again_once_with_its_upload(cx: &mut 
             panic!("{message:?}");
         };
         assert_eq!(attachments[0].upload.as_ref(), Some(upload));
-        answers(&wb, cx, &message[0], Err(forgotten()));
+        wb.update_in(cx, |t, w, cx| {
+            t.with_live(w, cx, |l| {
+                let next = l.model.on_answer(0, &message[0], Err(forgotten()));
+                l.send_all(next);
+            });
+        });
+        cx.run_until_parked();
     }
     assert_eq!(uploads[0], uploads[1], "under the same id");
     assert_eq!(goes(&wb, cx), [], "not for ever");
