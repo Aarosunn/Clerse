@@ -284,11 +284,12 @@ fn merge_section(n: &SectionLayout, f: &SectionLayout, t: &SectionLayout) -> Sec
             s.windows.iter().flat_map(|w| w.cards.clone()).collect()
         };
         let (placed, had) = (cards(t), cards(f));
-        for w in n.windows.iter().filter(|w| known(w.id) && !other_kind(w)) {
-            let since = |c: &&Card| !placed.contains(c) && !had.contains(c);
-            let shells = w.cards.iter().filter(|c| c.kind() == CardKind::Terminal);
-            let cards: Vec<Card> = shells.filter(since).copied().collect();
-            if !cards.is_empty() && t.windows.iter().all(|o| o.id != w.id) {
+        let since = |c: &&Card| !placed.contains(c) && !had.contains(c);
+        let gone = |w: &&ViewsWindow| known(w.id) && t.windows.iter().all(|o| o.id != w.id);
+        for w in n.windows.iter().filter(gone).filter(|w| !other_kind(w)) {
+            let of_shells = w.kind() == Some(CardKind::Terminal);
+            if of_shells && w.cards.iter().any(|c| since(&c)) {
+                let cards = vec![];
                 out.windows.push(ViewsWindow { cards, ..w.clone() });
             }
         }
@@ -302,8 +303,7 @@ fn merge_section(n: &SectionLayout, f: &SectionLayout, t: &SectionLayout) -> Sec
                 if used(f) == used(t) {
                     w.used = o.used;
                 }
-                let new = |c: &&Card| !placed.contains(c) && !had.contains(c);
-                w.cards.extend(o.cards.iter().filter(new));
+                w.cards.extend(o.cards.iter().filter(since));
             }
         }
     }
