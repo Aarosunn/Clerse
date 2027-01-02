@@ -8,6 +8,7 @@ use crate::execution::start::not_hidden;
 use clerse_protocol::{Driver, Node, NodeId, RpcError, SessionElsewhere, SessionLine};
 use std::io;
 use std::path::Path;
+use tokio::task::JoinError;
 
 struct LastSession {
     reply: Node,
@@ -91,7 +92,7 @@ pub(crate) async fn elsewhere(app: &App, node: NodeId) -> Result<SessionElsewher
     let Ok(LastSession { account, id, .. }) = last_session(app, node)? else {
         return Ok(SessionElsewhere { open: false });
     };
-    let open = is_open(app, &account, id).await?;
+    let open = is_open(app, &account, id).await.map_err(internal)?;
     Ok(SessionElsewhere {
         open: open.is_ok_and(|open| open),
     })
@@ -112,7 +113,9 @@ async fn is_replys_open(app: &App, reply: NodeId) -> Result<bool, RpcError> {
     let account = accounts::row(app, reply.account_id)?;
     match reply.claude_session_id {
         Some(id) if account.driver == Driver::Claude => {
-            is_open(app, &account, id).await?.map_err(internal)
+            let open = is_open(app, &account, id).await;
+            let open = open.map_err(|_| internal("the task that looks for it died"))?;
+            open.map_err(internal)
         }
         _ => Ok(false),
     }
@@ -122,11 +125,11 @@ async fn is_open(
     app: &App,
     account: &AccountRow,
     session: String,
-) -> Result<io::Result<bool>, RpcError> {
+) -> Result<io::Result<bool>, JoinError> {
     let projects = transcripts::projects_dir(&app.transcripts_dir, account.config_dir.as_deref());
     let look = move || {
         let login = transcripts::login_folder(&projects);
         is_open_elsewhere(login, &session, &guard::roots())
     };
-    tokio::task::spawn_blocking(look).await.map_err(internal)
+    tokio::task::spawn_blocking(look).await
 }

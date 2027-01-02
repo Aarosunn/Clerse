@@ -116,7 +116,8 @@ async fn holds_more(
     };
     let ours = app.store.our_labels().map_err(internal)?;
     let look = move || read(&file);
-    let read = tokio::task::spawn_blocking(look).await.map_err(internal)?;
+    let read = tokio::task::spawn_blocking(look).await;
+    let read = read.map_err(|_| internal("the task that reads the session died"))?;
     match read {
         Ok(SessionRead::Messages(read)) => {
             let mut added = read.new.iter().chain(&read.grown);

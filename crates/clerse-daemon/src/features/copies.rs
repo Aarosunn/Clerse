@@ -627,7 +627,7 @@ async fn add_chats(
     let app_c = app.clone();
     let work = spawn_blocking(move || work(&app_c, &names)).await;
     let mut in_folder: HashMap<PathBuf, Vec<(CopyChat, Dirs)>> = HashMap::new();
-    for Work { chat, folder, dirs } in work.map_err(internal)?.map_err(internal)? {
+    for Work { chat, folder, dirs } in work?.map_err(internal)? {
         in_folder.entry(folder).or_default().push((chat, dirs));
     }
     let looks: Vec<_> = (in_folder.into_iter())

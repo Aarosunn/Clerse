@@ -44,8 +44,8 @@ async fn read_by(
             eprintln!("clerse-daemon: a message from the phone is not readable yet: {e}");
             vec![Said::NotThere]
         }
-        Err(e) => {
-            eprintln!("clerse-daemon: reading a message from the phone broke off: {e}");
+        Err(_) => {
+            eprintln!("clerse-daemon: reading a message from the phone broke off: its task died");
             vec![Said::NotThere]
         }
     };
