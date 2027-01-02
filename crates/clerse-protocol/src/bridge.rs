@@ -6,6 +6,7 @@ use std::path::{Path, PathBuf};
 pub const BRIDGE_ARG: &str = "connect";
 pub const BRIDGE: u32 = 1;
 
+/// Not v0.1.0's `clerse.db` (ADR 0027).
 pub const DB_FILE: &str = "canvas.db";
 
 const MAX_HOLDER: u64 = 16 * 1024;

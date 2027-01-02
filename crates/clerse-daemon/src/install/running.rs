@@ -59,9 +59,7 @@ impl Running {
     }
 
     pub(super) fn old(&self) -> Option<Old> {
-        // Not the link `exe`: a daemon hides it (`stay_off_the_disk`), its command line it does not.
-        let words = std::fs::read(format!("/proc/{}/cmdline", self.version.pid)).ok()?;
-        let program = PathBuf::from(OsStr::from_bytes(words.split(|b| *b == 0).next()?));
+        let program = first_word_of_the_command_line(self.version.pid)?;
         (program.is_absolute() && program.is_file()).then(|| Old {
             program,
             socket: self.socket.clone(),
@@ -84,6 +82,12 @@ impl Running {
             false => Err(no(io::Error::other("it was told to stop and still runs")).into()),
         }
     }
+}
+
+fn first_word_of_the_command_line(pid: u32) -> Option<PathBuf> {
+    let words = std::fs::read(format!("/proc/{pid}/cmdline")).ok()?;
+    let first = words.split(|b| *b == 0).next()?;
+    Some(OsStr::from_bytes(first).into())
 }
 
 pub(super) fn process(pid: u32) -> Result<OwnedFd, Errno> {
