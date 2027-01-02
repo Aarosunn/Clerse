@@ -317,9 +317,6 @@ impl Workbench {
 
     pub(super) fn box_without_window(&self) -> Option<impl IntoElement + use<>> {
         self.live_ref()?.model.coming.typing()?;
-        let input = div()
-            .w(clerse_theme::tokens::u(crate::canvas::layout::CHAT_MAX_W))
-            .child(self.input.clone());
-        Some(div().absolute().size_0().overflow_hidden().child(input))
+        Some(crate::chat::note_editor::KeysOnly(self.input.clone()))
     }
 }

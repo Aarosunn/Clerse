@@ -683,8 +683,21 @@ impl EntityInputHandler for NoteEditor {
     }
 }
 
-impl Render for NoteEditor {
-    fn render(&mut self, window: &mut Window, cx: &mut Context<Self>) -> impl IntoElement {
+#[derive(IntoElement)]
+pub struct KeysOnly(pub Entity<NoteEditor>);
+
+impl gpui::RenderOnce for KeysOnly {
+    fn render(self, _: &mut Window, cx: &mut App) -> impl IntoElement {
+        let lines = self.0.update(cx, |e, cx| e.lines_with_keys(cx));
+        let lines = gpui::div()
+            .w(u(crate::canvas::layout::CHAT_MAX_W))
+            .child(lines);
+        (gpui::div().absolute().size_0().overflow_hidden()).child(lines.absolute().right_0())
+    }
+}
+
+impl NoteEditor {
+    fn lines_with_keys(&self, cx: &mut Context<Self>) -> gpui::Div {
         let lines = match &self.field {
             Some(field) => field.lines(self.roomy),
             None => ui::text(TYPE_BODY, TEXT)
@@ -697,7 +710,7 @@ impl Render for NoteEditor {
             Some(Enter::Save | Enter::Line) => "TextInput NoteEditor NoteField",
             _ => "TextInput NoteEditor",
         };
-        let editor = lines
+        lines
             .debug_selector(|| "note-editor".into())
             .key_context(context)
             .track_focus(&self.focus)
@@ -745,7 +758,12 @@ impl Render for NoteEditor {
                 Some(_) => MathText(cx.entity()).into_any_element(),
                 None => NoteText(cx.entity()).into_any_element(),
             })
-            .children(self.switch_button(window, cx));
+    }
+}
+
+impl Render for NoteEditor {
+    fn render(&mut self, window: &mut Window, cx: &mut Context<Self>) -> impl IntoElement {
+        let editor = (self.lines_with_keys(cx)).children(self.switch_button(window, cx));
         let editor = match self.recalls {
             0 => editor.into_any_element(),
             n => motion::play(editor.relative(), ("recall", n), motion::RECALL, |d, t| {

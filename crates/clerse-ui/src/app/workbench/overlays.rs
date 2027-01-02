@@ -86,7 +86,9 @@ impl Workbench {
             || shown.moving
             || self.stage_fade.running(now)
             || self.windows.values().any(|w| w.read(cx).in_hold());
-        let typing = (self.composer_win).filter(|_| self.input.read(cx).focus.is_focused(window));
+        let in_box = self.input.read(cx).focus.is_focused(window);
+        let typing = self.composer_win.filter(|_| in_box);
+        let box_with_keys = self.input_win.filter(|_| in_box);
         super::super::ui_map::scene(&self.scene, &self.view(), cam, moving, typing);
         let world = canvas(
             World {
@@ -109,6 +111,7 @@ impl Workbench {
                 hand,
                 mark,
                 renamed_in: self.renamed_in(),
+                box_with_keys: box_with_keys.map(|win| (win, self.input.clone())),
                 glyphs: self.picture_zoom(),
                 held_titles: self.held_titles(cx),
                 beside: &beside,

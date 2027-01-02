@@ -12,6 +12,7 @@ use gpui::{
 use crate::canvas::camera::{ALL_ZOOM_MIN, ZOOM_MAX, zoom_by_hand};
 use crate::canvas::room::Beside;
 use crate::canvas::scene::{Rect, Scene, Section, SectionId, WinId};
+use crate::chat::note_editor::{KeysOnly, NoteEditor};
 use crate::chat::stream::Lit;
 use crate::chat::window::ThreadWindow;
 
@@ -249,6 +250,7 @@ pub struct World<'a> {
     pub hand: Option<crate::canvas::carrying::InHand>,
     pub mark: Option<(Rect, f32)>,
     pub renamed_in: Option<WinId>,
+    pub box_with_keys: Option<(WinId, Entity<NoteEditor>)>,
     pub glyphs: f32,
     pub held_titles: HashMap<clerse_protocol::NodeId, gpui::SharedString>,
     pub beside: &'a [Beside],
@@ -425,12 +427,14 @@ pub fn canvas(world: World, camera: Camera, cx: &App) -> AnyElement {
         hand,
         mark,
         renamed_in,
+        box_with_keys,
         glyphs,
         held_titles,
         beside,
     } = world;
     let visible = camera.visible(screen);
     let lifted = |id: WinId| (hand.iter()).any(|h| h.windows.iter().any(|(w, _)| *w == id));
+    let stays_drawn = |id: WinId, r: Rect| renamed_in == Some(id) || intersects(r, visible);
     let lifted_views = |v: &crate::canvas::views_window::ViewsWin| {
         (hand.iter()).any(|h| {
             let same = h
@@ -630,7 +634,7 @@ pub fn canvas(world: World, camera: Camera, cx: &App) -> AnyElement {
     let wins = |behind: bool, tiled: bool| -> Vec<AnyElement> {
         (rects.iter())
             .filter(|(id, _)| (is_behind(*id), section_of(*id).is_some()) == (behind, tiled))
-            .filter(|(id, r)| (renamed_in == Some(*id) || intersects(*r, visible)) && !lifted(*id))
+            .filter(|(id, r)| stays_drawn(*id, *r) && !lifted(*id))
             .filter_map(|(id, r)| {
                 windows.get(id).map(|e| {
                     let mut look = look.get(id).copied().unwrap_or_default();
@@ -640,6 +644,11 @@ pub fn canvas(world: World, camera: Camera, cx: &App) -> AnyElement {
             })
             .collect()
     };
+
+    let box_out_of_view = box_with_keys.filter(|(win, _)| {
+        let out = |(id, r): &(WinId, Rect)| id == win && !stays_drawn(*id, *r) && !lifted(*id);
+        rects.iter().any(out)
+    });
 
     let pan = camera.pan;
     let zoom = camera.zoom;
@@ -707,6 +716,7 @@ pub fn canvas(world: World, camera: Camera, cx: &App) -> AnyElement {
         .h(px(screen.h))
         .overflow_hidden()
         .child(inner)
+        .children(box_out_of_view.map(|(_, field)| KeysOnly(field)))
         .into_any_element()
 }
 
