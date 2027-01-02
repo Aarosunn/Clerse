@@ -1,0 +1,657 @@
+use crate::harness::{Client, Db, Env, WAIT, init_line};
+use crate::repos::{blank, made, named};
+use crate::spawned::{HOLD, Mcp, calls, chat, spawn_line, until};
+use crate::startup::config;
+use base64::{Engine, prelude::BASE64_STANDARD};
+use clerse_daemon::{Config, start};
+use clerse_protocol::{Terminal, TerminalOutput, TerminalState};
+use serde_json::{Value, json};
+use stand_in::{EXIT, Keeper, bin, variables};
+use std::path::{Path, PathBuf};
+use std::process::Stdio;
+use std::time::Duration;
+use tokio::process::Command;
+use tokio::time::timeout;
+
+mod stand_in;
+
+type Refused = (String, String);
+
+struct Stage {
+    env: Env,
+    keeper: Keeper,
+}
+
+fn short_folder() -> tempfile::TempDir {
+    let mut folder = tempfile::Builder::new();
+    folder.prefix("td").tempdir_in("/tmp").unwrap()
+}
+
+impl Stage {
+    fn set() -> Self {
+        let dir = short_folder();
+        for folder in ["proj", "repo", "data"] {
+            std::fs::create_dir(dir.path().join(folder)).unwrap();
+        }
+        let keeper = Keeper::of(dir.path());
+        let env = Env {
+            dir,
+            daemon: None,
+            codex_bin: None,
+            agy_bin: None,
+        };
+        Self { env, keeper }
+    }
+
+    async fn new() -> Self {
+        let mut stage = Self::set();
+        let daemon = env!("CARGO_BIN_EXE_clerse-daemon");
+        std::os::unix::fs::symlink(daemon, bin(stage.dir())).unwrap();
+        stage.daemon_starts().await;
+        stage
+    }
+
+    async fn daemon_starts(&mut self) {
+        let config = Config {
+            agent_tools: Some(bin(self.dir())),
+            ..config(self.dir(), "run/clerse.sock", "data/clerse.db")
+        };
+        self.env.daemon = Some(start(config).await.unwrap());
+    }
+
+    async fn daemon_ends(&mut self) {
+        self.env.daemon.take().unwrap().shutdown().await;
+    }
+
+    fn dir(&self) -> &Path {
+        self.env.dir.path()
+    }
+
+    fn db(&self) -> Db {
+        self.env.db()
+    }
+
+    fn rows(&self) -> i64 {
+        self.db().value("SELECT count(*) FROM terminals", [])
+    }
+
+    fn starts(&self) -> Vec<String> {
+        let starts = std::fs::read_to_string(self.dir().join("starts"));
+        starts
+            .unwrap_or_default()
+            .lines()
+            .map(str::to_owned)
+            .collect()
+    }
+
+    async fn window(&self) -> Window {
+        let mut client = self.env.client().await;
+        client.wait = WAIT * 6;
+        let project = client
+            .ask("project.add", json!({"path": self.env.proj()}))
+            .await;
+        Window {
+            client,
+            project: project["id"].as_i64().unwrap(),
+        }
+    }
+}
+
+struct Window {
+    client: Client,
+    project: i64,
+}
+
+fn sent(shell: &str, data: &[u8]) -> Value {
+    json!({"shell": shell, "data": BASE64_STANDARD.encode(data)})
+}
+
+fn text(shown: &TerminalOutput) -> String {
+    let all = shown.shown.pieces.iter().map(|piece| &piece.data.0[..]);
+    String::from_utf8(all.collect::<Vec<_>>().concat()).unwrap()
+}
+
+impl Window {
+    async fn try_open(&mut self, node: Option<i64>) -> Result<Terminal, Refused> {
+        let params = json!({"project_id": self.project, "node_id": node, "cols": 80, "rows": 24});
+        let opened = self.client.try_ask("terminal.open", params).await?;
+        Ok(serde_json::from_value(opened).unwrap())
+    }
+
+    async fn opens(&mut self) -> Terminal {
+        self.try_open(None).await.unwrap()
+    }
+
+    async fn list(&mut self) -> Vec<Terminal> {
+        let of = json!({"project_id": self.project});
+        serde_json::from_value(self.client.ask("terminal.list", of).await).unwrap()
+    }
+
+    async fn only(&mut self) -> Terminal {
+        let mut all = self.list().await;
+        assert_eq!(all.len(), 1, "{all:?}");
+        all.remove(0)
+    }
+
+    async fn until(&mut self, what: &str, is_so: impl Fn(&[Terminal]) -> bool) {
+        let comes = async { while !is_so(&self.list().await) {} };
+        timeout(WAIT * 3, comes).await.expect(what);
+    }
+
+    async fn try_start(&mut self, terminal: i64) -> Result<Terminal, Refused> {
+        let params = json!({"terminal_id": terminal, "cols": 90, "rows": 30});
+        let started = self.client.try_ask("terminal.start", params).await?;
+        Ok(serde_json::from_value(started).unwrap())
+    }
+
+    async fn try_close(&mut self, terminal: i64, anyway: bool) -> Result<Value, Refused> {
+        let params = json!({"terminal_id": terminal, "anyway": anyway});
+        self.client.try_ask("terminal.close", params).await
+    }
+
+    async fn try_read(&mut self, shell: &str, from: u64) -> Result<TerminalOutput, Refused> {
+        let params = json!({"shell": shell, "from": from});
+        let shown = self.client.try_ask("terminal.read", params).await?;
+        Ok(serde_json::from_value(shown).unwrap())
+    }
+
+    async fn types(&mut self, shell: &str, data: &[u8]) {
+        let typed = self.client.ask("terminal.write", sent(shell, data)).await;
+        assert_eq!(typed, Value::Null);
+    }
+
+    async fn resizes(&mut self, shell: &str) {
+        let size = json!({"shell": shell, "cols": 100, "rows": 40});
+        self.client.ask("terminal.resize", size).await;
+    }
+}
+
+fn code<T: std::fmt::Debug>(answer: Result<T, Refused>) -> String {
+    answer.unwrap_err().0
+}
+
+#[tokio::test]
+async fn a_terminal_opens_in_the_folder_of_its_chat_or_of_its_project() {
+    let stage = Stage::new().await;
+    let mut window = stage.window().await;
+    let (project, repo) = (window.project, stage.dir().join("repo"));
+    let with_repo = made(&mut window.client, project, json!([repo])).await;
+    let without = made(&mut window.client, project, json!([])).await;
+    let in_repo = window.try_open(Some(with_repo)).await.unwrap();
+    assert_eq!(Path::new(&in_repo.folder), repo);
+    assert_eq!(in_repo.state, TerminalState::Open);
+    assert_eq!((in_repo.cols, in_repo.rows), (Some(80), Some(24)));
+    assert_eq!(in_repo.shell.0.len(), 32);
+    let in_clerse = window.try_open(Some(without)).await.unwrap();
+    let projects = window.client.ask("project.list", json!({})).await;
+    let home = projects[0]["home"].as_str().unwrap();
+    assert_eq!(in_clerse.folder, home);
+    let free = window.opens().await;
+    assert_eq!(PathBuf::from(&free.folder), stage.env.proj());
+    let opened = stage.keeper.opened();
+    let folders: Vec<_> = opened.iter().map(|open| open.folder.as_str()).collect();
+    assert_eq!(folders, [&in_repo.folder, &in_clerse.folder, &free.folder]);
+    assert!(opened.iter().all(|open| !open.program.is_empty()));
+    let data = stage.dir().join("data");
+    assert_eq!(stage.starts(), [data.to_str().unwrap()]);
+    assert_eq!(window.list().await, [in_repo, in_clerse, free]);
+}
+
+#[tokio::test]
+async fn a_folder_that_is_gone_is_said_and_leaves_no_row() {
+    let stage = Stage::new().await;
+    let mut window = stage.window().await;
+    let (project, repo) = (window.project, stage.dir().join("repo"));
+    let chat = made(&mut window.client, project, json!([repo])).await;
+    std::fs::remove_dir(&repo).unwrap();
+    assert_eq!(code(window.try_open(Some(chat)).await), "repo_missing");
+    std::fs::remove_dir(stage.env.proj()).unwrap();
+    assert_eq!(code(window.try_open(None).await), "repo_missing");
+    assert_eq!(code(window.try_open(Some(99)).await), "not_found");
+    assert_eq!((stage.rows(), stage.starts().len()), (0, 0));
+    std::fs::create_dir(stage.env.proj()).unwrap();
+    stage.keeper.refuses_to_open();
+    assert_eq!(code(window.try_open(None).await), "bad_request");
+    assert_eq!(stage.rows(), 0);
+}
+
+#[tokio::test]
+async fn two_windows_that_open_the_first_terminals_at_once_start_one_keeper() {
+    let stage = Stage::new().await;
+    let (mut one, mut other) = (stage.window().await, stage.window().await);
+    let (first, second) = tokio::join!(one.opens(), other.opens());
+    assert_ne!((first.id, &first.shell), (second.id, &second.shell));
+    assert_eq!(stage.starts().len(), 1);
+    assert_eq!(one.list().await.len(), 2);
+}
+
+#[tokio::test]
+async fn the_terminals_go_on_when_the_daemon_starts_again() {
+    let mut stage = Stage::new().await;
+    let mut window = stage.window().await;
+    let before = window.opens().await;
+    let shell = before.shell.0.clone();
+    window.types(&shell, b"one\n").await;
+    drop(window);
+    stage.daemon_ends().await;
+    stage.daemon_starts().await;
+    let mut window = stage.window().await;
+    assert_eq!(window.only().await, before);
+    window.types(&shell, b"two\n").await;
+    let shown = window.try_read(&shell, 0).await.unwrap();
+    assert_eq!(text(&shown), "one\ntwo\n");
+    assert_eq!(stage.starts().len(), 1);
+}
+
+#[tokio::test]
+async fn after_the_keeper_is_gone_a_terminal_is_lost_until_the_user_starts_it() {
+    let mut stage = Stage::new().await;
+    let mut window = stage.window().await;
+    let old = window.opens().await;
+    stage.keeper.ends().await;
+    window
+        .until("it is lost", |all| all[0].state == TerminalState::Lost)
+        .await;
+    let was = window.try_read(&old.shell.0, 0).await;
+    assert_eq!(code(was), "not_found");
+    drop(window);
+    stage.daemon_ends().await;
+    stage.daemon_starts().await;
+    let mut window = stage.window().await;
+    let lost = window.only().await;
+    assert_eq!((lost.state, lost.cols), (TerminalState::Lost, None));
+    assert_eq!(stage.starts().len(), 1, "nothing starts by itself");
+    let new = window.try_start(old.id).await.unwrap();
+    assert_eq!((new.id, new.state), (old.id, TerminalState::Open));
+    assert_eq!((&new.folder, new.cols), (&old.folder, Some(90)));
+    assert_ne!(new.shell, old.shell);
+    assert_eq!(code(window.try_read(&old.shell.0, 0).await), "not_found");
+    assert!(window.try_read(&new.shell.0, 0).await.is_ok());
+    assert_eq!(stage.starts().len(), 2);
+    assert_eq!(code(window.try_start(old.id).await), "bad_request");
+}
+
+#[tokio::test]
+async fn a_silent_keeper_is_left_alone_and_its_terminals_are_away() {
+    let stage = Stage::new().await;
+    let mut window = stage.window().await;
+    let there = window.opens().await;
+    stage.keeper.is_silent(true);
+    let mut late = stage.window().await;
+    let away = late.only().await;
+    assert_eq!((away.state, away.cols), (TerminalState::Away, None));
+    assert_eq!(code(late.try_start(there.id).await), "internal");
+    assert_eq!(code(late.try_open(None).await), "internal");
+    assert_eq!(code(late.try_close(there.id, true).await), "internal");
+    assert_eq!((stage.rows(), stage.starts().len()), (1, 1));
+    assert_eq!(stage.keeper.names(), [there.shell.0.as_str()]);
+    stage.keeper.is_silent(false);
+    let is_there = |all: &[Terminal]| all == [there.clone()];
+    late.until("it is there again", is_there).await;
+}
+
+#[tokio::test]
+async fn nothing_is_started_while_another_holds_the_lock_and_nobody_listens() {
+    let stage = Stage::new().await;
+    let lock = stage.keeper.holds_the_lock();
+    let mut window = stage.window().await;
+    assert_eq!(code(window.try_open(None).await), "internal");
+    assert_eq!((stage.rows(), stage.starts().len()), (0, 0));
+    drop(lock);
+    window.opens().await;
+    assert_eq!(stage.starts().len(), 1);
+}
+
+#[tokio::test]
+async fn a_terminal_of_another_version_can_be_named_and_closed() {
+    let mut stage = Stage::new().await;
+    let mut window = stage.window().await;
+    let there = window.opens().await;
+    drop(window);
+    stage.daemon_ends().await;
+    stage.keeper.speaks(99);
+    let before = stage.keeper.asked().len();
+    stage.daemon_starts().await;
+    let mut window = stage.window().await;
+    let other = window.only().await;
+    assert_eq!(other.state, TerminalState::OtherVersion);
+    let name = json!({"terminal_id": there.id, "name": " my server "});
+    let named = window.client.ask("terminal.rename", name).await;
+    assert_eq!(named["name"], "my server");
+    assert_eq!(named["state"], "other_version");
+    let keys = sent(&there.shell.0, b"word");
+    let typed = window.client.try_ask("terminal.write", keys).await;
+    assert_eq!(code(typed), "internal");
+    let (code, why) = window.try_open(None).await.unwrap_err();
+    assert_eq!(code, "internal");
+    assert!(why.contains("once they are closed"), "{why}");
+    assert_eq!(window.try_close(there.id, false).await, Ok(Value::Null));
+    assert_eq!(window.list().await, []);
+    assert_eq!(stage.keeper.names(), [""; 0]);
+    let asked = stage.keeper.asked().split_off(before);
+    let may = ["hello", "list", "close"];
+    assert!(asked.iter().all(|call| may.contains(call)), "{asked:?}");
+}
+
+#[tokio::test]
+async fn ten_reads_that_wait_hold_up_nothing_and_end_with_their_connection() {
+    let stage = Stage::new().await;
+    let mut window = stage.window().await;
+    let shell = window.opens().await.shell.0;
+    until("the daemon and the window are connected", || {
+        stage.keeper.connections() == 2
+    })
+    .await;
+    let reads = |ids: std::ops::Range<u64>| -> String {
+        let params = json!({"shell": shell, "wait": true});
+        let read = |id| json!({"id": id, "method": "terminal.read", "params": params});
+        ids.map(|id| format!("{}\n", read(id))).collect()
+    };
+    let list = json!({"id": 500, "method": "terminal.list", "params": {"project_id": 1}});
+    let behind = format!("{}{list}\n", reads(1000..1010));
+    assert_eq!(window.client.raw(&behind).await.id, 500);
+    let params = sent(&shell, b"word");
+    let typed = json!({"id": 501, "method": "terminal.write", "params": params});
+    let mut answered = vec![window.client.raw(&format!("{typed}\n")).await.id];
+    while answered.len() < 11 {
+        answered.push(window.client.raw("").await.id);
+    }
+    answered.sort_unstable();
+    let all: Vec<u64> = std::iter::once(501).chain(1000..1010).collect();
+    assert_eq!(answered, all);
+    let waits = json!({"id": 600, "method": "terminal.read",
+        "params": {"shell": shell, "from": 4, "wait": true}});
+    let asked = stage.keeper.asked().len();
+    let behind = format!("{waits}\n{list}\n");
+    assert_eq!(window.client.raw(&behind).await.id, 500);
+    until("the read waits", || stage.keeper.asked().len() == asked + 2).await;
+    drop(window);
+    until("its line to the keeper ends", || {
+        stage.keeper.connections() == 1
+    })
+    .await;
+}
+
+struct Program(tokio::process::Child);
+
+impl Program {
+    async fn starts(stage: &Stage) -> Self {
+        let d = stage.dir();
+        let log = std::fs::File::create(d.join("log")).unwrap();
+        let daemon = Command::new(bin(d))
+            .env("CLERSE_SOCKET", d.join("run/clerse.sock"))
+            .env("CLERSE_DATA_DIR", d.join("data"))
+            .env("CLERSE_TRANSCRIPTS_DIR", d.join("transcripts"))
+            .env("CLERSE_TASKS_DIR", d.join("tasks"))
+            .env("CLERSE_CLAUDE_BIN", "none")
+            .env("CLERSE_CODEX_BIN", "none")
+            .env("CLERSE_AGY_BIN", "none")
+            .env("ANTHROPIC_API_KEY", "a made-up key")
+            .env("TERM", "dumb")
+            .stdin(Stdio::null())
+            .stderr(log)
+            .kill_on_drop(true)
+            .spawn()
+            .unwrap();
+        let socket = d.join("run/clerse.sock");
+        until("it is up", || {
+            std::os::unix::net::UnixStream::connect(&socket).is_ok()
+        })
+        .await;
+        Self(daemon)
+    }
+
+    async fn stops(mut self, window: &mut Window) {
+        window.client.ask("daemon.stop", json!({})).await;
+        let ended = timeout(Duration::from_secs(30), self.0.wait()).await;
+        assert!(ended.expect("it stops").unwrap().success());
+    }
+}
+
+async fn as_installed() -> (Stage, Program) {
+    let stage = Stage::set();
+    std::fs::copy(env!("CARGO_BIN_EXE_clerse-daemon"), bin(stage.dir())).unwrap();
+    let program = Program::starts(&stage).await;
+    (stage, program)
+}
+
+#[tokio::test]
+async fn the_shell_has_the_environment_of_the_daemon_without_the_variables_of_clerse() {
+    let (stage, program) = as_installed().await;
+    let mut window = stage.window().await;
+    window.opens().await;
+    let env = variables(&stage.keeper.opened()[0].env);
+    let of_clerse: Vec<_> = (env.iter().map(|(name, _)| name))
+        .filter(|name| name.starts_with("CLERSE_"))
+        .collect();
+    assert_eq!(of_clerse, [""; 0]);
+    let all = |name: &str| -> Vec<&str> {
+        let named = env.iter().filter(|(n, _)| n == name);
+        named.map(|(_, value)| value.as_str()).collect()
+    };
+    assert_eq!(all("ANTHROPIC_API_KEY"), ["a made-up key"]);
+    assert_eq!(all("TERM"), ["xterm-256color"]);
+    assert_eq!(all("COLORTERM"), ["truecolor"]);
+    assert_eq!(all("TERM_PROGRAM"), ["clerse"]);
+    assert_eq!(all("PATH"), [std::env::var("PATH").unwrap()]);
+    program.stops(&mut window).await;
+}
+
+fn files_with(folder: &Path, words: &[String]) -> Vec<PathBuf> {
+    let mut found = vec![];
+    for entry in std::fs::read_dir(folder).unwrap() {
+        let path = entry.unwrap().path();
+        let holds_the_programs = path.ends_with("bin");
+        if path.is_dir() && !holds_the_programs {
+            found.extend(files_with(&path, words));
+        } else if path.is_file() {
+            let bytes = std::fs::read(&path).unwrap();
+            let has = |word: &String| bytes.windows(word.len()).any(|at| at == word.as_bytes());
+            found.extend(words.iter().any(has).then_some(path));
+        }
+    }
+    found
+}
+
+#[tokio::test]
+async fn what_is_typed_and_shown_is_written_nowhere() {
+    let (stage, program) = as_installed().await;
+    let mut window = stage.window().await;
+    let shell = window.opens().await.shell.0;
+    let secret = "a-made-up-password";
+    window.types(&shell, secret.as_bytes()).await;
+    let shown = window.try_read(&shell, 0).await.unwrap();
+    assert_eq!(text(&shown), secret);
+    for wrong in [
+        json!({"shell": shell, "data": format!("{secret}!")}),
+        json!({"shell": "another", "data": BASE64_STANDARD.encode(secret)}),
+    ] {
+        let refused = window.client.try_ask("terminal.write", wrong).await;
+        let (_, why) = refused.unwrap_err();
+        assert!(!why.contains(secret), "{why}");
+    }
+    stage.keeper.ends().await;
+    let keys = sent(&shell, secret.as_bytes());
+    let refused = window.client.try_ask("terminal.write", keys).await;
+    refused.unwrap_err();
+    let words = [secret.to_owned(), BASE64_STANDARD.encode(secret)];
+    let before_it_ends = files_with(stage.dir(), &words);
+    assert_eq!(before_it_ends, Vec::<PathBuf>::new());
+    program.stops(&mut window).await;
+    assert_eq!(files_with(stage.dir(), &words), Vec::<PathBuf>::new());
+    let of_the_card = files_with(stage.dir(), &[shell]);
+    assert_eq!(of_the_card, [stage.dir().join("data/canvas.db")]);
+    let db = Db::open(&stage.dir().join("data/canvas.db"));
+    let told = "SELECT count(*) FROM events WHERE kind LIKE 'terminal%'";
+    assert_eq!(db.value::<i64>(told, []), 0);
+}
+
+#[tokio::test]
+async fn the_agents_door_knows_no_terminals() {
+    let spawns = [
+        init_line(),
+        spawn_line("s1", json!({"name": "n", "task": "t"})),
+    ];
+    let env = chat(&spawns, HOLD).await;
+    let mut c = env.client().await;
+    let (pid, root) = c.setup(&env.proj()).await;
+    calls(&mut c, root, "go", 1).await;
+    let mut mcp = Mcp::start(&env.argv(0)).await;
+    let tools = mcp.ask("tools/list", json!({})).await.unwrap();
+    let names = tools["tools"].as_array().unwrap().iter();
+    let names: Vec<_> = names.map(|tool| tool["name"].as_str().unwrap()).collect();
+    assert!(names.contains(&"spawn_agent"), "{names:?}");
+    assert!(
+        !names.iter().any(|name| name.contains("terminal")),
+        "{names:?}"
+    );
+    let of = json!({"project_id": pid, "terminal_id": 1, "shell": "0", "data": "", "name": "n",
+        "cols": 80, "rows": 24});
+    for call in [
+        "list", "open", "start", "rename", "close", "read", "write", "resize",
+    ] {
+        let method = format!("terminal.{call}");
+        let as_a_tool = json!({"name": method, "arguments": of});
+        assert_eq!(mcp.ask("tools/call", as_a_tool).await, Some(Value::Null));
+        assert_eq!(mcp.ask(&method, of.clone()).await, Some(Value::Null));
+    }
+    let rows: i64 = env.db().value("SELECT count(*) FROM terminals", []);
+    assert_eq!(rows, 0);
+}
+
+#[tokio::test]
+async fn a_shell_that_was_typed_in_takes_its_card_along_when_it_ends() {
+    let mut stage = Stage::new().await;
+    let mut window = stage.window().await;
+    let [here, meanwhile, untouched] = [
+        window.opens().await,
+        window.opens().await,
+        window.opens().await,
+    ];
+    window.types(&here.shell.0, EXIT).await;
+    window.until("the card goes", |all| all.len() == 2).await;
+    drop(window);
+    stage.daemon_ends().await;
+    let (typed, never) = (&meanwhile.shell.0, &untouched.shell.0);
+    stage.keeper.was_typed_in(typed);
+    stage.keeper.shell_ends(typed, 0);
+    stage.keeper.shell_ends(never, 3);
+    stage.daemon_starts().await;
+    let mut window = stage.window().await;
+    window.until("so does this one", |all| all.len() == 1).await;
+    let stays = window.only().await;
+    assert_eq!((stays.id, stays.exit_code), (untouched.id, Some(3)));
+    assert_eq!(stays.state, TerminalState::Ended);
+    until("the keeper forgets them", || {
+        stage.keeper.names() == [never.clone()]
+    })
+    .await;
+    let again = window.try_start(untouched.id).await.unwrap();
+    assert_eq!(again.state, TerminalState::Open);
+    assert_eq!(stage.keeper.names(), [again.shell.0]);
+}
+
+#[tokio::test]
+async fn closing_asks_when_something_runs_and_an_undo_brings_the_card_back() {
+    let mut stage = Stage::new().await;
+    let mut window = stage.window().await;
+    let open = window.opens().await;
+    stage.keeper.is_busy(&open.shell.0);
+    assert!(window.only().await.busy);
+    assert_eq!(code(window.try_close(open.id, false).await), "busy");
+    assert_eq!(window.only().await.id, open.id);
+    assert_eq!(window.try_close(open.id, true).await, Ok(Value::Null));
+    assert_eq!(window.list().await, []);
+    assert_eq!(stage.keeper.names(), [""; 0]);
+    assert_eq!(code(window.try_close(open.id, true).await), "not_found");
+    assert_eq!(code(window.try_read(&open.shell.0, 0).await), "not_found");
+    let back = window.try_start(open.id).await.unwrap();
+    assert_ne!(back.shell, open.shell);
+    assert_eq!(window.only().await, back);
+    assert_eq!(window.try_close(open.id, false).await, Ok(Value::Null));
+    drop(window);
+    stage.daemon_ends().await;
+    stage.daemon_starts().await;
+    assert_eq!(stage.rows(), 0);
+    let mut window = stage.window().await;
+    assert_eq!(code(window.try_start(open.id).await), "not_found");
+    assert_ne!(window.opens().await.id, open.id);
+}
+
+#[tokio::test]
+async fn only_the_window_that_typed_or_set_the_size_last_answers_questions() {
+    let stage = Stage::new().await;
+    let (mut one, mut other) = (stage.window().await, stage.window().await);
+    let shell = one.opens().await.shell.0;
+    assert!(one.try_read(&shell, 0).await.unwrap().answers);
+    assert!(!other.try_read(&shell, 0).await.unwrap().answers);
+    other.resizes(&shell).await;
+    assert_eq!(other.only().await.cols, Some(100));
+    assert!(other.try_read(&shell, 0).await.unwrap().answers);
+    assert!(!one.try_read(&shell, 0).await.unwrap().answers);
+    let mut by_engine = sent(&shell, b"word");
+    by_engine["answer"] = json!(true);
+    one.client.ask("terminal.write", by_engine).await;
+    assert!(!one.try_read(&shell, 0).await.unwrap().answers);
+    drop(other);
+    let takes_over = async { while !one.try_read(&shell, 0).await.unwrap().answers {} };
+    timeout(WAIT, takes_over).await.expect("the one left does");
+}
+
+#[tokio::test]
+async fn without_the_keepers_program_one_sentence_says_so_and_the_rest_works() {
+    let stage = Stage::new().await;
+    std::fs::remove_file(stage.dir().join("bin/clerse-shells")).unwrap();
+    let mut window = stage.window().await;
+    let (code, why) = window.try_open(None).await.unwrap_err();
+    assert_eq!(code, "internal");
+    assert!(why.contains("clerse-shells") && why.ends_with('.'), "{why}");
+    assert!(!why.contains('\n'), "{why}");
+    assert_eq!(stage.rows(), 0);
+    assert_eq!(window.list().await, []);
+    let other = blank(&mut window.client).await;
+    let chat = made(&mut window.client, other, json!([])).await;
+    let repo = named(chat, &stage.dir().join("repo"));
+    window.client.ask("repo.add", repo).await;
+}
+
+#[tokio::test]
+async fn a_new_shell_counts_also_when_the_old_one_cannot_be_closed() {
+    let stage = Stage::new().await;
+    let mut window = stage.window().await;
+    let old = window.opens().await;
+    stage.keeper.shell_ends(&old.shell.0, 3);
+    stage.keeper.refuses_to_close();
+    let new = window.try_start(old.id).await.unwrap();
+    assert_eq!((new.id, new.state), (old.id, TerminalState::Open));
+    assert_ne!(new.shell, old.shell);
+    assert_eq!(window.only().await, new);
+}
+
+#[tokio::test]
+async fn a_start_that_fails_says_why_and_leaves_the_card_as_it_was() {
+    let stage = Stage::new().await;
+    let mut window = stage.window().await;
+    let open = window.opens().await;
+    stage.keeper.ends().await;
+    let program = stage.dir().join("bin/clerse-shells");
+    std::fs::write(&program, "#!/bin/sh\necho 'No room here.' >&2\nexit 1\n").unwrap();
+    let (code, why) = window.try_start(open.id).await.unwrap_err();
+    assert_eq!(code, "internal");
+    assert!(why.contains("No room here."), "{why}");
+    let lost = window.only().await;
+    assert_eq!((lost.state, lost.shell), (TerminalState::Lost, open.shell));
+}
+
+#[tokio::test]
+async fn an_archived_project_keeps_its_terminals() {
+    let stage = Stage::new().await;
+    let mut window = stage.window().await;
+    let open = window.opens().await;
+    for state in ["archived", "active"] {
+        let to = json!({"project_id": window.project, "state": state});
+        window.client.ask("project.update", to).await;
+        assert_eq!(stage.keeper.names(), [open.shell.0.as_str()]);
+    }
+    assert_eq!(window.list().await, [open]);
+}
