@@ -100,7 +100,7 @@ M37	After a decision: cross row "denied / deferred / timed out / denied with a r
 M38	Question card: 1-9 or click answers, becomes "You chose: X".
 M39	Failed turn row "Failed · API overloaded (529) · Retry".
 M40	Stop marks unfinished tools with a square "not run".
-M41	Progress card: ring, n/m, current step, "All done" or "Paused · picks up next turn", expands.
+M41	Progress card: ring, n/m, current step, "Next: ..." while a reply runs, "All done" or "Paused · picks up next turn", expands.
 M42	Pin to View hides the card while pinned (tab "progress n/m"); Dismiss leaves a "Progress · ..." line that brings it back.
 M43	Chip in the head of a chat or branch counts its own agents ("3 agents", "1 stuck", "2 done"); none without agents.
 M44	The chip opens the list of agents; a row opens the agent as a tab of a window beside the chat, with its facts and conversation, read only; Esc closes the list, x the window; the camera makes room and returns.
