@@ -4,7 +4,7 @@ use std::time::Duration;
 use clerse_protocol::{
     AccountId, AttachmentInput, Call, Driver, FIRST_ACCOUNT, NodeId, PermissionMode,
 };
-use clerse_theme::components::{ComposerHit, SuggestHit};
+use clerse_theme::components::{ComposerHit, PillClick, SuggestHit};
 use futures::channel::mpsc;
 use futures::{SinkExt, StreamExt};
 use gpui::{App, ClipboardItem, Context, KeyDownEvent, Window};
@@ -20,7 +20,6 @@ use crate::app::picker::Own;
 use crate::app::ui_state::{AttachRow, Hit, Menu, UiAction, popover_key};
 use crate::app::workbench::{BoxAt, Dropped, Source, Workbench};
 use crate::canvas::scene::{Body, Composer, WinId};
-use crate::chat::window::PillClick;
 use crate::derive::{EMPTY_WIN, Lack, lacks};
 use crate::state::{Mode, View};
 

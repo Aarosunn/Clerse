@@ -1,18 +1,6 @@
 use super::*;
 use clerse_theme::motion::{self, Entry};
 
-/// The user clicked the permission-mode pill. Made only where the pill is drawn: the model takes no
-/// mode without it (`Model::pick_mode`), so nothing else can ask for Bypass (ADR 0023).
-#[derive(Clone, Debug, PartialEq)]
-pub struct PillClick(());
-
-#[cfg(test)]
-impl PillClick {
-    pub(crate) fn in_a_test() -> Self {
-        Self(())
-    }
-}
-
 impl Render for ThreadWindow {
     fn render(&mut self, window: &mut Window, cx: &mut Context<Self>) -> impl IntoElement {
         self.cards_at.borrow_mut().clear();
@@ -401,7 +389,10 @@ impl ThreadWindow {
                     mode,
                     self.modes.unwrap_or(crate::chat::mode::Modes::all(driver)),
                 ),
-                self.emit_ring(WinEvent::Mode(id, PillClick(()))),
+                {
+                    let on = self.on_event.clone();
+                    move |click, w, cx| on(WinEvent::Mode(id, click), w, cx)
+                },
             );
         }
         if let Some(chip) = crate::chat::remote::chip(w, self.modes) {

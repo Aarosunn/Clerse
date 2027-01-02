@@ -31,7 +31,7 @@ impl Render for Head {
             .on_minimize(move |_, _, cx| min(cx))
             .on_maximize(move |_, _, cx| max(cx))
             .on_close(Icon::X, move |_, _, cx| close(cx))
-            .mode_pill(pill, move |_, cx| mode(cx))
+            .mode_pill(pill, move |_, _, cx| mode(cx))
             .on_head_down(move |_, _, cx| head(cx))
             .on_tab_down(move |_, _, cx| {
                 cx.stop_propagation();

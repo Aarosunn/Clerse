@@ -220,7 +220,7 @@ fn what_waited_for_the_chat_is_done() {
     m.on_response(&Call::RepoList { project_id: 1 }, Ok(json!([])));
     m.accounts = vec![crate::fixtures::account(1, "Claude Code")];
     m.set_first_mode(
-        &crate::chat::window::PillClick::in_a_test(),
+        &clerse_theme::components::PillClick::in_a_test(),
         PermissionMode::Bypass,
         None,
     );
