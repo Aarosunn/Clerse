@@ -1756,3 +1756,40 @@ async fn an_agent_that_compacts_its_own_thread_takes_no_rules_from_the_chat() {
         assert_eq!(chat.codex.sent().await["method"], next, "of {thread}");
     }
 }
+
+#[tokio::test]
+async fn what_cannot_be_handed_to_codex_is_logged_without_its_details() {
+    let home = tempfile::tempdir().unwrap();
+    std::fs::create_dir(home.path().join("AGENTS.md")).unwrap();
+    let image = AttachmentInput {
+        kind: AttachmentKind::Image,
+        name: "Quittenbaum".into(),
+        media_type: Some("image/png".into()),
+        data: "?".into(),
+    };
+    for (attachments, why) in [
+        (vec![image], "an image could not be handed to Codex"),
+        (vec![], "the project's rules cannot be read"),
+    ] {
+        let mut chat = chat(Limits::default()).await;
+        chat.setup.folders.clerse = Some(Folder::unread(home.path()));
+        let prompt = Prompt {
+            text: PromptText::own("hi"),
+            attachments,
+        };
+        crate::log::take_said();
+        chat.session.send(&prompt, &chat.setup).unwrap();
+        failed_because(&chat.ends().await);
+        let line = format!("clerse-daemon: warn: {why}");
+        assert_eq!(crate::log::take_said(), [line]);
+    }
+}
+
+#[tokio::test]
+async fn a_codex_conversation_that_clerse_ended_says_so_in_the_log() {
+    let mut chat = chat(Limits::default()).await;
+    chat.session.kill();
+    let gone = chat.session.next().await.unwrap_err();
+    let log = "Crashed: this Codex conversation was ended";
+    assert_eq!(gone.for_log(), log);
+}

@@ -645,6 +645,17 @@ exec sleep 60"#;
     }
 
     #[tokio::test]
+    async fn a_claude_stopped_for_changed_settings_says_so_in_the_log() {
+        let lines = r#"echo '{"type":"system","subtype":"init","session_id":"s"}'
+exec sleep 60"#;
+        let (_dir, mut session) = said_hi_to_with(lines, Some(Box::new(|| false)));
+        let gone = tokio::time::timeout(Duration::from_secs(8), session.next()).await;
+        let log = gone.expect("its end").unwrap_err().for_log();
+        assert!(log.starts_with("CliError: claude was stopped ("), "{log}");
+        assert!(log.contains("settings changed while"), "{log}");
+    }
+
+    #[tokio::test]
     async fn a_yes_to_a_process_that_has_ended_is_told_before_its_end() {
         let ask = r#"{"type":"control_request","request_id":"r","request":{"subtype":"can_use_tool","tool_name":"Bash","input":{"command":"ls"}}}"#;
         let (_dir, mut session) = said_hi_to(&format!("echo '{ask}'"));

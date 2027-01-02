@@ -2444,3 +2444,18 @@ done
         assert_eq!(warned, [&format!("clerse-daemon: warn: {why}")], "{said:?}");
     }
 }
+
+#[tokio::test]
+async fn a_reply_whose_session_is_gone_for_good_is_logged_without_words() {
+    let (_dir, _app, mut turn) = new_turn();
+    turn.retry = None;
+    crate::log::take_said();
+    turn.turn_end(TurnEnd {
+        text: "Quittenbaum".into(),
+        ..TurnEnd::without_words(End::SessionGone)
+    });
+    let id = turn.node.id;
+    let line = format!("clerse-daemon: turn for node {id} failed: CliError: its session is gone");
+    assert_eq!(crate::log::take_said(), [line]);
+    assert_eq!(turn.node.content.error.as_deref(), Some("Quittenbaum"));
+}
