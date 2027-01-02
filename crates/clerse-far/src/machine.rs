@@ -5,7 +5,7 @@ use std::net::{SocketAddr, TcpListener};
 use std::os::unix::fs::MetadataExt;
 use std::path::{Path, PathBuf};
 use std::process::{Child, Command, Stdio};
-use std::sync::mpsc::{RecvTimeoutError, Sender, channel};
+use std::sync::mpsc::{Receiver, RecvTimeoutError, Sender, channel};
 use std::thread::JoinHandle;
 use std::time::Duration;
 use tempfile::TempDir;
@@ -45,6 +45,8 @@ pub struct Machine {
 
 struct Running {
     process: Child,
+    log: PathBuf,
+    is_up: Receiver<()>,
     keeps_log: Option<JoinHandle<()>>,
 }
 
@@ -64,10 +66,13 @@ impl Machine {
             let free = TcpListener::bind("127.0.0.1:0").unwrap();
             let at = free.local_addr().unwrap();
             drop(free);
-            if let Some(_running) =
-                Running::unless_port_is_taken(near.path(), daemon.as_ref(), at.port())
-            {
-                return Machine { at, near, _running };
+            let running = Running::start(near.path(), daemon.as_ref(), at.port());
+            if running.has_its_port(LIMIT) {
+                return Machine {
+                    at,
+                    near,
+                    _running: running,
+                };
             }
         }
         panic!("no free port in {PORTS_TRIED} tries");
@@ -122,12 +127,7 @@ BatchMode yes
 }
 
 impl Running {
-    fn unless_port_is_taken(
-        near: &Path,
-        daemon: Option<&(&Programs, PathBuf)>,
-        port: u16,
-    ) -> Option<Running> {
-        let log_file = near.join("log");
+    fn start(near: &Path, daemon: Option<&(&Programs, PathBuf)>, port: u16) -> Running {
         let mut bwrap = Command::new("bwrap");
         bwrap.env_clear().env("HOME", "/home/far").env("PATH", PATH);
         bwrap.args(WALLS.split_whitespace());
@@ -149,22 +149,29 @@ impl Running {
             .spawn();
         let mut process = started.expect("bwrap is missing: install bubblewrap");
         let said = process.stderr.take().unwrap();
-        let log = File::create(&log_file).unwrap();
+        let log = near.join("log");
+        let file = File::create(&log).unwrap();
         let (listens, is_up) = channel();
-        let keeps_log = std::thread::spawn(move || keep_log(said, log, &listens));
-        let running = Running {
+        let keeps_log = std::thread::spawn(move || keep_log(said, file, &listens));
+        Running {
             process,
+            log,
+            is_up,
             keeps_log: Some(keeps_log),
-        };
-        let log = || fs::read_to_string(&log_file).unwrap();
-        match is_up.recv_timeout(LIMIT) {
-            Ok(()) => Some(running),
+        }
+    }
+
+    fn has_its_port(&self, limit: Duration) -> bool {
+        let up = self.is_up.recv_timeout(limit);
+        let log = fs::read_to_string(&self.log).unwrap();
+        match up {
+            Ok(()) => true,
             Err(RecvTimeoutError::Disconnected) => {
-                let port_is_taken = log().contains("Address already in use");
-                assert!(port_is_taken, "the far machine ended: {}", log());
-                None
+                let port_is_taken = log.contains("Address already in use");
+                assert!(port_is_taken, "the far machine ended: {log}");
+                false
             }
-            Err(RecvTimeoutError::Timeout) => panic!("no ssh server: {}", log()),
+            Err(RecvTimeoutError::Timeout) => panic!("no ssh server: {log}"),
         }
     }
 }
@@ -188,5 +195,45 @@ impl Drop for Running {
         if let Some(log) = self.keeps_log.take() {
             let _ = log.join();
         }
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use std::os::unix::fs::PermissionsExt;
+
+    const STALLS: &str = "#!/bin/sh\nexec 5>/far/holds\necho stalls >&5\nexec tail -f /dev/null\n";
+
+    #[test]
+    fn a_daemon_that_stalls_gives_a_failing_test_that_ends() {
+        let near = tempfile::tempdir().unwrap();
+        make_keys_and_settings(near.path());
+        let daemon = near.path().join("stalls");
+        fs::write(&daemon, STALLS).unwrap();
+        fs::set_permissions(&daemon, fs::Permissions::from_mode(0o755)).unwrap();
+        let holds = near.path().join("far/holds");
+        let made = Command::new("mkfifo").arg(&holds).status().unwrap();
+        assert!(made.success());
+        let programs = Programs {
+            fake_claude: daemon.clone(),
+            daemon,
+        };
+        let daemon = (&programs, programs.daemon.clone());
+
+        let running = Running::start(near.path(), Some(&daemon), 1);
+        let mut held = BufReader::new(File::open(&holds).unwrap());
+        held.read_line(&mut String::new()).unwrap();
+        let (ended, has_ended) = channel();
+        let fails = std::thread::spawn(move || {
+            let _dropped_last = ended;
+            let running = running;
+            running.has_its_port(Duration::ZERO);
+        });
+        let end = has_ended.recv_timeout(LIMIT);
+        assert_eq!(end, Err::<(), _>(RecvTimeoutError::Disconnected));
+        assert!(fails.join().is_err());
+        let end_of_the_daemon = held.read_line(&mut String::new()).unwrap();
+        assert_eq!(end_of_the_daemon, 0);
     }
 }
