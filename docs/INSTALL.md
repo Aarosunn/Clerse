@@ -1,6 +1,6 @@
 # Install, update, remove
 
-Clerse is two programs: `clerse` (the window) and `clerse-daemon` (keeps your chats and runs the CLIs). The window starts the daemon itself.
+Clerse is three programs: `clerse` (the window), `clerse-daemon` (keeps your chats and runs the CLIs) and `clerse-shells` (keeps the shells of your terminals running). The window starts the daemon itself, and the daemon starts `clerse-shells` with the first terminal.
 
 ## What you need
 
@@ -16,7 +16,7 @@ Download it from [Releases](https://github.com/Aarosunn/Clerse/releases), then:
 sudo pacman -U ./clerse-0.2.3-1-x86_64.pkg.tar.zst    # install or update; paru -U works too
 ```
 
-It installs both programs to `/usr/bin`, a menu entry and an icon. To build the same package from a checkout (about 15 minutes; it needs Zig or the ready library, [as below](#from-source)):
+It installs the three programs to `/usr/bin`, a menu entry and an icon. To build the same package from a checkout (about 15 minutes; it needs Zig or the ready library, [as below](#from-source)):
 
 ```sh
 cd dev/packaging && makepkg -f
@@ -27,11 +27,11 @@ cd dev/packaging && makepkg -f
 You need Rust stable, the development libraries of xkbcommon and xcb, `curl`, `tar`, and Zig 0.17.x or the ready library of the terminal engine: [without Zig](DEVELOPING.md#without-zig).
 
 ```sh
-cargo build --release --bin clerse --bin clerse-daemon
+cargo build --release --bin clerse --bin clerse-daemon --bin clerse-shells
 .target/release/clerse
 ```
 
-Keep the two programs in the same folder: `clerse` starts the `clerse-daemon` beside it.
+Keep the three programs in the same folder: each one starts the next from beside itself.
 
 ## Start
 
