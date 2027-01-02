@@ -710,13 +710,28 @@ pub enum Outcome {
     Error(RpcError),
 }
 
+const NOT_SHOWN: &str = "Result(not shown)";
+
+const TERMINAL_FIELDS: [&str; 8] = [
+    "from", "end", "start", "pieces", "data", "answers", "skipped", "ended",
+];
+
+fn has_a_terminals_field(value: &Value) -> bool {
+    match value {
+        Value::Object(fields) => fields.iter().any(|(name, value)| {
+            TERMINAL_FIELDS.contains(&name.as_str()) || has_a_terminals_field(value)
+        }),
+        Value::Array(all) => all.iter().any(has_a_terminals_field),
+        _ => false,
+    }
+}
+
 impl fmt::Debug for Outcome {
     fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
         match self {
-            Self::Result(value) => match value["pieces"].as_array() {
-                Some(pieces) => write!(f, "Result({} pieces of a terminal)", pieces.len()),
-                None => f.debug_tuple("Result").field(value).finish(),
-            },
+            Self::Result(Value::String(_) | Value::Array(_)) => f.write_str(NOT_SHOWN),
+            Self::Result(value) if has_a_terminals_field(value) => f.write_str(NOT_SHOWN),
+            Self::Result(value) => f.debug_tuple("Result").field(value).finish(),
             Self::Error(error) => f.debug_tuple("Error").field(error).finish(),
         }
     }

@@ -19,7 +19,7 @@ use crate::{App, EVENTS_KEPT, NO_PROJECT, execution, lock};
 use clerse_protocol::{
     AwayTile, Call, CanvasLayout, ChatRepos, DaemonVersion, ErrorCode, Event, EventMsg, Node,
     NodeId, Outcome, PROTOCOL, ProjectId, Request, Response, RpcError, SectionLayout, SectionTile,
-    ShellId, TileTree, encode,
+    ShellId, TileTree, encode, is_like_a_terminals, terminal_method,
 };
 use jiff::Timestamp;
 use jiff::tz::{Offset, TimeZone};
@@ -765,13 +765,18 @@ impl Drop for Answer {
 }
 
 pub(super) fn no_request(line: &str, e: &serde_json::Error) -> Response {
-    let id = serde_json::from_str::<Value>(line)
-        .ok()
-        .and_then(|v| v["id"].as_u64())
-        .unwrap_or(0);
+    let given = serde_json::from_str::<Value>(line).unwrap_or_default();
+    let why = match given["method"].as_str() {
+        Some(method) if !is_like_a_terminals(method) => e.to_string(),
+        _ if !e.is_data() => e.to_string(),
+        method => match method.and_then(terminal_method) {
+            Some(method) => format!("the params of {method} do not read"),
+            None => "it is no call that reads".to_owned(),
+        },
+    };
     Response {
-        id,
-        outcome: Outcome::Error(bad_request(format!("invalid request: {e}"))),
+        id: given["id"].as_u64().unwrap_or(0),
+        outcome: Outcome::Error(bad_request(format!("invalid request: {why}"))),
     }
 }
 

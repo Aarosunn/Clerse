@@ -424,6 +424,76 @@ async fn each_terminal_call_is_refused_with_the_same_words() {
     }
 }
 
+#[tokio::test]
+async fn an_odd_terminal_call_is_refused_without_a_word_of_what_it_holds() {
+    let dir = tempfile::tempdir().unwrap();
+    let store = crate::data::store::Store::open(&dir.path().join("clerse.db")).unwrap();
+    let app = App::for_test(store);
+    let mut client = Client::of(&app).await;
+    let no_params = |method: &str| format!("invalid request: the params of {method} do not read");
+    let no_call = "invalid request: it is no call that reads".to_owned();
+    let mut odd = vec![];
+    for (method, _) in terminal_calls() {
+        for params in [
+            r#""plum-tart""#,
+            r#"["plum-tart"]"#,
+            r#"{"plum-tart": "plum-tart"}"#,
+            r#"{"shell": ["plum-tart"], "project_id": "plum-tart", "terminal_id": "plum-tart"}"#,
+            r#"{"shell": "0f1e", "data": "plum-tart", "cols": "plum-tart", "project_id": 1.5,
+                "from": "plum-tart", "terminal_id": "plum-tart"}"#,
+        ] {
+            let params = params.replace('\n', " ");
+            let line = format!(r#"{{"id": 1, "method": "{method}", "params": {params}}}"#);
+            odd.push((1, line, no_params(method)));
+        }
+        let line = format!(r#"{{"id": 1, "method": "{method}"}}"#);
+        odd.push((1, line, no_params(method)));
+        let line = format!(r#"{{"params": "plum-tart", "method": "{method}", "id": "plum-tart"}}"#);
+        odd.push((0, line, no_params(method)));
+    }
+    for line in [
+        r#"{"id": "plum-tart", "method": "terminal.write", "params": {"data""#,
+        r#"{"id": 1, "params": {"data": "plum-tart"}}"#,
+        r#"{"id": 1, "method": ["plum-tart"], "params": {"data": "plum-tart"}}"#,
+        r#"{"id": 1, "method": "terminal.plum-tart", "params": {"data": "plum-tart"}}"#,
+        r#"{"id": 1, "method": " Terminal.write plum-tart", "params": "plum-tart"}"#,
+        r#"["plum-tart"]"#,
+        r#""plum-tart""#,
+    ] {
+        let id = u64::from(line.starts_with(r#"{"id": 1"#));
+        odd.push((id, line.to_owned(), no_call.clone()));
+    }
+    for (id, line, message) in odd {
+        client
+            .wr
+            .write_all(format!("{line}\n").as_bytes())
+            .await
+            .unwrap();
+        let said = tokio::time::timeout(LONG, client.lines.next_line()).await;
+        let said = said.expect("in time").unwrap().expect("it is served");
+        let said: Value = serde_json::from_str(&said).unwrap();
+        let no = json!({"code": "bad_request", "message": message});
+        assert_eq!(said, json!({"id": id, "error": no}), "{line}");
+    }
+}
+
+#[test]
+fn what_is_wrong_with_another_call_or_with_the_json_is_still_said() {
+    for line in [
+        r#"{"id": 1, "method": "turn.cancel", "params": "x"}"#,
+        r#"{"id": 1, "method": "turn.cancl", "params": {}}"#,
+        r#"{"id": 1, "method": "node.list", "params": {}}"#,
+        r#"{"id": 1, "method": "terminal.write", "params"#,
+        "no json",
+    ] {
+        let e = serde_json::from_str::<Request>(line).unwrap_err();
+        let Outcome::Error(no) = no_request(line, &e).outcome else {
+            panic!("{line}");
+        };
+        assert_eq!(no.message, format!("invalid request: {e}"));
+    }
+}
+
 #[test]
 fn of_the_terminal_calls_only_the_reads_let_an_answer_go_ahead() {
     for (method, params) in terminal_calls() {
