@@ -430,7 +430,7 @@ impl Workbench {
         hit: AttemptsHit,
         cx: &mut Context<Self>,
     ) {
-        let running = self.running_reply(win).is_some();
+        let running = self.running_reply(win);
         let selected = self.scene.selected == Some(win);
         let Source::Live(l) = &mut self.source else {
             return;
@@ -438,25 +438,29 @@ impl Workbench {
         let Some(&on) = l.counters_of.get(&(win, item)).and_then(|c| c.get(k)) else {
             return;
         };
-        let flipped = l.ui.flip_version(on, hit, running, &l.docks);
-        l.model.status = match flipped {
+        let flipped = l.ui.flip_version(on, hit, running.is_some(), &l.docks);
+        let (line, about) = match flipped {
             Ok(None) => return,
-            Err(refused) => refused.into(),
-            Ok(Some(None)) => "the chat's own line".into(),
+            Err(refused) => (refused.into(), running),
+            Ok(Some(None)) => ("the chat's own line".into(), Some(on)),
             Ok(Some(Some(head))) => {
                 if let Some(text) = self.drafts.get(&(head as WinId)).map(|d| &d.text) {
                     l.ui.unsent.insert(head, text.trim().into());
                 }
                 let n = l.model.nodes.iter().find(|n| n.id == head);
                 let name = n.map_or_default(crate::derive::branch_name);
-                format!("the branch \u{201c}{name}\u{201d}: what you type goes to it")
+                let line = format!("the branch \u{201c}{name}\u{201d}: what you type goes to it");
+                (line, Some(head))
             }
         };
-        l.model.scope_status(Some(on));
+        l.model.status = line;
+        l.model.scope_status(about);
         l.dirty = true;
-        if flipped.is_ok() && selected {
+        if flipped.is_ok() {
             self.refresh(cx);
-            self.click_window(win, None, cx);
+            if selected {
+                self.click_window(win, None, cx);
+            }
         }
         cx.notify();
     }
