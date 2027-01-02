@@ -16,6 +16,8 @@ use gpui::{
 };
 
 use super::chrome;
+use super::client::{Finder, remote};
+use super::machines::{self, Machine};
 use super::rename::Rename;
 use super::ui_state::{Controls, Menu};
 use super::*;
@@ -26,9 +28,9 @@ use crate::canvas::fit;
 use crate::canvas::paint::{Camera, World, canvas, size_f};
 use crate::canvas::scene::{Body, Composer, Item, Rect, Scene, WinId};
 use crate::canvas::select::{drawn_rects, message_order, select_window, window_views};
-use crate::chat::connection;
+use crate::chat::connection::{self, Way};
 use crate::chat::input::{HistoryStep, Submitted, TextInput};
-use crate::chat::live::{self, Live, unix_ms};
+use crate::chat::live::{self, Live};
 use crate::chat::note_editor::{CopyNothing, NoteEditor, NoteEvent, PasteFiles, chat_box};
 use crate::chat::splash::{Splash, SplashPhase};
 use crate::chat::stream::Stream;
@@ -36,7 +38,7 @@ use crate::chat::window::{EventHandler, ThreadWindow, WinEvent};
 use crate::derive::{EMPTY_WIN, derive};
 use crate::state::elsewhere::Elsewhere;
 use crate::state::shells::ShellAnswer;
-use crate::state::{GUARD_LOOK_MS, Mode, Model, View};
+use crate::state::{GUARD_LOOK_MS, MachineKey, Mode, Model, View};
 pub(crate) use about::{AboutEdit, AboutEnd};
 
 #[cfg(test)]
@@ -263,29 +265,49 @@ impl Workbench {
         this
     }
 
-    pub fn live(start: Start, window: &mut Window, cx: &mut Context<Self>) -> Self {
+    pub fn live(
+        start: Start,
+        far: Option<Machine>,
+        window: &mut Window,
+        cx: &mut Context<Self>,
+    ) -> Self {
         let cwd = std::env::current_dir().map_or_default(|p| p.display().to_string());
         let mut model = Model::new(&cwd);
         match start {
             Start::Home => model.start_in_menu(),
             Start::Folder(folder) => model.start_in_folder(folder),
         }
+        if let Some(far) = &far {
+            model.is_of_far_machine(&far.name);
+        }
+        let kept = super::unsent::dir(model.machine());
         model.load_prefs(super::prefs::path());
         model.system_tz = true;
         model.tz = crate::hub::live::when::Tz::system();
         model.habits = super::later::Habits::system();
+        let way = match far {
+            None => Way::Here(Finder::default()),
+            Some(far) => Way::Far(Box::new(remote::Finder::new(far, machines::path()))),
+        };
         let mut this = Self::with_model(model, window, cx);
         this._tasks.extend([
-            connection::run_connection(window, cx),
+            connection::run_connection(way, window, cx),
             connection::run_ticker(window, cx),
         ]);
-        this.keep_unsent_with(
-            super::unsent::Keeper::start(super::unsent::dir()),
-            window,
-            cx,
-        );
+        if let Some(kept) = kept {
+            this.keep_unsent_with(super::unsent::Keeper::start(kept), window, cx);
+        }
         this.show_splash(cx);
         this
+    }
+
+    pub(crate) fn meet(&mut self, met: &remote::Met, window: &Window, cx: &mut Context<Self>) {
+        let Some(l) = self.live_mut() else { return };
+        let is_first = *l.model.machine() == MachineKey::NotMet;
+        l.model.meet(met);
+        if is_first && let Some(kept) = super::unsent::dir(l.model.machine()) {
+            self.keep_unsent_with(super::unsent::Keeper::start(kept), window, cx);
+        }
     }
 
     pub fn show_splash_at(&mut self, at: Option<f32>, cx: &mut Context<Self>) {
