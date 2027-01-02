@@ -20,23 +20,72 @@ pub struct FarPath {
     pub path: String,
 }
 
+#[derive(Debug, Clone, Default, PartialEq, Eq)]
+pub(super) struct Of {
+    key: MachineKey,
+    name: String,
+    clock_ahead: i64,
+}
+
 impl MachineKey {
     pub fn kept_in(&self) -> Option<PathBuf> {
-        Some(data_dir())
+        match self {
+            MachineKey::Here => Some(data_dir()),
+            MachineKey::NotMet => None,
+            MachineKey::Far(id) => {
+                let id = String::from(id.0.clone());
+                Some(data_dir().join("far").join(id))
+            }
+        }
     }
 }
 
 impl Model {
-    pub fn is_of_far_machine(&mut self, _: &str) {}
+    pub fn is_of_far_machine(&mut self, name: &str) {
+        self.daemon_paths = Default::default();
+        self.cwd = String::new();
+        self.of = Of {
+            key: MachineKey::NotMet,
+            name: name.into(),
+            clock_ahead: 0,
+        };
+    }
 
-    pub fn meet(&mut self, _: &Met) {}
+    pub fn meet(&mut self, met: &Met) {
+        self.of.key = MachineKey::Far(met.machine.clone());
+        self.of.clock_ahead = met.clock_ahead;
+    }
 
+    pub fn machine(&self) -> &MachineKey {
+        &self.of.key
+    }
+
+    pub(super) fn is_of_this_machine(&self) -> bool {
+        self.of.key == MachineKey::Here
+    }
+
+    /// The daemon's clock, which its times and deadlines are of.
     pub fn unix_ms(&self) -> i64 {
-        unix_ms()
+        unix_ms() + self.of.clock_ahead
+    }
+
+    pub fn by_our_clock(&self, at: i64) -> i64 {
+        at - self.of.clock_ahead
     }
 
     pub fn on_this_disk(&self, path: &Path) -> Result<PathBuf, FarPath> {
-        Ok(path.to_owned())
+        match &self.of.key {
+            MachineKey::Here => Ok(path.to_owned()),
+            far => Err(FarPath {
+                machine: far.clone(),
+                path: path.to_string_lossy().into_owned(),
+            }),
+        }
+    }
+
+    pub fn folders_are_elsewhere(&self) -> Option<String> {
+        let words = || format!("The folders are on {}: type the path.", self.of.name);
+        (!self.is_of_this_machine()).then(words)
     }
 }
 

@@ -588,7 +588,8 @@ impl Model {
         match key {
             "escape" => self.set_mode(Mode::Normal),
             "enter" => {
-                let path = expand_tilde(self.path_input.text.trim(), self.home.as_deref());
+                let home = self.home.as_deref().filter(|_| self.is_of_this_machine());
+                let path = expand_tilde(self.path_input.text.trim(), home);
                 if path.is_empty() {
                     self.status = "path is empty".into();
                     return vec![];

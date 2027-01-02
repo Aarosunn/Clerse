@@ -24,8 +24,8 @@ const LOCK: &str = "lock";
 const NOTHING: &str = "[]";
 const ENDED: &str = "the part of Clerse that writes it has stopped";
 
-pub fn dir(_: &MachineKey) -> Option<PathBuf> {
-    Some(clerse_protocol::data_dir().join("unsent"))
+pub fn dir(machine: &MachineKey) -> Option<PathBuf> {
+    Some(machine.kept_in()?.join("unsent"))
 }
 
 enum Job {

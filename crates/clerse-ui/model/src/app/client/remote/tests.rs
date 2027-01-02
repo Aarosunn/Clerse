@@ -344,7 +344,7 @@ fn what_a_login_shell_prints_is_skipped_but_not_for_ever() {
         fs::write(laptop.0.path().join("prints"), &prints).unwrap();
         let ssh = laptop.fake_ssh("cat \"$DIR/prints\"; cat");
         let found = no(laptop.finder("Server", ssh).find());
-        assert_eq!(found, (FarState::NeedsYou, why.into()), "{:.80}", prints);
+        assert_eq!(found, (FarState::NeedsYou, why.into()), "{prints:.80}");
     }
 }
 
@@ -488,7 +488,7 @@ fn two_machines_with_equal_chat_numbers_do_not_mix() {
     let (is, why) = no(finder.find());
     assert_eq!(is, FarState::NeedsYou);
     assert!(
-        why.starts_with("A has another Clerse than before."),
+        why.starts_with("This is another Clerse than before."),
         "{why}"
     );
 }
