@@ -960,6 +960,7 @@ dependencies = [
 name = "clerse-far"
 version = "0.2.3"
 dependencies = [
+ "fastrand",
  "rustix",
  "serde_json",
  "tempfile",
