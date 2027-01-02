@@ -7,9 +7,10 @@ use futures::StreamExt;
 use futures::channel::{mpsc::UnboundedReceiver, oneshot};
 use gpui::{AsyncWindowContext, BackgroundExecutor, Context, Task, WeakEntity, Window};
 
-use super::live::unix_ms;
-use crate::app::client::{Finder, Incoming};
+use crate::app::client::remote;
+use crate::app::client::{Connection, Finder, Incoming};
 use crate::app::workbench::Workbench;
+use crate::state::no_daemon::{FarState, NoDaemon, Press};
 
 const MAX_BATCH: usize = 256;
 
@@ -90,32 +91,108 @@ fn pause(last: Option<Lost>, daemon: i64, held: Duration) -> Duration {
     }
 }
 
-async fn wait_for(mut finder: Finder, wait: Duration) -> Option<Finder> {
+pub enum Way {
+    Here(Finder),
+    Far(Box<remote::Finder>),
+}
+
+enum Next {
+    Looks,
+    After(Duration),
+    OnPress,
+}
+
+impl Way {
+    fn find(&mut self, pressed: Option<Press>) -> Result<Connection, NoDaemon> {
+        match self {
+            Way::Here(finder) => finder.find(&socket_path(), pressed),
+            Way::Far(finder) => finder.find(),
+        }
+    }
+
+    fn daemon(&self) -> i64 {
+        match self {
+            Way::Here(finder) => finder.daemon(),
+            Way::Far(finder) => finder.daemon(),
+        }
+    }
+
+    fn after(&self, no: &NoDaemon) -> Next {
+        match (self, no) {
+            (Way::Here(_), _) => Next::After(SECOND),
+            (_, NoDaemon::Far { is, .. }) if *is == FarState::Opening => Next::Looks,
+            _ => Next::OnPress,
+        }
+    }
+}
+
+async fn wait_for(mut finder: Finder, wait: Duration) -> Option<Way> {
     let (done, waited) = oneshot::channel();
     std::thread::spawn(move || {
         finder.wait(&socket_path(), wait);
-        done.send(finder).ok()
+        done.send(Way::Here(finder)).ok()
     });
     waited.await.ok()
 }
 
-pub fn run_connection(window: &Window, cx: &mut Context<Workbench>) -> Task<()> {
-    let look = |executor: &BackgroundExecutor, mut finder: Finder, pressed| {
+fn show(
+    this: &WeakEntity<Workbench>,
+    no: NoDaemon,
+    cx: &mut AsyncWindowContext,
+) -> gpui::Result<()> {
+    this.update_in(cx, |v, window, cx| {
+        v.with_live(window, cx, |l| l.model.on_unreachable(no));
+    })
+}
+
+fn on_late(this: WeakEntity<Workbench>, cx: &AsyncWindowContext) -> Task<()> {
+    cx.spawn(async move |cx| {
+        cx.background_executor().timer(SECOND).await;
+        let late = |v: &mut Workbench, window: &mut Window, cx: &mut Context<_>| {
+            v.with_live(window, cx, |l| l.model.on_late());
+        };
+        this.update_in(cx, late).ok();
+    })
+}
+
+async fn pressed(this: &WeakEntity<Workbench>, cx: &mut AsyncWindowContext) {
+    let is_pressed = |v: &Workbench| v.live_ref().is_some_and(|l| l.model.pressed.is_some());
+    let (tx, rx) = oneshot::channel();
+    let mut tx = Some(tx);
+    let looks = this.update(cx, |v, cx| {
+        let mut look = move |v: &Workbench| {
+            if let Some(tx) = tx.take_if(|_| is_pressed(v)) {
+                tx.send(()).ok();
+            }
+        };
+        look(v);
+        cx.observe_self(move |v, _| look(v))
+    });
+    if let Ok(_looks) = looks {
+        rx.await.ok();
+    }
+}
+
+pub fn run_connection(way: Way, window: &Window, cx: &mut Context<Workbench>) -> Task<()> {
+    let look = |executor: &BackgroundExecutor, mut way: Way, pressed| {
         executor.spawn(async move {
-            let result = finder.find(&socket_path(), pressed);
-            (finder, result)
+            let result = way.find(pressed);
+            (way, result)
         })
     };
-    let mut looking = look(cx.background_executor(), Finder::default(), None);
+    let mut looking = look(cx.background_executor(), way, None);
     cx.spawn_in(window, async move |this, cx| {
         let mut last = None;
         let mut _late = Task::ready(());
         loop {
-            let (mut finder, result) = looking.await;
+            let (mut way, result) = looking.await;
             match result {
                 Ok((conn, rx)) => {
                     let since = Instant::now();
                     let ok = this.update_in(cx, |v, window, cx| {
+                        if let Some(met) = &conn.met {
+                            v.meet(met, window, cx);
+                        }
                         v.with_live(window, cx, |l| {
                             l.conn = Some(conn);
                             let calls = l.model.on_connected();
@@ -128,46 +205,51 @@ pub fn run_connection(window: &Window, cx: &mut Context<Workbench>) -> Task<()> 
                     if !pump(&this, cx, rx).await {
                         return;
                     }
-                    let this = this.clone();
-                    _late = cx.spawn(async move |cx| {
-                        cx.background_executor().timer(SECOND).await;
-                        let late = |v: &mut Workbench, window: &mut Window, cx: &mut Context<_>| {
-                            v.with_live(window, cx, |l| l.model.on_late());
-                        };
-                        this.update_in(cx, late).ok();
-                    });
-                    let daemon = finder.daemon();
+                    _late = on_late(this.clone(), cx);
+                    let daemon = way.daemon();
                     let wait = pause(last, daemon, since.elapsed());
                     last = Some(Lost { daemon, wait });
-                    if !wait.is_zero() {
-                        let Some(back) = wait_for(finder, wait).await else {
-                            return;
-                        };
-                        finder = back;
-                    }
+                    way = match way {
+                        Way::Here(finder) if !wait.is_zero() => {
+                            let Some(back) = wait_for(finder, wait).await else {
+                                return;
+                            };
+                            back
+                        }
+                        Way::Far(finder) if !wait.is_zero() => {
+                            if show(&this, finder.out_of_reach(), cx).is_err() {
+                                return;
+                            }
+                            pressed(&this, cx).await;
+                            Way::Far(finder)
+                        }
+                        way => way,
+                    };
                 }
                 Err(no) => {
-                    let ok = this.update_in(cx, |v, window, cx| {
-                        v.with_live(window, cx, |l| l.model.on_unreachable(no));
-                    });
-                    if ok.is_err() {
+                    let next = way.after(&no);
+                    if show(&this, no, cx).is_err() {
                         return;
                     }
-                    cx.background_executor().timer(SECOND).await;
+                    match next {
+                        Next::Looks => {}
+                        Next::After(wait) => cx.background_executor().timer(wait).await,
+                        Next::OnPress => pressed(&this, cx).await,
+                    }
                 }
             }
             let pressed = this.update(cx, |v, _| v.live_mut().and_then(|l| l.model.pressed.take()));
             let Ok(pressed) = pressed else {
                 return;
             };
-            looking = look(cx.background_executor(), finder, pressed);
+            looking = look(cx.background_executor(), way, pressed);
         }
     })
 }
 
 pub fn run_ticker(window: &Window, cx: &mut Context<Workbench>) -> Task<()> {
     cx.spawn_in(window, async move |this, cx| {
-        let mut drawn = unix_ms();
+        let mut drawn = super::live::unix_ms();
         loop {
             cx.background_executor().timer(Duration::from_secs(1)).await;
             let ok = this.update(cx, |v, cx| {
@@ -178,14 +260,15 @@ pub fn run_ticker(window: &Window, cx: &mut Context<Workbench>) -> Task<()> {
                         s.maybe_write();
                     }
                     if l.model.connected || l.model.is_away() {
+                        let now = l.model.unix_ms();
                         let pending = &l.model.permissions;
-                        let due = crate::hub::live::due(&mut l.model.menu, pending, unix_ms());
+                        let due = crate::hub::live::due(&mut l.model.menu, pending, now);
                         due.iter().for_each(|call| l.model.answer_sent(call));
                         if !due.is_empty() {
                             l.send_all(due);
                         }
                     }
-                    let now = unix_ms();
+                    let now = l.model.unix_ms();
                     if l.model.ticks(now, drawn) {
                         drawn = now;
                         l.touch([]);

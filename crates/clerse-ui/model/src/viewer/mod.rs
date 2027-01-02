@@ -929,7 +929,7 @@ pub fn file_item(path: &std::path::Path) -> Result<ViewItem, String> {
 }
 
 pub struct PinRead {
-    path: String,
+    path: std::path::PathBuf,
     closed: Option<View>,
 }
 
@@ -944,6 +944,7 @@ pub fn plan_pin(model: &mut Model, paths: &[String], here: impl Fn(&View) -> boo
     }
     let mut pinned = vec![];
     let mut reads = vec![];
+    let mut is_elsewhere = false;
     for path in paths {
         let is_file = |v: &&View| {
             matches!(v.item.kind, ViewKind::File | ViewKind::Image)
@@ -959,14 +960,21 @@ pub fn plan_pin(model: &mut Model, paths: &[String], here: impl Fn(&View) -> boo
                     pinned.push(v.id);
                 }
             }
-            closed => reads.push(PinRead {
-                path: path.clone(),
-                closed: closed.cloned(),
-            }),
+            closed => match model.on_this_disk(std::path::Path::new(path)) {
+                Ok(path) => reads.push(PinRead {
+                    path,
+                    closed: closed.cloned(),
+                }),
+                Err(_) => is_elsewhere = true,
+            },
         }
     }
     if !reads.is_empty() {
         return Pin::Read(reads);
+    }
+    if is_elsewhere && pinned.is_empty() {
+        model.set_error(model.file_is_elsewhere());
+        return Pin::Done(vec![]);
     }
     let steps = pinned
         .iter()
@@ -981,7 +989,7 @@ pub fn plan_pin(model: &mut Model, paths: &[String], here: impl Fn(&View) -> boo
 pub fn read_pin(reads: Vec<PinRead>) -> Result<(PinRead, ViewItem), String> {
     let mut failed = String::new();
     for read in reads {
-        match file_item(std::path::Path::new(&read.path)) {
+        match file_item(&read.path) {
             Ok(item) => return Ok((read, item)),
             Err(e) => failed = e,
         }

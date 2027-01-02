@@ -340,7 +340,7 @@ impl Workbench {
         let Some(l) = self.live_ref() else {
             return div().into_any_element();
         };
-        let scene = crate::hub::live::scene(&l.model.menu_live(unix_ms()), &l.model.menu);
+        let scene = crate::hub::live::scene(&l.model.menu_live(l.model.unix_ms()), &l.model.menu);
         let view = match &self.menu_view {
             Some(v) => {
                 v.update(cx, |m, cx| m.set_scene(scene, cx));

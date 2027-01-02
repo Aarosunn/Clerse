@@ -843,7 +843,7 @@ Before, every new process copied the session. So the terminal listed old copies,
 - Rejected: `--remote-control` at the start (it would be on for a whole process from its first word, and changes how chats start); a setting that switches it on (the user would not see that the chat leaves the computer).
 
 ## ADR 0052: Working on another machine, over the user's own `ssh`
-2027-01-02 · accepted by the owner (he decided: `ssh`, with Tailscale at most as a network below; Clerse installs and updates its daemon there; small now, on a base that stays. What he did not decide is marked **[C]** in the page). Changes SPEC §4.6 ("local-only"). Adds to ADR 0003, 0021, 0027, 0036, 0040, 0049 and 0050. The whole design: `REMOTE.md`. Not built.
+2027-01-02 · accepted by the owner (he decided: `ssh`, with Tailscale at most as a network below; Clerse installs and updates its daemon there; small now, on a base that stays. What he did not decide is marked **[C]** in the page). Changes SPEC §4.6 ("local-only"). Adds to ADR 0003, 0021, 0027, 0036, 0040, 0049 and 0050. The whole design: `REMOTE.md`, which says what of it is built.
 
 **Why.** The owner wants to work on a server as on his laptop, with agents that go on when the laptop is closed. One round trip to a server took 119 to 220 ms, and lines drop, so nothing on screen may wait for one, and nothing may be lost in silence or done twice because of one.
 
