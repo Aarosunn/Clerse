@@ -48,6 +48,7 @@ struct Stat {
     state: String,
     parent: i32,
     session: i32,
+    in_front: i32,
 }
 
 fn stat(pid: i32) -> Option<Stat> {
@@ -59,6 +60,7 @@ fn stat(pid: i32) -> Option<Stat> {
         state: fields[0].into(),
         parent: fields[1].parse().unwrap(),
         session: fields[3].parse().unwrap(),
+        in_front: fields[5].parse().unwrap(),
     })
 }
 
@@ -946,7 +948,7 @@ fn closing_asks_first_while_something_runs() {
 }
 
 #[test]
-fn a_silent_end_of_what_ran_is_told() {
+fn after_a_silent_end_list_says_not_busy_and_close_closes() {
     let (data, mut daemon) = started();
     let startup = data.home.path().join("startup");
     std::fs::write(startup, STARTUP.replace(PROMPT, "")).unwrap();
@@ -956,20 +958,25 @@ fn a_silent_end_of_what_ran_is_told() {
     let shell = daemon.opens(data.open(1)).shell;
     daemon.types(&shell, "echo ready\n");
     Reader::of(1).until(&mut daemon, "ready\r\n");
+    let keeper = data.keeper();
+    let mut children = all_processes().into_iter().filter_map(stat);
+    let sh = children.find(|process| process.parent == keeper);
+    let sh = sh.unwrap().pid;
     let ends_silently = |daemon: &mut Daemon| {
         daemon.types(&shell, "cat go >/dev/null\n");
         daemon.until_changed(|held| held.busy);
+        assert_ne!(stat(sh).unwrap().in_front, sh);
         std::fs::write(&pipe, "").unwrap();
+        wait_until("the shell in front", || stat(sh).unwrap().in_front == sh);
     };
+    let mut other = data.connects();
+    other.says_hello();
     ends_silently(&mut daemon);
-    daemon.until_changed(|held| !held.busy);
     assert!(!daemon.list()[0].busy);
+    other.until_changed(|held| !held.busy);
     ends_silently(&mut daemon);
-    let began = Instant::now();
-    while daemon.list()[0].busy {
-        assert!(began.elapsed() < HANGS, "the list still says busy");
-    }
     daemon.closes(&shell, false).unwrap();
+    assert_eq!(daemon.list(), []);
 }
 
 #[test]

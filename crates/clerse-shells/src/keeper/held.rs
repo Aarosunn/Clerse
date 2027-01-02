@@ -17,7 +17,6 @@ const TYPED_AND_UNREAD: usize = 1024 * 1024;
 const ONE_ANSWER: usize = 256 * 1024;
 const QUIET: Duration = Duration::from_millis(200);
 const NEVER_QUIET: Duration = Duration::from_secs(1);
-const WHILE_BUSY: Duration = Duration::from_secs(2);
 
 pub(super) struct Held {
     as_opened: HeldShell,
@@ -41,14 +40,8 @@ struct NextLook(Option<(Instant, Instant)>);
 impl NextLook {
     fn something_moved(&mut self) {
         let now = Instant::now();
-        let at_the_latest = now + NEVER_QUIET;
-        let at_the_latest = (self.0).map_or(at_the_latest, |(_, latest)| latest.min(at_the_latest));
+        let at_the_latest = self.0.map_or(now + NEVER_QUIET, |(_, latest)| latest);
         self.0 = Some((now + QUIET, at_the_latest));
-    }
-
-    fn after_one_that_said(busy: bool) -> Self {
-        let again = Instant::now() + WHILE_BUSY;
-        Self(busy.then_some((again, again)))
     }
 
     async fn is_due(&self) {
@@ -132,10 +125,10 @@ impl Held {
                 },
                 () = self.moved.notified() => look.something_moved(),
                 () = look.is_due() => {
+                    look = NextLook::default();
                     if self.look() {
                         changed.send_replace(());
                     }
-                    look = NextLook::after_one_that_said(self.as_it_is().busy);
                 }
             }
             yield_now().await;
@@ -158,19 +151,11 @@ impl Held {
         changed.send_replace(());
     }
 
-    fn look(&self) -> bool {
+    pub(super) fn look(&self) -> bool {
         let busy = self.looks_busy();
         let mut now = locked(&self.now);
         let is_news = now.shell.ended.is_none() && now.shell.busy != busy;
         now.shell.busy ^= is_news;
-        is_news
-    }
-
-    pub(super) fn look_for_a_list(&self) -> bool {
-        let is_news = self.look();
-        if is_news {
-            self.moved.notify_one();
-        }
         is_news
     }
 

@@ -145,7 +145,7 @@ impl Shells {
 
     pub(super) fn list(&self) -> Vec<HeldShell> {
         let held = self.held();
-        let news = held.iter().filter(|held| held.look_for_a_list()).count();
+        let news = held.iter().filter(|held| held.look()).count();
         if news > 0 {
             self.changed.send_replace(());
         }
