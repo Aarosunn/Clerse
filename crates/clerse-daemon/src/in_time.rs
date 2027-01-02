@@ -44,6 +44,7 @@ pub(crate) enum LockOrder {
     Links,
     Quiet,
     Remotes,
+    Numbers,
     Store,
 }
 

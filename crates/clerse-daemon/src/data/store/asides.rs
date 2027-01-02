@@ -1,5 +1,5 @@
 use super::{
-    DbResult, NewAttachment, Store, account_of, attachments, enum_str, insert_node_on,
+    DbResult, NewAttachment, Store, account_of, attachments, done_on, enum_str, insert_node_on,
     mark_head_on, now_ms, save_node_on, to_json,
 };
 use clerse_protocol::{
@@ -100,6 +100,7 @@ impl Store {
             ],
         )?;
         let id = db.last_insert_rowid();
+        done_on(&db, &["aside.ask"], &[id])?;
         db.commit()?;
         Ok(Aside {
             id,
@@ -157,6 +158,7 @@ impl Store {
             [a.id],
         )?;
         set_aside_branch_on(&tx, a.id, message.id)?;
+        done_on(&tx, &["aside.branch"], &[message.id, reply.id])?;
         tx.commit()?;
         Ok((message, reply))
     }
@@ -281,17 +283,25 @@ impl Store {
     }
 
     pub(crate) fn soft_delete_aside(&self, id: AsideId) -> DbResult<bool> {
-        Ok(self.db().execute(
-            "UPDATE asides SET deleted_at = ?2 WHERE id = ?1 AND deleted_at IS NULL AND status != 'internal'",
-            params![id, now_ms()],
-        )? > 0)
+        self.in_one(|db| {
+            let is_gone = db.execute(
+                "UPDATE asides SET deleted_at = ?2 WHERE id = ?1 AND deleted_at IS NULL AND status != 'internal'",
+                params![id, now_ms()],
+            )? > 0;
+            if is_gone {
+                done_on(db, &["aside.delete"], &[])?;
+            }
+            Ok(is_gone)
+        })
     }
 
     pub(crate) fn restore_aside(&self, id: AsideId) -> DbResult<bool> {
-        Ok(self.db().execute(
-            "UPDATE asides SET deleted_at = NULL WHERE id = ?1 AND deleted_at IS NOT NULL AND status != 'internal'",
-            [id],
-        )? > 0)
+        self.in_one(|db| {
+            done_on(db, &["aside.restore"], &[])?;
+            let back = "UPDATE asides SET deleted_at = NULL
+                        WHERE id = ?1 AND deleted_at IS NOT NULL AND status != 'internal'";
+            Ok(db.execute(back, [id])? > 0)
+        })
     }
 
     pub(crate) fn fail_streaming_asides(&self) -> DbResult<usize> {

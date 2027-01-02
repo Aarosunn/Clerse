@@ -1,4 +1,4 @@
-use super::{DbResult, Store, enum_from_row, enum_str};
+use super::{DbResult, Store, done_on, enum_from_row, enum_str};
 use clerse_protocol::{Driver, NodeId, PermissionMode};
 use rusqlite::{Connection, OptionalExtension, params};
 use serde::de::DeserializeOwned;
@@ -47,7 +47,16 @@ impl Store {
     }
 
     pub(crate) fn set_setting(&self, scope: &str, key: &str, value: &Value) -> DbResult<()> {
-        set_setting_on(&self.db(), scope, key, value)
+        self.set_settings(scope, &[(key, value)])
+    }
+
+    pub(crate) fn set_settings(&self, scope: &str, all: &[(&str, &Value)]) -> DbResult<()> {
+        self.in_one(|db| {
+            for (key, value) in all {
+                set_setting_on(db, scope, key, value)?;
+            }
+            done_on(db, &["settings.set", "chat.set_mode"], &[])
+        })
     }
 
     pub(crate) fn folder_answer(&self, path: &str, driver: Driver) -> DbResult<Option<Value>> {
@@ -78,12 +87,14 @@ impl Store {
         driver: Driver,
         answer: &Value,
     ) -> DbResult<()> {
-        self.db().execute(
-            "INSERT INTO folder_answers (path, driver, answer_json) VALUES (?1, ?2, ?3)
-             ON CONFLICT (path, driver) DO UPDATE SET answer_json = excluded.answer_json, unresolved = 0",
-            params![path, enum_str(&driver), answer.to_string()],
-        )?;
-        Ok(())
+        self.in_one(|db| {
+            db.execute(
+                "INSERT INTO folder_answers (path, driver, answer_json) VALUES (?1, ?2, ?3)
+                 ON CONFLICT (path, driver) DO UPDATE SET answer_json = excluded.answer_json, unresolved = 0",
+                params![path, enum_str(&driver), answer.to_string()],
+            )?;
+            done_on(db, &["folder.answer"], &[])
+        })
     }
 
     pub(crate) fn change_folder_answer(
@@ -92,11 +103,16 @@ impl Store {
         driver: Driver,
         answer: &Value,
     ) -> DbResult<bool> {
-        let changed = self.db().execute(
-            "UPDATE folder_answers SET answer_json = ?3 WHERE path = ?1 AND driver = ?2",
-            params![path, enum_str(&driver), answer.to_string()],
-        )?;
-        Ok(changed == 1)
+        self.in_one(|db| {
+            let is_changed = db.execute(
+                "UPDATE folder_answers SET answer_json = ?3 WHERE path = ?1 AND driver = ?2",
+                params![path, enum_str(&driver), answer.to_string()],
+            )? == 1;
+            if is_changed {
+                done_on(db, &["folder.answer"], &[])?;
+            }
+            Ok(is_changed)
+        })
     }
 
     pub(crate) fn has_unresolved_folders(&self) -> DbResult<bool> {

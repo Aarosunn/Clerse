@@ -6,7 +6,7 @@ use super::nodes::{hide_on, made_at_on, restore_on};
 use super::plans::plan_shown_in;
 use super::views::{bind_to_plan, cards_showing, cards_without_steps, count_new_items};
 use super::{
-    DbResult, Store, account_of, agent_of, chat_of, insert_node_on, is_hidden_db, to_json,
+    DbResult, Store, account_of, agent_of, chat_of, done_on, insert_node_on, is_hidden_db, to_json,
 };
 use clerse_protocol::{NodeContent, NodeId, NodeStatus, ProjectId, Role, ViewId, WipeId};
 use rusqlite::{Connection, OptionalExtension, Params, params};
@@ -235,6 +235,12 @@ const CUT_FROM: &str = "SELECT id FROM nodes
 
 const LINK_TO_THE_CHAT: &str = "UPDATE views SET linked_id = ?2 WHERE linked_id = ?1 RETURNING id";
 
+impl Moved {
+    pub(super) fn done_on(&self, db: &Connection) -> DbResult<()> {
+        done_on(db, &["chat.wipe"], &[self.wipe.id, self.wipe.heir])
+    }
+}
+
 impl Store {
     pub(crate) fn wipe(&self, node: NodeId, at: i64) -> DbResult<Option<Moved>> {
         self.wipe_and_leave(Leaves::Heir, node, at)
@@ -252,6 +258,7 @@ impl Store {
         let Some(hidden) = self.wipe_in(&tx, asked, node, at)? else {
             return Ok(None);
         };
+        hidden.moved.done_on(&tx)?;
         tx.commit()?;
         count_new_items(&mut written, &hidden.rewritten_cards);
         Ok(Some(hidden.moved))
@@ -354,6 +361,7 @@ impl Store {
         }
         if wipe.leaves == Leaves::Nothing {
             let moved = reopen_on(&tx, wipe)?;
+            done_on(&tx, &["chat.unwipe"], &[])?;
             tx.commit()?;
             return Ok(Some(Ok(moved)));
         }
@@ -386,6 +394,7 @@ impl Store {
         let unbound = unbind_cards(&tx, id)?;
         remove_heir(&tx, heir)?;
         cards.extend(cards_showing(&tx, &window_ids(&tx, chat)?)?);
+        done_on(&tx, &["chat.unwipe"], &[])?;
         tx.commit()?;
         count_new_items(&mut written, &unbound);
         cards.extend(unbound);

@@ -119,6 +119,22 @@ impl Env {
         self.start().await;
     }
 
+    pub(crate) fn as_after_a_crash(&self) -> Env {
+        let dir = tempfile::tempdir().unwrap();
+        for folder in ["data", "proj"] {
+            std::fs::create_dir(dir.path().join(folder)).unwrap();
+        }
+        for file in ["claude.sh", "data/clerse.db", "data/clerse.db-wal"] {
+            std::fs::copy(self.dir.path().join(file), dir.path().join(file)).unwrap();
+        }
+        Env {
+            dir,
+            daemon: None,
+            codex_bin: self.codex_bin.clone(),
+            agy_bin: self.agy_bin.clone(),
+        }
+    }
+
     pub(crate) fn key(&self) -> String {
         std::fs::read_to_string(self.dir.path().join("run/clerse.sock.key")).unwrap()
     }
@@ -216,6 +232,24 @@ impl Db {
         rows.collect::<Result<_, _>>().unwrap()
     }
 
+    pub(crate) fn all_rows(&self) -> Vec<String> {
+        let tables = "SELECT name FROM sqlite_schema WHERE type = 'table' ORDER BY name";
+        let mut all = vec![];
+        for (table,) in self.rows::<(String,)>(tables, ()) {
+            let mut stmt = self.0.prepare(&format!("SELECT * FROM {table}")).unwrap();
+            let columns = stmt.column_count();
+            let read = stmt.query_map((), |r| {
+                let values = (0..columns).map(|i| r.get::<_, rusqlite::types::Value>(i));
+                Ok(format!(
+                    "{table} {:?}",
+                    values.collect::<Result<Vec<_>, _>>()?
+                ))
+            });
+            all.extend(read.unwrap().map(Result::unwrap));
+        }
+        all
+    }
+
     pub(crate) fn events(&self, kind: &str) -> Vec<Value> {
         let sql = "SELECT payload_json FROM events WHERE kind = ?1 ORDER BY id";
         let rows = self.rows::<(String,)>(sql, [kind]).into_iter();
@@ -265,7 +299,11 @@ impl Client {
             .expect("daemon answered in time")
             .unwrap()
             .expect("connection open");
-        serde_json::from_str(&line).unwrap_or_else(|e| panic!("bad server line {line}: {e}"))
+        serde_json::from_str(&line).unwrap_or_else(|e| {
+            let may_show_a_terminal = line.contains("\"pieces\"");
+            assert!(!may_show_a_terminal, "a bad answer of terminal.read");
+            panic!("bad server line {line}: {e}")
+        })
     }
 
     pub(crate) async fn raw(&mut self, line: &str) -> Response {

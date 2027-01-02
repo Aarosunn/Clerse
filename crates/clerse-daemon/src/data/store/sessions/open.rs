@@ -1,5 +1,5 @@
 use super::super::clear::window_of_session;
-use super::super::{DbResult, FirstRepos, Store, now_ms, repos, save_node_on};
+use super::super::{DbResult, FirstRepos, Store, done_on, now_ms, repos, save_node_on};
 use super::{Line, up_to_the_last_uuid};
 use crate::features::session_messages::SessionMessages;
 use clerse_protocol::{AccountId, Author, NodeId, ProjectId, SessionNote};
@@ -75,6 +75,7 @@ impl Store {
             node.content.session_note = Some(SessionNote::Unread);
             save_node_on(&tx, &node)?;
         }
+        done_on(&tx, &["session.open"], &[head])?;
         tx.commit()?;
         Ok(Opened::New(head))
     }
