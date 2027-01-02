@@ -238,3 +238,36 @@ async fn text_that_comes_while_a_call_is_carried_out_cuts_nobody() {
     };
     assert_eq!(text, "word ".repeat(PIECES));
 }
+
+#[tokio::test]
+async fn a_reply_that_still_runs_comes_with_its_text_so_far_also_after_an_orderly_end() {
+    let dir = tempfile::tempdir().unwrap();
+    let (app, project, message, _) = with_chat(&dir);
+    let mut reply = Reply::begins(&app, project, message);
+    reply.says("before ");
+    let here = app.stands_at();
+    reply.says("after");
+    let told = || {
+        let asked = crate::features::missed::Asked {
+            project_id: None,
+            common: None,
+            projects: vec![clerse_protocol::ReadUpTo {
+                project_id: project,
+                after: here.clone(),
+            }],
+        };
+        let (_, events) = crate::features::missed::since(&app, asked).unwrap();
+        let text = |e: EventMsg| match e.event {
+            Event::NodeUpdated { node } => (node.id, node.content.text, e.n),
+            other => panic!("{other:?}"),
+        };
+        events.into_iter().map(text).collect::<Vec<_>>()
+    };
+    let n = app.stands_at().n;
+    let whole = [(reply.node.id, "before after".to_owned(), Some(n))];
+    assert_eq!(told(), whole, "while it runs");
+    app.numbers().end(&app.store).unwrap();
+    let rows = app.store.changed_since(project, here.n, 9).unwrap();
+    let its = crate::data::store::Thing::of(crate::data::store::Kind::Node, reply.node.id);
+    assert_eq!(rows, [(its, n)], "for the next run");
+}
