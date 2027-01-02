@@ -1,3 +1,4 @@
+use std::backtrace::{Backtrace, BacktraceStatus};
 use std::fmt::Arguments;
 use std::fs::{File, OpenOptions};
 use std::io::{self, Write};
@@ -18,6 +19,20 @@ pub fn line(message: Arguments) {
     if let Ok(log) = err.as_fd().try_clone_to_owned() {
         let _ = keep_newest(&File::from(log), MAX, KEPT);
     }
+}
+
+pub fn panics_without_words() {
+    std::panic::set_hook(Box::new(|panic| {
+        let place = panic.location().map(ToString::to_string);
+        let place = place.as_deref().unwrap_or("an unknown place");
+        let thread = std::thread::current();
+        let thread = thread.name().unwrap_or("without a name");
+        eprintln!("clerse-daemon: panicked at {place} in thread {thread}");
+        let trace = Backtrace::capture();
+        if trace.status() == BacktraceStatus::Captured {
+            eprintln!("{trace}");
+        }
+    }));
 }
 
 #[cfg(test)]

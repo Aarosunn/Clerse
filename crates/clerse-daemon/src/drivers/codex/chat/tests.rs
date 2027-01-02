@@ -1414,7 +1414,7 @@ fn a_message_of_only_an_image_has_no_text() {
 async fn a_signed_out_codex_says_which_command_helps() {
     let failure = Failure {
         kind: FailureKind::SignedOut,
-        message: "401".into(),
+        message: Why::Theirs("401".into()),
     };
     let chat = chat(Limits::default()).await;
     let said = failure_text(&chat.session.app, &chat.setup.cli, &failure);
@@ -1580,6 +1580,65 @@ async fn a_message_that_codex_refused_is_logged_without_its_words() {
 }
 
 #[tokio::test]
+async fn a_message_that_codex_did_not_confirm_is_logged() {
+    let limits = Limits {
+        request: Duration::from_millis(100),
+        ..Limits::default()
+    };
+    let mut chat = chat(limits).await;
+    chat.send("Quittenbaum").unwrap();
+    assert_eq!(chat.codex.sent().await["method"], "turn/start");
+    crate::log::take_said();
+    failed_because(&chat.ends().await);
+    let line =
+        "clerse-daemon: warn: Codex did not confirm the message in time; it may still run it";
+    assert_eq!(crate::log::take_said(), [line]);
+}
+
+#[tokio::test]
+async fn a_codex_that_fails_without_a_reason_is_logged() {
+    let silent = "Codex failed and did not say why";
+    let warned = ["clerse-daemon: warn: Codex failed and did not say why"];
+    for (error, shown, said) in [
+        (Value::Null, silent, &warned[..]),
+        (json!({ "message": "" }), silent, &warned),
+        (json!({ "message": "Quittenbaum" }), "Quittenbaum", &[]),
+    ] {
+        let mut chat = chat(Limits::default()).await;
+        chat.runs("x").await;
+        let mut end = turn("x", "failed");
+        end["turn"]["error"] = error;
+        crate::log::take_said();
+        chat.codex.tells("turn/completed", "t", end).await;
+        assert_eq!(failed_because(&chat.ends().await), shown);
+        assert_eq!(crate::log::take_said(), said);
+    }
+}
+
+#[tokio::test]
+async fn changed_rights_are_logged_without_what_codex_sent() {
+    let mut settings = settings_of(Access::Auto);
+    settings["cwd"] = json!("/Quittenbaum");
+    let in_a_turn = ["clerse-daemon: warn: Codex changed this chat's rights"];
+    for (runs, said) in [(true, &in_a_turn[..]), (false, &[])] {
+        let mut chat = chat(Limits::default()).await;
+        if runs {
+            chat.runs("x").await;
+        }
+        crate::log::take_said();
+        chat.now_has("t", settings.clone()).await;
+        if runs {
+            assert!(failed_because(&chat.ends().await).contains("Quittenbaum"));
+        }
+        let gone = timeout(SOON, chat.session.next()).await.expect("an end");
+        let gone = gone.unwrap_err();
+        assert!(gone.message.contains("Quittenbaum"), "{gone:?}");
+        assert_eq!(gone.for_log(), "CliError: Codex changed this chat's rights");
+        assert_eq!(crate::log::take_said(), said);
+    }
+}
+
+#[tokio::test]
 async fn a_codex_that_ends_in_a_chat_says_its_status_to_the_log() {
     let mut chat = chat(Limits::default()).await;
     chat.runs("x").await;
@@ -1698,4 +1757,42 @@ async fn an_agent_that_compacts_its_own_thread_takes_no_rules_from_the_chat() {
         chat.send("again").unwrap();
         assert_eq!(chat.codex.sent().await["method"], next, "of {thread}");
     }
+}
+
+#[tokio::test]
+async fn what_cannot_be_handed_to_codex_is_logged_without_its_details() {
+    let home = tempfile::tempdir().unwrap();
+    std::fs::create_dir(home.path().join("AGENTS.md")).unwrap();
+    let image = AttachmentInput {
+        kind: AttachmentKind::Image,
+        name: "Quittenbaum".into(),
+        media_type: Some("image/png".into()),
+        data: "?".into(),
+        upload: None,
+    };
+    for (attachments, why) in [
+        (vec![image], "an image could not be handed to Codex"),
+        (vec![], "the project's rules cannot be read"),
+    ] {
+        let mut chat = chat(Limits::default()).await;
+        chat.setup.folders.clerse = Some(Folder::unread(home.path()));
+        let prompt = Prompt {
+            text: PromptText::own("hi"),
+            attachments,
+        };
+        crate::log::take_said();
+        chat.session.send(&prompt, &chat.setup).unwrap();
+        failed_because(&chat.ends().await);
+        let line = format!("clerse-daemon: warn: {why}");
+        assert_eq!(crate::log::take_said(), [line]);
+    }
+}
+
+#[tokio::test]
+async fn a_codex_conversation_that_clerse_ended_says_so_in_the_log() {
+    let mut chat = chat(Limits::default()).await;
+    chat.session.kill();
+    let gone = chat.session.next().await.unwrap_err();
+    let log = "Crashed: this Codex conversation was ended";
+    assert_eq!(gone.for_log(), log);
 }

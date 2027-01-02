@@ -376,7 +376,9 @@ impl Workbench {
         window: &mut Window,
         cx: &mut Context<Self>,
     ) {
-        if !self.is_selected(win) {
+        if self.is_selected(win) {
+            self.end_drawn_refusal();
+        } else {
             self.win_event(WinEvent::Select(win), window, cx);
         }
         self.leave_coming(cx);
@@ -736,6 +738,10 @@ impl Workbench {
             over,
         });
         self.sync(cx);
+    }
+
+    pub(super) fn clock_says(&self, status: &str) -> bool {
+        (self.later.said.as_ref()).is_some_and(|said| said.words == status)
     }
 
     pub(super) fn unsay_later(&mut self, cx: &mut Context<Self>) {

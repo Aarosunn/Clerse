@@ -1256,6 +1256,20 @@ fn an_error_without_a_text_still_has_a_message() {
 }
 
 #[test]
+fn an_error_without_a_text_is_logged_and_the_words_of_claude_are_not() {
+    let warned = ["clerse-daemon: warn: claude reported an error"];
+    for (text, said) in [("", &warned[..]), ("Quittenbaum", &[])] {
+        let mut t = chat();
+        t.begin();
+        let line = json!({ "type": "result", "subtype": "error_during_execution",
+            "is_error": true, "result": text });
+        crate::log::take_said();
+        told(&mut t, parse_line(&line.to_string()));
+        assert_eq!(crate::log::take_said(), said);
+    }
+}
+
+#[test]
 fn a_session_is_gone_only_while_the_turn_has_said_nothing() {
     let gone = || fixture("gone");
     let mut t = chat();

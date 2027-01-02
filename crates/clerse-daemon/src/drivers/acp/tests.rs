@@ -4,7 +4,7 @@ use super::connection::{AskNumber, Message, Said};
 use super::limits::windows;
 use super::translate::{
     Ask, AskKind, Event, FailureKind, ToolEnd, ToolKind, ToolOutcome, ToolStart, Translator,
-    TurnEnd,
+    TurnEnd, Why,
 };
 use super::wire::*;
 use crate::App;
@@ -899,7 +899,7 @@ fn the_end_of_a_turn_says_why() {
         };
         assert_eq!(failure.kind, kind);
         if reply.is_err() {
-            assert_eq!(failure.message, "no\nquota");
+            assert_eq!(failure.message, Why::Theirs("no\nquota".into()));
         }
     }
 }

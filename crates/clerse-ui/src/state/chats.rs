@@ -997,7 +997,14 @@ impl Model {
             None if delta < 0 => n - 1,
             None => 0,
         };
-        self.select(self.chat_newest(roots[at as usize]));
+        self.select_newest_shown(roots[at as usize]);
+    }
+
+    pub(crate) fn select_newest_shown(&mut self, root: NodeId) {
+        let shown = (self.nodes_of_chat(root)).filter(|n| !self.hidden.contains(&n.id));
+        let newest = shown.map(|n| n.id).max();
+        let in_line = newest.and_then(|n| self.line_of(n)).map(|line| line.tip);
+        self.select(in_line.or(newest));
     }
 
     pub fn chat_newest(&self, root: NodeId) -> Option<NodeId> {

@@ -37,7 +37,7 @@ impl Workbench {
         let win = l.win_of_line(win);
         (l.model.nodes.iter())
             .filter(|n| n.status == clerse_protocol::NodeStatus::Streaming)
-            .filter(|n| l.win_of_node.get(&n.id) == Some(&win) && !l.hidden.contains(&n.id))
+            .filter(|n| l.shows(win, n.id))
             .map(|n| n.id)
             .max()
     }

@@ -6,7 +6,7 @@ use std::rc::Rc;
 
 use clerse_math::doc::as_typed;
 use clerse_protocol::{
-    Aside, AsideId, Call, Node, NodeId, NodeStatus, Role, ViewId, ViewItem, ViewKind, ViewState,
+    Aside, AsideId, Call, Node, NodeId, NodeStatus, ViewId, ViewItem, ViewKind, ViewState,
 };
 use clerse_theme::components::{
     self as ui, AgentLook, BtwAction, DrawFigure, LeftPopupLook, RingHandler,
@@ -173,27 +173,6 @@ pub(crate) fn history_rows(asides: &[&Aside], now: i64) -> Vec<HistoryRow> {
             done: a.status == NodeStatus::Done,
         })
         .collect()
-}
-
-pub(crate) fn pick_node(
-    nodes: &[Node],
-    win_of_node: &IdMap<NodeId, WinId>,
-    selected: Option<NodeId>,
-    win: WinId,
-) -> Option<NodeId> {
-    if let Some(s) = selected.filter(|s| win_of_node.get(s) == Some(&win)) {
-        return Some(s);
-    }
-    let mine = || {
-        nodes
-            .iter()
-            .filter(|n| win_of_node.get(&n.id) == Some(&win))
-    };
-    mine()
-        .filter(|n| n.role == Role::Assistant)
-        .map(|n| n.id)
-        .max()
-        .or_else(|| mine().map(|n| n.id).max())
 }
 
 fn first_line(s: &str, max: usize) -> String {
@@ -1027,7 +1006,7 @@ fn place(
 mod tests {
     use super::*;
     use crate::state::tests::node;
-    use clerse_protocol::NodeContent;
+    use clerse_protocol::{NodeContent, Role};
 
     fn aside(id: i64, node: i64) -> Aside {
         Aside {
@@ -1193,10 +1172,20 @@ mod tests {
             node(4, Some(3), Role::Assistant),
             node(5, Some(4), Role::User),
         ];
-        let win: IdMap<NodeId, WinId> = (1..=5).map(|n| (n, 1)).collect();
-        assert_eq!(pick_node(&nodes, &win, Some(2), 1), Some(2));
-        assert_eq!(pick_node(&nodes, &win, Some(99), 1), Some(4));
-        assert_eq!(pick_node(&nodes, &win, None, 7), None);
+        let mut l = Live::new("/w");
+        l.model.nodes = nodes;
+        l.win_of_node = (1..=5).map(|n| (n, 1)).collect();
+        let mut pick = |selected, hidden: &[NodeId], win| {
+            l.model.selected = selected;
+            l.model.hidden = hidden.iter().copied().collect();
+            l.picked_or_newest(win)
+        };
+        assert_eq!(pick(Some(2), &[], 1), Some(2));
+        assert_eq!(pick(Some(99), &[], 1), Some(4));
+        assert_eq!(pick(None, &[], 7), None);
+        assert_eq!(pick(Some(99), &[3, 4], 1), Some(2), "not a hidden one");
+        assert_eq!(pick(Some(4), &[3, 4], 1), Some(2), "nor a picked one");
+        assert_eq!(pick(None, &[2, 4], 1), Some(5), "no reply shows");
     }
 
     #[test]

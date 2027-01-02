@@ -54,7 +54,7 @@ impl Workbench {
         let l = self.live_ref()?;
         match view_of_win(win) {
             Some(view) => l.model.figure_asks_from(l.model.figure(view)?),
-            None => super::pick_node(&l.model.nodes, &l.win_of_node, l.model.selected, win),
+            None => l.picked_or_newest(win),
         }
     }
 

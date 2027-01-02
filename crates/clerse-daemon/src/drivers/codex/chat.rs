@@ -7,7 +7,7 @@ use super::connection::{AskNumber, Connection, Error, ThreadEnd};
 use super::images::Images;
 use super::left::{Left, Stop as Ending};
 use super::session::Session as Thread;
-use super::translate::{Failure, FailureKind, InputQuestion};
+use super::translate::{Failure, FailureKind, InputQuestion, Why};
 use super::wire::{Access, Answer, Input, TurnStart};
 use crate::App;
 use crate::control::permissions::{No, Say, Verdict};
@@ -183,10 +183,9 @@ impl CodexSession {
             Err(Error::TimedOut { .. }) if self.stopping => {}
             Err(Error::TimedOut { .. }) => {
                 self.leave_turn(Phase::Lost);
-                self.fail(
-                    EndReason::CliError,
-                    "Codex did not confirm the message in time; it may still run it".into(),
-                );
+                let why = "Codex did not confirm the message in time; it may still run it";
+                eprintln!("clerse-daemon: warn: {why}");
+                self.fail(EndReason::CliError, why.into());
             }
             Err(e) => {
                 let why = self.not_sent(&e);
@@ -406,7 +405,9 @@ impl Session for CodexSession {
         match Images::write(&self.app.data_dir, &prompt.attachments) {
             Ok(images) => self.images = images,
             Err(e) => {
-                let why = format!("an image could not be handed to Codex: {e}; nothing was sent");
+                let what = "an image could not be handed to Codex";
+                eprintln!("clerse-daemon: warn: {what}");
+                let why = format!("{what}: {e}; nothing was sent");
                 self.fail(EndReason::Internal, why);
                 return Ok(());
             }
@@ -415,6 +416,7 @@ impl Session for CodexSession {
         let rules = match self.rules_to_tell(&setup.folders, compacts) {
             Ok(rules) => rules,
             Err(why) => {
+                eprintln!("clerse-daemon: warn: the project's rules cannot be read");
                 self.fail(EndReason::Internal, why);
                 return Ok(());
             }
@@ -558,10 +560,11 @@ impl Session for CodexSession {
             self.connection.kill();
             return;
         }
+        let why = "this Codex conversation was ended";
         self.end(Gone {
             reason: EndReason::Crashed,
-            message: "this Codex conversation was ended".into(),
-            log: None,
+            message: why.into(),
+            log: Some(why.into()),
         });
     }
 
@@ -611,8 +614,15 @@ fn failure_text(app: &App, cli: &Cli, failure: &Failure) -> String {
             let line = accounts::sign_in_line(app, cli);
             format!("Codex is signed out. Run `{line}` in a terminal")
         }
-        _ if failure.message.is_empty() => "Codex failed and did not say why".into(),
-        _ => failure.message.clone(),
+        _ => {
+            let why = match &failure.message {
+                Why::Theirs(text) if !text.is_empty() => return text.clone(),
+                Why::Theirs(_) => "Codex failed and did not say why",
+                Why::Ours(why) => why,
+            };
+            eprintln!("clerse-daemon: warn: {why}");
+            why.into()
+        }
     }
 }
 

@@ -1,7 +1,8 @@
 use super::asks::present;
 use super::connection::{Message, Routed, State};
 use super::translate::{
-    Ask, AskKind, Event, FailureKind, ToolEnd, ToolOutcome, ToolStart, Translator, TurnEnd, usage,
+    Ask, AskKind, Event, FailureKind, ToolEnd, ToolOutcome, ToolStart, Translator, TurnEnd, Why,
+    usage,
 };
 use super::wire::*;
 use crate::drivers::event::AskId;
@@ -354,7 +355,7 @@ fn an_unknown_model_fails_the_turn_with_a_typed_error() {
         panic!("{events:?}");
     };
     assert_eq!(failure.kind, FailureKind::ModelNotFound);
-    assert!(failure.message.contains("no-such-model"));
+    assert!(matches!(&failure.message, Why::Theirs(text) if text.contains("no-such-model")));
     assert!(!events.iter().any(|e| matches!(e, Event::ResumeAt(_))));
 }
 

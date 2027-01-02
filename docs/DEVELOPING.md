@@ -114,7 +114,7 @@ GitHub's machines do the same in `dev/scripts/ci/tools.sh`. On any other machine
 - A machine need not build it: when `CLERSE_VT_LIBRARY` holds the absolute path of a ready `libghostty-vt.a`, `build.rs` takes that file and starts no Zig. It still fetches the source archive, for the headers. It is taken for x86_64 Linux with glibc only, and only with the sha256 `READY_SHA256` in `build.rs`; anything else stops the build.
 - That sha256 belongs to one file, not to the recipe: two builds of the same source can give different bytes. To make a new one, build without the variable in an empty target folder whose path may be public (the library holds it), run `dev/scripts/tools/pack-terminal-engine.sh <target>/ghostty-vt-*/libghostty-vt.a <folder>`, put the "sha256 unpacked" it prints into `READY_SHA256`, and attach that very file to a pre-release `terminal-engine-<first 12 letters of that sha256>`. Those 12 letters and the "sha256 packed" go into `dev/scripts/ci/tools.sh` and `crates/clerse-protocol/tests/ci_zig.rs`, the 12 letters also into the address above.
 - The ready library calls `arc4random_buf`, which glibc has only since 2.36. `crates/clerse-term/src/random.rs` provides that function, so that glibc 2.35 is enough. Build the next ready library with the Zig option `-Dtarget=x86_64-linux-gnu.2.35`; that file can then go.
-- A new version: change `VERSION` and both checksums in `build.rs`, make a new ready library (a change of the build options needs one too), then run the tests: `tests/header.rs` compares every number, size and offset in `src/engine.rs` with the new headers. The functions declared at its end nobody compares: read them yourself.
+- A new version: change `VERSION` and both checksums in `build.rs`, make a new ready library (a change of the build options needs one too), then run the tests: `tests/header.rs` compares every number, size and offset in `src/engine.rs` with the new headers. The functions declared at its end nobody compares: read them yourself. Renew the licence texts in `crates/clerse-term/licenses/`, which the package installs: unchanged copies from the two new archives (`simdutf-pytorch.txt` is the comment above the CPU detection in `simdutf.h`), but `uucode-unicode.txt` and `hoehrmann-utf8.txt` from `licenses/` in uucode's repository, at the commit that `libghostty-vt-third-party.json` names, as the archive leaves that folder out.
 - Licences: `libghostty-vt` is MIT. Compiled into it are simdutf 9.0.0 (Apache-2.0 or MIT), Highway 1.2.0 (Apache-2.0 or BSD-3-Clause), uucode 0.2.0 (MIT and Unicode-3.0), Wuffs 0.4.0-alpha.10 (Apache-2.0 or MIT) and translate_c 2.0.0 (MIT). The list is `deps/libghostty-vt-third-party.json` in its source.
 
 ## The shells of the terminal
@@ -133,12 +133,32 @@ GitHub's machines do the same in `dev/scripts/ci/tools.sh`. On any other machine
 
 `cargo nextest run -p clerse-shells` takes about 4 s: one test waits for the 3 s after which `close` kills.
 
+## A far machine in a test
+
+`crates/clerse-far` is for tests only (`architecture.rs` refuses it elsewhere): another machine behind `ssh`, and a line to it that is slow and cut at will. Name it under `[dev-dependencies]`: `clerse-far = { path = "../clerse-far" }`.
+
+```rust
+let machine = Machine::with_daemon("allow");  // or Machine::start(), without a daemon
+let line = Line::to(machine.at());
+line.delay(Duration::from_millis(200));       // there and back; also bandwidth(bytes per second)
+let out = machine.ssh(line.at()).arg("ls").output();
+line.swallow();                               // nothing arrives, nobody is told; carry_on() ends it
+line.cut();                                   // ends the open connections; new ones go through
+```
+
+- **The machine** is an `sshd` in `bwrap`, on a free port of 127.0.0.1, with keys of its own and the user `far`. Its home is in memory. Of this computer it has `/usr` and the network, no other file and no process, so a path of one side means nothing on the other. It ends with the value, or with the test's process: `src/init.sh` is process 1 there and waits for its input to close, and with process 1 the kernel ends all others.
+- **Its daemon** replays `dev/fixtures/claude/<name>.ndjson` and listens on `SOCKET`, the key beside it, both paths of the far machine. Its log is `/tmp/daemon.log` there. The first test that asks builds the daemon, in a folder `clerse-far/` of its own in cargo's target folder, so that no program another test runs is replaced. That took three minutes and 900 MB in January 2027; later only what changed is built.
+- **`machine.ssh(..)`** reads neither `~/.ssh` nor an agent nor the system's settings. Add options first, then the command.
+- **The line** is a proxy without root. What is set holds for open connections too; the bandwidth is that of each connection and each way. What was swallowed arrives after `carry_on()`, as TCP would send it again.
+- **Needed:** Linux, `bwrap`, `ssh` and `sshd`. When one is missing the test fails and names it.
+
 ## Repository layout
 
 | Path | What it is |
 |---|---|
 | `crates/clerse-protocol` | Every message, record and event of the socket (serde types), socket and data paths. No I/O but the key file (`key.rs`), which whoever opens or shares the socket uses. |
 | `crates/clerse-daemon` | SQLite store, permission bridge, session pool, socket server, the drivers for `claude`, `codex` and `agy`, features (side questions, chat, plan, context, views, …), and the stand-in CLIs. |
+| `crates/clerse-far` | For tests only: another machine behind `ssh`, with a daemon and the fake CLI, and a line to it with delay, little bandwidth and cuts. See [A far machine in a test](#a-far-machine-in-a-test). |
 | `crates/clerse-genui` | The figures an agent draws in a reply: reads the text of a `ui` block, lays it out, forms it and paints it. Knows neither the daemon nor the app; tried out in `dev/genui`. In the app: `crates/clerse-ui/src/figures/` puts them in the place of their code blocks. |
 | `crates/clerse-ui` | The window (GPUI, program `clerse`), one folder per feature. State logic is kept apart from drawing so that it can be unit tested. |
 | `crates/clerse-math` | Math that is typed and drawn inside a text: what a key changes, reading and writing LaTeX, and where each sign and the cursor go. In an open bracket of a formula every key belongs to the formula, words too, until the bracket is closed or a new line, a backtick or a dollar ends it; the switch gives the typed text back. Between two dollar signs, as in code, no formula begins: a formula there turns back into the letters that were typed. It knows no window and no app; it holds the font STIX Two Math. |

@@ -46,7 +46,6 @@ pub struct Live {
     pub counters_of: std::collections::HashMap<(crate::canvas::scene::WinId, usize), Vec<NodeId>>,
     pub folded: IdMap<NodeId, crate::canvas::scene::WinId>,
     pub sides: crate::derive::Sides,
-    pub hidden: std::collections::HashSet<NodeId>,
     pub was_selected: Option<NodeId>,
     pub derives: u64,
     pub derive_ms: Option<f64>,
@@ -119,7 +118,6 @@ impl Live {
             counters_of: Default::default(),
             folded: Default::default(),
             sides: Default::default(),
-            hidden: Default::default(),
             was_selected: None,
             derives: 0,
             derive_ms: None,
@@ -175,9 +173,21 @@ impl Live {
         let win = self.win_of_line(line);
         (self.model.nodes.iter())
             .filter(|n| n.role == Role::Assistant && is(n.status))
-            .filter(|n| self.win_of_node.get(&n.id) == Some(&win) && !self.hidden.contains(&n.id))
+            .filter(|n| self.shows(win, n.id))
             .map(|n| n.id)
             .max()
+    }
+
+    pub(crate) fn shows(&self, win: WinId, node: NodeId) -> bool {
+        self.win_of_node.get(&node) == Some(&win) && !self.model.hidden.contains(&node)
+    }
+
+    pub(crate) fn picked_or_newest(&self, win: WinId) -> Option<NodeId> {
+        let shown = |id: &NodeId| self.shows(win, *id);
+        let newest = || self.model.nodes.iter().map(|n| n.id).filter(shown).max();
+        (self.model.selected.filter(shown))
+            .or_else(|| self.last_reply(win, |_| true))
+            .or_else(newest)
     }
 
     pub fn now_ms(&self) -> u64 {
