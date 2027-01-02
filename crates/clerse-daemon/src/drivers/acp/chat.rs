@@ -572,7 +572,11 @@ impl AcpSession {
             translate::TurnEnd::Failed(failure) => {
                 text = match failure.kind {
                     FailureKind::SignedOut => signed_out(&self.app, &self.cli),
-                    _ if failure.message.is_empty() => format!("{NAME} failed and did not say why"),
+                    _ if failure.message.is_empty() => {
+                        let why = format!("{NAME} failed and did not say why");
+                        eprintln!("clerse-daemon: warn: {why}");
+                        why
+                    }
                     _ => failure.message,
                 };
                 End::Failed {

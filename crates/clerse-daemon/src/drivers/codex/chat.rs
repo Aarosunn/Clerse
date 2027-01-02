@@ -610,7 +610,11 @@ fn failure_text(app: &App, cli: &Cli, failure: &Failure) -> String {
             let line = accounts::sign_in_line(app, cli);
             format!("Codex is signed out. Run `{line}` in a terminal")
         }
-        _ if failure.message.is_empty() => "Codex failed and did not say why".into(),
+        _ if failure.message.is_empty() => {
+            let why = "Codex failed and did not say why";
+            eprintln!("clerse-daemon: warn: {why}");
+            why.into()
+        }
         _ => failure.message.clone(),
     }
 }
