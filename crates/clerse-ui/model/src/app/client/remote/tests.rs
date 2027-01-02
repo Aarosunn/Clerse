@@ -395,6 +395,16 @@ fn an_ssh_that_waits_for_something_is_told_and_then_ended() {
 }
 
 #[test]
+fn a_laptop_without_ssh_is_told_to_install_it() {
+    let laptop = Laptop::with(&["Server"]);
+    let nowhere = laptop.0.path().join("no-ssh-here");
+    let ssh = Arc::new(move || Command::new(&nowhere));
+    let found = no(laptop.finder("Server", ssh).find());
+    let why = "ssh is missing on this laptop: install OpenSSH.";
+    assert_eq!(found, (FarState::NeedsYou, why.into()));
+}
+
+#[test]
 fn a_name_is_never_an_option_or_a_command() {
     let laptop = Laptop::with(&["Server"]);
     let started = laptop.0.path().join("started");

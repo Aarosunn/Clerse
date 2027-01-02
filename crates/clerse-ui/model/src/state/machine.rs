@@ -64,11 +64,11 @@ impl Model {
     }
 
     pub fn unix_ms(&self) -> i64 {
-        unix_ms() + self.of.clock_ahead
+        unix_ms().saturating_add(self.of.clock_ahead)
     }
 
     pub fn by_our_clock(&self, at: i64) -> i64 {
-        at - self.of.clock_ahead
+        at.saturating_sub(self.of.clock_ahead)
     }
 
     pub fn on_this_disk(&self, path: &Path) -> Result<PathBuf, FarPath> {

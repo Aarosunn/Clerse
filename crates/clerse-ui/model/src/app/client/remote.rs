@@ -227,7 +227,7 @@ impl Finder {
             machine: machine.id,
             can: far.can,
             at: far.at,
-            clock_ahead: far.now.map_or(0, |now| now - here),
+            clock_ahead: far.now.map_or(0, |now| now.saturating_sub(here)),
         })
     }
 }
