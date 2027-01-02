@@ -5,6 +5,7 @@ use clerse_protocol::EndReason;
 use std::time::Duration;
 
 mod inbox;
+mod slow;
 
 #[test]
 fn a_no_project_event_reaches_every_connection_and_nothing_else_an_unsubscribed_one() {

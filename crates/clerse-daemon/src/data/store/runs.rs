@@ -151,4 +151,41 @@ mod tests {
         store.db().execute_batch("DROP TRIGGER refused").unwrap();
         give(&mut numbers, &store, 1);
     }
+
+    fn floor(store: &Store) -> u64 {
+        let floor = store.get_setting("global", "events_floor").unwrap();
+        floor.and_then(|n| n.as_u64()).unwrap_or(0)
+    }
+
+    #[test]
+    fn places_from_before_a_crash_are_too_old_and_those_before_an_orderly_end_are_not() {
+        let dir = tempfile::tempdir().unwrap();
+        let mut wanted = 0;
+        for ends in [true, true, false, true, false, false] {
+            let store = open(&dir);
+            let mut numbers = Numbers::begin(&store).unwrap();
+            assert_eq!(floor(&store), wanted);
+            give(&mut numbers, &store, 3);
+            match ends {
+                true => numbers.end(&store).unwrap(),
+                false => wanted = numbers.up_to,
+            }
+        }
+    }
+
+    #[test]
+    fn after_a_migration_every_place_from_before_is_too_old() {
+        let dir = tempfile::tempdir().unwrap();
+        let store = open(&dir);
+        let mut numbers = Numbers::begin(&store).unwrap();
+        give(&mut numbers, &store, 3);
+        let last = numbers.at().n;
+        numbers.end(&store).unwrap();
+        drop(store);
+        let newer = [super::super::MIGRATIONS, &["SELECT 1;"]].concat();
+        for _ in 0..2 {
+            let store = Store::open_with(&dir.path().join("runs.db"), &newer).unwrap();
+            assert_eq!(floor(&store), last, "also if it ends before its run begins");
+        }
+    }
 }
