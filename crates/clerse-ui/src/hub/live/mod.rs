@@ -77,7 +77,7 @@ pub struct Live<'a> {
     pub folders: Cow<'a, [clerse_protocol::FolderAnswered]>,
     pub questions_wait: Option<bool>,
     pub figures: Option<bool>,
-    pub agent_talk: Option<crate::chat::window::AgentTalk>,
+    pub agent_talk: Option<crate::chat::agents::AgentTalk>,
     pub agent_settings: Cow<'a, AgentSettings>,
     pub not_linked: Cow<'a, HashMap<ProjectId, Vec<(String, String)>>>,
     pub on_timeout: Option<Cow<'a, str>>,

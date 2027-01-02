@@ -1,7 +1,9 @@
 use super::*;
+use std::rc::Rc;
+
 use gpui::{
-    ClickEvent, ElementId, InteractiveElement, ParentElement, SharedString,
-    StatefulInteractiveElement, Styled, div,
+    App, ClickEvent, ElementId, InteractiveElement, ParentElement, SharedString,
+    StatefulInteractiveElement, Styled, Window, div,
 };
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
@@ -40,6 +42,22 @@ pub struct ModePill {
     pub label: SharedString,
     pub tone: PillTone,
     pub tip: SharedString,
+}
+
+#[derive(Clone, Debug, PartialEq)]
+pub struct PillClick(());
+
+impl PillClick {
+    pub(super) fn then(
+        on_click: impl Fn(PillClick, &mut Window, &mut App) + 'static,
+    ) -> RingHandler {
+        Rc::new(move |w, cx| on_click(PillClick(()), w, cx))
+    }
+
+    #[cfg(any(test, feature = "test-support"))]
+    pub fn in_a_test() -> Self {
+        Self(())
+    }
 }
 
 /// Design px, so that a window head can leave room for it. Geist Mono advances 0.6 em.

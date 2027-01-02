@@ -25,6 +25,7 @@ pub mod work;
 
 mod composer;
 mod refused;
+pub use crate::app::ui_state::{BYPASS_OFF_CUE, CACHE_RESET_CUE, NO_BYPASS_CUE};
+pub use composer::SentHistory;
 pub(crate) use composer::SlashRowsKey;
-pub use composer::{BYPASS_OFF_CUE, CACHE_RESET_CUE, NO_BYPASS_CUE, SentHistory};
 pub(crate) use refused::RefusedDrop;

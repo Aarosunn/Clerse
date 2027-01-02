@@ -360,9 +360,9 @@ impl WindowFrame {
     pub fn mode_pill(
         mut self,
         pill: ModePill,
-        on_click: impl Fn(&mut Window, &mut App) + 'static,
+        on_click: impl Fn(PillClick, &mut Window, &mut App) + 'static,
     ) -> Self {
-        self.mode_pill = Some((pill, Rc::new(on_click)));
+        self.mode_pill = Some((pill, PillClick::then(on_click)));
         self
     }
     pub fn side_chips(mut self, chips: Vec<(SideChip, RingHandler)>) -> Self {

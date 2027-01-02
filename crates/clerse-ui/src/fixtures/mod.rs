@@ -276,16 +276,17 @@ pub fn mention_files() -> Vec<String> {
     .into()
 }
 
-pub fn btw_rows() -> Vec<crate::btw::HistoryRow> {
-    let row = |id, question: &str, answer: &str, age: &str, has_branch| crate::btw::HistoryRow {
-        id,
-        question: question.into(),
-        answer: answer.into(),
-        failed: false,
-        age: age.into(),
-        has_branch,
-        done: true,
-    };
+pub fn btw_rows() -> Vec<crate::btw::words::HistoryRow> {
+    let row =
+        |id, question: &str, answer: &str, age: &str, has_branch| crate::btw::words::HistoryRow {
+            id,
+            question: question.into(),
+            answer: answer.into(),
+            failed: false,
+            age: age.into(),
+            has_branch,
+            done: true,
+        };
     vec![
         row(
             3,

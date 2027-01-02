@@ -5,7 +5,7 @@ use crate::canvas::scene::Scene;
 use crate::state::Model;
 
 pub fn model() -> Model {
-    let now = crate::chat::live::unix_ms();
+    let now = crate::state::unix_ms();
     let started = |id: &str, prompt: &str, result: Option<&str>| clerse_protocol::ToolCall {
         id: id.into(),
         name: "Agent".into(),
@@ -163,5 +163,5 @@ pub fn scene(model: &Model) -> Scene {
         zoom_percent: 100,
         ..Default::default()
     };
-    crate::derive::derive(model, &ui, crate::chat::live::unix_ms()).scene
+    crate::derive::derive(model, &ui, crate::state::unix_ms()).scene
 }

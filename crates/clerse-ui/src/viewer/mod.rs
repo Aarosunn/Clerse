@@ -19,7 +19,6 @@ mod rights;
 pub use bodies::Bodies;
 pub use note::{NoteSaves, SAVE_AFTER_MS, apply_note_edits, note_name, note_name_after};
 
-use crate::btw::root_of;
 use crate::canvas::changes::CopyChanges;
 use crate::canvas::scene::{Body, CodeLang, Rect, Want, WinId, WinKind};
 use crate::canvas::section::Drawn;
@@ -27,6 +26,7 @@ use crate::canvas::views_window;
 use crate::derive::{attach_kind, attachment_window, file_name, is_whole_file, kept_in, str_of};
 use crate::state::Model;
 use crate::state::copy_cards::copy_shown_in;
+use crate::state::root_of;
 use crate::terminal_text::shown;
 
 const VIEW_TAG: u64 = 1 << 60;

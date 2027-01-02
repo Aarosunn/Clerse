@@ -2,9 +2,9 @@ use clerse_protocol::{
     AccountId, AttachmentInput, Call, Driver, Node, NodeId, NodeStatus, PermissionMode, ProjectId,
     TurnOptions,
 };
+use clerse_theme::components::PillClick;
 
 use super::{Model, canvas::SentBy, daemon::turn_from};
-use crate::chat::window::PillClick;
 
 #[derive(Debug, Clone)]
 pub(super) struct FirstMessage {
@@ -68,6 +68,8 @@ impl Model {
         Some((asked.content.permission_mode?, reply.account_id))
     }
 
+    /// `PillClick` is made only by a click on a drawn mode pill (`mode_pill.rs` of the theme): no mode
+    /// is taken without it, so nothing else can ask for Bypass (ADR 0023).
     pub fn pick_mode(
         &mut self,
         _by: &PillClick,

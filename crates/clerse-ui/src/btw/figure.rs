@@ -11,7 +11,6 @@ use crate::app::workbench::Workbench;
 use crate::canvas::scene::WinId;
 use crate::chat::live::Live;
 use crate::figures::{Change, has_been};
-use crate::markdown::Block;
 use crate::viewer::view_of_win;
 use clerse_protocol::{Aside, NodeId, NodeStatus};
 
@@ -30,10 +29,6 @@ const NOT_SAVED: (&str, &str) = (
 const OFF: &str = "figures are switched off in Settings";
 const CHAT_GONE: &str = "the chat of this figure is gone";
 pub(super) const EMPTY: &str = "No btw yet on this figure.";
-
-pub(super) fn is_drawing(b: &Block) -> bool {
-    matches!(b, Block::CodeBlock { lang, .. } if ui::is_figure(lang.as_deref()))
-}
 
 fn as_block(source: &str) -> String {
     format!("```ui\n{}\n```", source.trim())

@@ -431,7 +431,7 @@ impl Workbench {
         };
         let mut chats = HashMap::new();
         let mut in_chat = |win: WinId| {
-            let root = || crate::btw::root_of(&l.model, win as NodeId) as WinId;
+            let root = || crate::state::root_of(&l.model, win as NodeId) as WinId;
             *chats.entry(win).or_insert_with(root) == chat
         };
         let mut sent: Vec<_> = (l.model.nodes.iter())

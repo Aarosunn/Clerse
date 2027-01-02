@@ -38,22 +38,6 @@ impl MsgEdit {
     }
 }
 
-impl Live {
-    pub(super) fn editable(&self, node: NodeId, mode: EditMode) -> Option<String> {
-        match mode {
-            EditMode::Ask => self.model.message(node).map(|n| n.content.text.clone()),
-            EditMode::ReplyEdit => self.reply_text(node),
-        }
-    }
-
-    fn reply_text(&self, node: NodeId) -> Option<String> {
-        let n = (self.model.message(node))
-            .filter(|n| n.role == clerse_protocol::Role::Assistant)
-            .filter(|n| n.status != clerse_protocol::NodeStatus::Streaming)?;
-        Some(super::versions::reply_text(n, &self.ui.reply_show_orig))
-    }
-}
-
 impl Workbench {
     fn one_turn_at_a_time(&mut self, win: WinId, after: &str, cx: &mut Context<Self>) -> bool {
         let runs = self.running_reply(win).is_some();
