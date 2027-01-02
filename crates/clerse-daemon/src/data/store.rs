@@ -31,6 +31,7 @@ mod projects;
 mod purge;
 mod reports;
 mod repos;
+mod requests;
 mod runs;
 mod saved_prompts;
 mod schedules;
