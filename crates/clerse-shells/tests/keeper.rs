@@ -1242,6 +1242,22 @@ fn a_shell_that_cannot_start_leaves_nothing() {
 }
 
 #[test]
+fn closing_a_shell_whose_start_fails_says_that_it_is_not_held() {
+    let (data, mut daemon) = started();
+    for number in 1..=20 {
+        let open = daemon.sends(Call::Open(Open {
+            program: "/bin/no-such-shell".into(),
+            ..data.open(number)
+        }));
+        let closed = daemon.closes(&name(number), false);
+        is_error(closed, ErrorCode::NotFound);
+        let refusal = daemon.answer(open).unwrap_err();
+        assert_eq!(refusal.code, ErrorCode::BadRequest);
+    }
+    assert_eq!(daemon.list(), []);
+}
+
+#[test]
 fn a_shell_gets_its_arguments_and_its_size() {
     let (data, mut daemon) = started();
     daemon.opens(data.runs_script(1, "echo $GIVEN; stty size; read line; stty size"));

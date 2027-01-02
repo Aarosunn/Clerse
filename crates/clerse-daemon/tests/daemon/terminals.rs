@@ -7,7 +7,7 @@ use base64::{Engine, prelude::BASE64_STANDARD};
 use clerse_daemon::{Config, start};
 use clerse_protocol::{ErrorCode, Terminal, TerminalOutput, TerminalState};
 use serde_json::{Value, json};
-use stand_in::{EXIT, Keeper, bin, variables};
+use stand_in::{EXIT, Keeper, MOST, bin, variables};
 use std::path::{Path, PathBuf};
 use std::process::Stdio;
 use std::time::Duration;
@@ -642,6 +642,119 @@ async fn a_start_that_fails_says_why_and_leaves_the_card_as_it_was() {
     assert!(why.contains("No room here."), "{why}");
     let lost = window.only().await;
     assert_eq!((lost.state, lost.shell), (TerminalState::Lost, open.shell));
+}
+
+#[tokio::test]
+async fn a_start_works_with_all_places_taken_when_its_own_shell_has_ended() {
+    let stage = Stage::new().await;
+    let mut window = stage.window().await;
+    let old = window.opens().await;
+    for _ in 1..MOST {
+        window.opens().await;
+    }
+    stage.keeper.shell_ends(&old.shell.0, 3);
+    assert_eq!(code(window.try_open(None).await), "busy");
+    let new = window.try_start(old.id).await.unwrap();
+    assert_eq!((new.id, new.state), (old.id, TerminalState::Open));
+    let all = window.list().await;
+    assert!(all.iter().all(|one| one.state == TerminalState::Open));
+    let of_the_cards: Vec<_> = all.into_iter().map(|one| one.shell.0).collect();
+    let (mut held, mut named) = (stage.keeper.names(), of_the_cards);
+    held.sort_unstable();
+    named.sort_unstable();
+    assert_eq!((held.len(), held), (MOST, named));
+}
+
+#[tokio::test]
+async fn the_text_of_an_ended_shell_outlives_a_start_that_fails() {
+    let stage = Stage::new().await;
+    let (mut window, mut other) = (stage.window().await, stage.window().await);
+    let (old, typed) = (window.opens().await, window.opens().await);
+    let mut by_engine = sent(&old.shell.0, b"made-up words");
+    by_engine["answer"] = json!(true);
+    window.client.ask("terminal.write", by_engine).await;
+    stage.keeper.shell_ends(&old.shell.0, 3);
+    let before = window.list().await.remove(0);
+    assert_eq!(before.state, TerminalState::Ended);
+    let hold = stage.keeper.holds_the_next("open");
+    let meanwhile = async {
+        hold.has_the_call().await;
+        stage.keeper.shell_ends(&old.shell.0, 3);
+        stage.keeper.was_typed_in(&typed.shell.0);
+        stage.keeper.shell_ends(&typed.shell.0, 0);
+        let is_heard = |all: &[Terminal]| all.len() == 1;
+        other.until("the daemon has heard of both", is_heard).await;
+        stage.keeper.refuses_to_open();
+        hold.lets_it_go_on().await;
+    };
+    let (started, ()) = tokio::join!(window.try_start(old.id), meanwhile);
+    assert_eq!(code(started), "bad_request");
+    assert_eq!(window.only().await, before);
+    let shown = window.try_read(&old.shell.0, 0).await.unwrap();
+    assert_eq!(text(&shown), "made-up words");
+}
+
+#[tokio::test]
+async fn a_card_closed_while_its_start_runs_stays_closed() {
+    for (fails, says) in [(true, "bad_request"), (false, "not_found")] {
+        let stage = Stage::new().await;
+        let (mut window, mut other) = (stage.window().await, stage.window().await);
+        let old = window.opens().await;
+        stage.keeper.shell_ends(&old.shell.0, 3);
+        let hold = stage.keeper.holds_the_next("open");
+        let meanwhile = async {
+            hold.has_the_call().await;
+            assert_eq!(other.try_close(old.id, false).await, Ok(Value::Null));
+            if fails {
+                stage.keeper.refuses_to_open();
+            }
+            hold.lets_it_go_on().await;
+        };
+        let (started, ()) = tokio::join!(window.try_start(old.id), meanwhile);
+        assert_eq!(code(started), says);
+        assert_eq!(window.list().await, [], "the start fails: {fails}");
+        until("no shell is left", || stage.keeper.names().is_empty()).await;
+    }
+}
+
+#[tokio::test]
+async fn a_close_goes_on_with_the_shell_that_a_start_gave_the_card() {
+    let stage = Stage::new().await;
+    let (mut window, mut other) = (stage.window().await, stage.window().await);
+    let old = window.opens().await;
+    stage.keeper.shell_ends(&old.shell.0, 3);
+    let hold = stage.keeper.holds_the_next("close");
+    let meanwhile = async {
+        hold.has_the_call().await;
+        other.try_start(old.id).await.unwrap();
+        hold.lets_it_go_on().await;
+    };
+    let (closed, ()) = tokio::join!(window.try_close(old.id, false), meanwhile);
+    assert_eq!(closed, Ok(Value::Null));
+    assert_eq!(window.list().await, []);
+    assert_eq!(stage.keeper.names(), [""; 0]);
+}
+
+#[tokio::test]
+async fn a_close_leaves_the_shell_a_start_gave_the_card_when_something_runs_in_it() {
+    let stage = Stage::new().await;
+    let (mut window, mut other) = (stage.window().await, stage.window().await);
+    let old = window.opens().await;
+    stage.keeper.shell_ends(&old.shell.0, 3);
+    let hold = stage.keeper.holds_the_next("close");
+    let meanwhile = async {
+        hold.has_the_call().await;
+        let new = other.try_start(old.id).await.unwrap();
+        stage.keeper.is_busy(&new.shell.0);
+        hold.lets_it_go_on().await;
+        new
+    };
+    let (closed, new) = tokio::join!(window.try_close(old.id, false), meanwhile);
+    assert_eq!(code(closed), "busy");
+    let stays = window.only().await;
+    assert!(stays.busy);
+    assert_eq!((stays.id, &stays.shell), (new.id, &new.shell));
+    assert_eq!(stage.keeper.names(), [new.shell.0]);
 }
 
 #[tokio::test]
