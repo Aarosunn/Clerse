@@ -207,47 +207,16 @@ impl Model {
         let Some(coming) = self.updates.coming() else {
             return false;
         };
-        if let Some(copy) = coming.copy.filter(|id| Some(*id) != open) {
-            self.copy_hears(copy, event);
+        if coming.copy.is_some_and(|id| Some(id) != open) {
+            coming.for_copy.push(event.clone());
             return true;
         }
-        if let Event::ChatWiped { project_id, .. } = event
-            && Some(*project_id) == open
-        {
-            coming.wiped = true;
-        }
-        coming.wiped
-    }
-
-    fn copy_hears(&mut self, project: ProjectId, event: &Event) {
-        let Some(nodes) = self.menu_nodes.get_mut(&project) else {
-            return;
+        let wiped = match event {
+            Event::ChatWiped { project_id, .. } => Some(*project_id),
+            _ => None,
         };
-        match event {
-            Event::NodeCreated { node } | Event::NodeUpdated { node }
-                if node.project_id == project && node.content.agent_id.is_none() =>
-            {
-                match nodes.iter_mut().find(|n| n.id == node.id) {
-                    Some(n) => n.clone_from(node),
-                    None => nodes.push(node.clone()),
-                }
-            }
-            Event::NodeDeleted { node_id } => {
-                let mut gone: HashSet<NodeId> =
-                    (crate::derive::attempts_of(nodes, *node_id).into_iter()).collect();
-                while let Some(under) = (nodes.iter()).find(|n| {
-                    !gone.contains(&n.id) && n.parent_id.is_some_and(|p| gone.contains(&p))
-                }) {
-                    gone.insert(under.id);
-                }
-                nodes.retain(|n| !gone.contains(&n.id));
-            }
-            Event::AgentUpdated { agent } => {
-                self.folder_wait(agent);
-                self.running_known(std::slice::from_ref(agent));
-            }
-            _ => {}
-        }
+        coming.wiped |= wiped.is_some() && wiped == open;
+        coming.wiped && (wiped.is_none() || wiped == open)
     }
 
     pub fn with_seen(&self, call: &Call) -> Call {
@@ -274,7 +243,7 @@ impl Model {
             }
         }
         if let Some(id) = coming.copy {
-            calls.extend(self.copy_is_in(id));
+            calls.extend(self.copy_is_in(id, coming.for_copy));
         }
         if coming.common && self.view == View::Menu {
             calls.extend(self.load_others(self.project));
@@ -331,17 +300,45 @@ impl Model {
         calls
     }
 
-    fn copy_is_in(&mut self, project_id: ProjectId) -> Vec<Call> {
+    fn copy_is_in(&mut self, project_id: ProjectId, missed: Vec<Event>) -> Vec<Call> {
         let Some(nodes) = self.menu_nodes.get(&project_id) else {
             return self.reads_copy(project_id);
         };
-        let chats: HashSet<NodeId> = nodes.iter().map(|n| n.id).collect();
-        self.show_theirs(|of| matches!(of, Of::Chat(id, _) if chats.contains(id)));
-        let nodes = self.menu_nodes.remove(&project_id).unwrap_or_default();
+        let mut nodes = self.as_last_heard(nodes);
+        let mut agents = vec![];
+        for event in missed {
+            match event {
+                Event::NodeCreated { node } | Event::NodeUpdated { node }
+                    if node.project_id == project_id && node.content.agent_id.is_none() =>
+                {
+                    match nodes.iter_mut().find(|n| n.id == node.id) {
+                        Some(n) => *n = node,
+                        None => nodes.push(node),
+                    }
+                }
+                Event::NodeDeleted { node_id } => drop_with_all_under(&mut nodes, node_id),
+                Event::AgentUpdated { agent } => agents.push(agent),
+                _ => {}
+            }
+        }
         let order: Vec<Node> = (preorder(&nodes).into_iter())
             .map(|(i, _)| nodes[i].clone())
             .collect();
         let next = self.list_nodes(project_id, order);
+        for agent in &agents {
+            self.folder_wait(agent);
+        }
+        self.running_known(&agents);
         self.answered_all(&Call::NodeList { project_id }, true, next)
     }
+}
+
+fn drop_with_all_under(nodes: &mut Vec<Node>, id: NodeId) {
+    let mut gone: HashSet<NodeId> = crate::derive::attempts_of(nodes, id).into_iter().collect();
+    while let Some(under) = (nodes.iter())
+        .find(|n| !gone.contains(&n.id) && n.parent_id.is_some_and(|p| gone.contains(&p)))
+    {
+        gone.insert(under.id);
+    }
+    nodes.retain(|n| !gone.contains(&n.id));
 }

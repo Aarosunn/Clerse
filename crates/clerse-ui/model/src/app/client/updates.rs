@@ -1,6 +1,7 @@
 use clerse_protocol::{
     AccountUsage, AllowRule, Call, Can, CanvasChats, CatchUp, ChatRepos, Collection, DaemonVersion,
-    FolderAnswered, MachineId, Place, Project, ProjectId, ReadUpTo, Resumed, RunId, Schedule,
+    Event, FolderAnswered, MachineId, Place, Project, ProjectId, ReadUpTo, Resumed, RunId,
+    Schedule,
 };
 use serde::Deserialize;
 use serde_json::Value;
@@ -75,6 +76,7 @@ pub(crate) struct Coming {
     pub(crate) common: bool,
     pub(crate) open: Option<(ProjectId, bool)>,
     pub(crate) copy: Option<ProjectId>,
+    pub(crate) for_copy: Vec<Event>,
     pub(crate) wiped: bool,
     pub(crate) unread: bool,
 }
@@ -342,6 +344,7 @@ impl Updates {
                 .filter(|id| own && self.canvas(*id).is_some())
                 .map(|id| (id, is_missed)),
             copy: asked.filter(|id| copy && is_missed && self.copies.contains_key(id)),
+            for_copy: vec![],
             wiped: false,
             unread: false,
         })
