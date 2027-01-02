@@ -498,7 +498,7 @@ pub struct Model {
     pub(crate) went_on: Vec<(NodeId, Message)>,
     pub questions_wait: Option<bool>,
     pub figures: Option<bool>,
-    pub agent_talk: Option<crate::chat::window::AgentTalk>,
+    pub agent_talk: Option<crate::chat::agents::AgentTalk>,
     agent_settings: menu_live::AgentSettings,
     pub on_timeout: Option<String>,
     pub accounts: Vec<Account>,

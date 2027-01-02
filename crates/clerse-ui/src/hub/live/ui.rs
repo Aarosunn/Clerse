@@ -66,7 +66,7 @@ pub enum Click {
     Timeout(u64),
     QuestionsWait(bool),
     Figures(bool),
-    AgentTalk(crate::chat::window::AgentTalk),
+    AgentTalk(crate::chat::agents::AgentTalk),
     AgentsMay(May, bool),
     LimitField(Limit),
     LimitBack(Limit),

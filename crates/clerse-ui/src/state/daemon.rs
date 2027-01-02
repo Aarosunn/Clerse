@@ -1,6 +1,6 @@
 use super::*;
+use crate::chat::agents::AgentTalk;
 use crate::chat::slash::{CLEAR, CLEAR_BUSY, Work};
-use crate::chat::window::AgentTalk;
 use crate::hub::live::AgentSetting;
 use clerse_protocol::SessionElsewhere;
 use lost::Of;

@@ -676,18 +676,6 @@ impl ui::DiffLines for AskRows {
     }
 }
 
-impl From<crate::canvas::scene::DiffKind> for ui::DiffKind {
-    fn from(kind: crate::canvas::scene::DiffKind) -> Self {
-        use crate::canvas::scene::DiffKind as K;
-        match kind {
-            K::Added => ui::DiffKind::Added,
-            K::Removed => ui::DiffKind::Removed,
-            K::Context => ui::DiffKind::Context,
-            K::Gap => ui::DiffKind::Gap,
-        }
-    }
-}
-
 pub(super) fn decision_key(
     p: &crate::canvas::scene::PermissionCard,
     o: &crate::canvas::scene::PermOption,

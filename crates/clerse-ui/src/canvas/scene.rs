@@ -519,6 +519,19 @@ pub enum DiffKind {
     Gap,
 }
 
+impl From<DiffKind> for clerse_theme::components::DiffKind {
+    fn from(kind: DiffKind) -> Self {
+        use DiffKind as K;
+        use clerse_theme::components as ui;
+        match kind {
+            K::Added => ui::DiffKind::Added,
+            K::Removed => ui::DiffKind::Removed,
+            K::Context => ui::DiffKind::Context,
+            K::Gap => ui::DiffKind::Gap,
+        }
+    }
+}
+
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum RepoChange {
     Added = 0,

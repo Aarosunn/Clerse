@@ -3,7 +3,7 @@
 //! again: the daemon's next list tells whether it was done.
 
 use super::*;
-use crate::chat::window::AgentTalk;
+use crate::chat::agents::AgentTalk;
 use crate::hub::live::AgentSetting;
 use crate::state::copy_cards::copy_shown_in;
 use clerse_protocol::{Author, CollectionId, ItemState};
