@@ -62,7 +62,7 @@ part=zig install_zig & zig=$!
 apt 90 update
 apt 240 install -y --no-install-recommends clang mold pkg-config cmake jq socat sqlite3 rsync zstd \
   libxcb1-dev libxkbcommon-dev libxkbcommon-x11-dev libwayland-dev libvulkan-dev libfontconfig-dev libfreetype-dev libssl-dev \
-  fonts-dejavu-core fonts-noto-cjk fonts-noto-color-emoji fonts-noto-mono bubblewrap mesa-vulkan-drivers
+  fonts-dejavu-core fonts-noto-cjk fonts-noto-color-emoji fonts-noto-mono bubblewrap openssh-server mesa-vulkan-drivers
 run 1 120 sudo sysctl -q kernel.apparmor_restrict_unprivileged_userns=0
 run 3 180 rustup toolchain install "$RUST" --profile minimal --component clippy,rustfmt --no-self-update
 run 1 120 rustup default "$RUST"
