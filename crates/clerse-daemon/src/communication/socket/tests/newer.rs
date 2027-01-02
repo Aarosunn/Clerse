@@ -40,6 +40,21 @@ impl Line {
         serde_json::from_str(&line).unwrap()
     }
 
+    async fn has_read_all(&mut self) {
+        self.say(&json!({"id": 2, "method": "aside.cancel", "params": {"aside_id": 99}}))
+            .await;
+        assert_eq!(self.hears().await["id"], 2);
+    }
+
+    async fn answer_to(&mut self, id: u64) -> Value {
+        loop {
+            let said = self.hears().await;
+            if said["id"] == id {
+                return said;
+            }
+        }
+    }
+
     async fn is_closed(&mut self) {
         let end = async { while let Ok(Some(_)) = self.lines.next_line().await {} };
         tokio::time::timeout(LONG, end).await.expect("it is closed");
@@ -68,8 +83,14 @@ fn kept_from_going_on(app: &Arc<App>, asked: &Value) -> Claim {
     claim
 }
 
-async fn all_is_at_rest() {
-    tokio::time::sleep(Duration::from_millis(1)).await;
+async fn serves_nobody(app: &App) {
+    for _ in 0..10_000 {
+        if app.events.receiver_count() == 0 {
+            return;
+        }
+        tokio::task::yield_now().await;
+    }
+    panic!("the broken line is still served");
 }
 
 fn is_added(app: &App) -> bool {
@@ -85,7 +106,7 @@ async fn a_new_connection_is_answered_after_the_begun_request_of_the_older_one_i
     let mut older = Line::opened(&app).await;
     let gate = kept_from_going_on(&app, &add);
     older.say(&add).await;
-    all_is_at_rest().await;
+    older.has_read_all().await;
     let mut newer = Line::of(&app).await;
     older.is_closed().await;
     let early = tokio::time::timeout(Duration::from_secs(1), newer.lines.next_line()).await;
@@ -106,10 +127,11 @@ async fn what_a_line_had_begun_when_it_broke_is_waited_for_too() {
     let mut older = Line::opened(&app).await;
     let gate = kept_from_going_on(&app, &add);
     older.say(&add).await;
-    let ahead = json!({"id": 2, "method": "aside.cancel", "params": {"aside_id": 99}});
+    older.has_read_all().await;
+    let ahead = json!({"id": 3, "method": "aside.cancel", "params": {"aside_id": 99}});
     older.say(&ahead).await;
     drop(older);
-    all_is_at_rest().await;
+    serves_nobody(&app).await;
     let mut newer = Line::of(&app).await;
     let early = tokio::time::timeout(Duration::from_secs(1), newer.lines.next_line()).await;
     assert!(
@@ -129,7 +151,7 @@ async fn a_begun_request_that_stands_still_holds_up_the_new_connection_for_a_sho
     let mut older = Line::opened(&app).await;
     let gate = kept_from_going_on(&app, &add);
     older.say(&add).await;
-    all_is_at_rest().await;
+    older.has_read_all().await;
     let since = tokio::time::Instant::now();
     let mut newer = Line::of(&app).await;
     assert!(newer.hears().await["result"]["pid"].is_u64());
@@ -146,7 +168,8 @@ async fn a_begun_request_that_stands_still_holds_up_the_new_connection_for_a_sho
     assert_eq!(since.elapsed(), Duration::ZERO, "it held up one only");
     assert!(!is_added(&app));
     drop(gate);
-    all_is_at_rest().await;
+    newest.say(&add).await;
+    assert_eq!(newest.answer_to(ID).await["again"], true);
     assert!(is_added(&app), "it is not cut off");
 }
 
@@ -174,12 +197,7 @@ async fn a_stop_that_was_begun_is_finished_though_a_new_connection_opens() {
     drop(held);
     assert!(newer.hears().await["result"]["pid"].is_u64());
     newer.say(&stop).await;
-    let said = loop {
-        let said = newer.hears().await;
-        if said["id"] == ID {
-            break said;
-        }
-    };
+    let said = newer.answer_to(ID).await;
     assert_eq!((&said["again"], said.get("error")), (&json!(true), None));
     let kept = app.store.get_setting("global", "not_begun").unwrap();
     assert_eq!(kept, None, "what was only read is dropped");
