@@ -12,7 +12,7 @@
 9. No laptop is connected and an agent asks for permission: it is denied after 60 s as today, and the agent goes on. A question waits.
 10. A server's canvas has no terminals until their missing part is built, which is done now, in v0.2.7. Not yet: the phone, one waiting list for all machines, moving a chat; whether chats of laptop and server may share a canvas stays open.
 
-Design of 2027-01-02, approved by the owner that day. The decision is ADR 0052. Built of it: the daemon's half of `numbers` (§3), `once` (§4) and `files` (§6 pictures, §7), and the connection (§1 and, of §2, `machine`, `client`, `now`), by the setting `CLERSE_MACHINE` only (`DEVELOPING.md`), and the store of the copy here (§5, `state/copy.rs` in `clerse-model`), which nothing uses yet. **[C]** marks a choice by Claude; the owner decided: `ssh` carries it, Tailscale at most as a network below (Clerse neither needs nor installs it), Clerse installs and updates its daemon there, small now on a base that stays.
+Design of 2027-01-02, approved by the owner that day. The decision is ADR 0052. Built of it: the daemon's half of `numbers` (§3), `once` (§4) and `files` (§6 pictures, §7), and the connection (§1 and, of §2, `machine`, `client`, `now`), by the setting `CLERSE_MACHINE` only (`DEVELOPING.md`), the store of the copy here (§5, `state/copy.rs` in `clerse-model`), which nothing uses yet, and installing and updating (§8), but for the click that the same release in another build needs. **[C]** marks a choice by Claude; the owner decided: `ssh` carries it, Tailscale at most as a network below (Clerse neither needs nor installs it), Clerse installs and updates its daemon there, small now on a base that stays.
 
 Where code of today is named, paths are short: `app/`, `state/`, `viewer/`, `chat/` and `hub/` lie in `crates/clerse-ui/src` and `crates/clerse-ui/model/src`, `communication/`, `execution/`, `features/`, `data/`, `lib.rs`, `lock.rs`, `program.rs` and `main.rs` in `crates/clerse-daemon/src`, `key.rs`, `paths.rs`, `events.rs`, `messages.rs` and `records.rs` in `crates/clerse-protocol/src`.
 
@@ -79,7 +79,7 @@ Words: **far** is the other machine, **here** the one with the window. A **place
 | `no_key`, `no_answer`, a first line that is none | `needs_you` | the bridge's `why` | no |
 | no bridge line after 30 s **[C]** | `needs_you` | "ssh waits for something, maybe a touch of your security key." The app ends it after 60 s | no |
 
-Where the table says `ssh <name>`, the sentence has the name that `ssh` gets. Until §8 is built the app starts no far daemon: after `no_daemon` the user reads "Clerse does not run on <name>." (`needs_you`), and after an older or newer daemon that one of the two must be updated. Until §5 is built `offline` too waits for a click, after one new try at once.
+Where the table says `ssh <name>`, the sentence has the name that `ssh` gets. Until §5 is built `offline` too waits for a click, after one new try at once.
 
 `needs_you` and `no_clerse` are tried again on a click only. A far daemon that is `locked`, newer or older: §8.
 
@@ -357,9 +357,9 @@ Today the daemon lists names (`project.files`, `features/files.rs`) and opens no
 
 The data lies where it always does: `data_dir()` as a login shell of that user sees it. A Clerse from a package on that machine is not touched.
 
-**Look first** (`ssh`, a fixed `sh` script, nothing written): system, processor, `getconf GNU_LIBC_VERSION`, free room, `current`, and whether `sha256sum` is there. For now only x86-64 Linux with glibc, as the app's own package **[C]**; the smallest glibc is written into the app when it is packaged, from `dev/packaging/needs.sh`. Each refusal is said before anything is copied: "Clerse needs glibc 2.35, <name> has 2.31."
+**Look first** (`ssh`, a fixed `sh` script, nothing written): system, processor, `getconf GNU_LIBC_VERSION`, free room, `current`, and whether `sha256sum` is there. For now only x86-64 Linux with glibc, as the app's own package **[C]**; the smallest glibc is what the programs beside the app need: the app reads it from them, and finds the same as `dev/packaging/needs.sh` (a test compares them) **[C]**. Each refusal is said before anything is copied: "Clerse needs glibc 2.35, <name> has 2.31."
 
-**Ask once**, before the first install on a machine: what is copied, how large, where, that a program then runs there in the background, and how to remove it.
+**Ask once**, before the first install on a machine: what is copied, how large, where, that a program then runs there in the background, and how to remove it. The app that was started alone, without `clerse-daemon` beside it, says so in place of the question.
 
 **Copy.** Each file over an `ssh` of its own, with the options of §1, into `<build>.part-<random>/`, then its SHA-256 is made there and compared here with that of the file the app was installed with. Equal: the folder is renamed to `<build>`. Else the part is removed. A cut or a full disk leaves only a part; parts older than a day are removed by the next install. Nothing copied runs before its sum was compared. The sum guards against a broken copy; the trust lies in `ssh` and in the app's own package.
 
@@ -369,7 +369,7 @@ The data lies where it always does: `data_dir()` as a login shell of that user s
 
 Through the login shell, because a command over `ssh` does not read the profile: so the installer, and the daemon it starts, have the user's `PATH`, find the CLIs, and see the right data folder (tried with bash). What the shell prints before the first line is skipped as in §1. If no line comes, as from a shell that does not take `-l -c`, the same runs once without the login shell.
 
-It writes lines `{"clerse_install":1,"is":…,"why"?,"work"?,"release"?}`. `is`: `doing` (not final; `why` is a text to show), `done`, `busy` (`work`: the counts of `daemon.version`), `newer`, `failed` (`why`); else `unknown`, to be taken as `failed`. `release`: of the daemon that runs now.
+It writes lines `{"clerse_install":1,"is":…,"why"?,"work"?,"release"?}`. `is`: `doing` (not final; `why` is a text to show), `done`, `busy` (`work`: the counts of `daemon.version`), `newer`, `failed` (`why`); else `unknown`, to be taken as `failed`. `release`: of the daemon that runs now. A step that takes long says its line again every 10 s **[C]**; the app gives up after 120 s without a line, and after 30 minutes in all. `install --force` is "Restart now" **[C]**.
 
 1. It takes the lock `~/.local/lib/clerse/install.lock`; two laptops go one after the other. Under it, it makes the link `data`.
 2. The running daemon, else `current`, has a higher `protocol` or release: `newer`, nothing is done (ADR 0027: never back). If it is itself what `current` names: `done` when the daemon runs, else it goes on at 5 and only starts it.

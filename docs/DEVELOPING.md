@@ -33,7 +33,7 @@ echo '{"version":1,"machines":[{"name":"Server","ssh":"myserver"}]}' > ~/.local/
 CLERSE_MACHINE=Server .target/debug/clerse
 ```
 
-`ssh` is the name you give to `ssh`, and your own settings, login agent and known hosts hold. Over there `~/.local/lib/clerse/current/clerse-daemon` must lie and a daemon must run already: the app neither installs nor starts one. The whole design: [REMOTE.md](spec/REMOTE.md). The tests use a machine of their own (`crates/clerse-far`).
+`ssh` is the name you give to `ssh`, and your own settings, login agent and known hosts hold. Over there nothing has to be: the app asks once, then copies the `clerse-daemon` (and `clerse-shells`) that lie beside it to `~/.local/lib/clerse` and starts it, so build both first. Later it starts and updates it without asking. To take it away: end `clerse-daemon` there and delete that folder. The whole design: [REMOTE.md](spec/REMOTE.md). The tests use a machine of their own (`crates/clerse-far`).
 
 ## Checks
 
@@ -223,6 +223,7 @@ line.cut_at_random(Way::Back, 0..50_000);     // or cut_after(way, bytes)
 
 - **The machine** is an `sshd` in `bwrap`, on a free port of 127.0.0.1, with keys of its own and the user `far`. Its home is in memory. Of this computer it has `/usr` and the network, no other file and no process, so a path of one side means nothing on the other. It ends with the value, or with the test's process: `src/init.sh` is process 1 there and waits for its input to close, and with process 1 the kernel ends all others.
 - **Its daemon** replays `dev/fixtures/claude/<name>.ndjson` and listens on `SOCKET`, the key beside it, both paths of the far machine. Its log is `/tmp/daemon.log` there. The first test that asks builds the daemon, in a folder `clerse-far/` of its own in cargo's target folder, so that no program another test runs is replaced. That took three minutes and 900 MB in January 2027; later only what changed is built.
+- **A machine without Clerse**, for what installs it: `Machine::without_daemon("allow").start()`. Before `start`, `.stand_in("/usr/bin/uname", script)` puts a script in the place of a program there, and `.room(bytes)` gives it a home that is really full after so many bytes. `clerse_far::daemon()` is the program to install.
 - **`machine.ssh(..)`** reads neither `~/.ssh` nor an agent nor the system's settings. Add options first, then the command.
 - **The line** is a proxy without root. What is set holds for open connections too; the bandwidth is that of each connection and each way. What was swallowed arrives after `carry_on()`, as TCP would send it again. `cut_after` counts over all connections; the receiver gets exactly that many bytes and then the end, also while it still sends; everything else is shut at once. A cut closes with a reset, because a sender that waits for room would learn of a normal close only seconds later. A connection the line has not accepted yet is not cut.
 - **Random cuts** are numbers of bytes, so they come again when the same is sent. Each is printed with its seed: run the test again with `CLERSE_FAR_SEED=<seed>`, or begin with `Line::seeded`.
