@@ -307,6 +307,38 @@ fn a_chat_whose_account_has_no_list_yet_has_its_own_model_ticked() {
     assert_eq!(rows.model, Some(last));
 }
 
+fn before_the_cli_names_them() -> Vec<clerse_protocol::Account> {
+    let mut list = accounts();
+    for m in &mut list[0].models {
+        m.name = m.name.split(' ').next().unwrap().into();
+    }
+    list
+}
+
+fn open_before_the_names(levels: bool) -> Controls {
+    let mut c = Controls::default();
+    c.set_accounts(&before_the_cli_names_them());
+    let own = Own {
+        model: Some("claude-haiku-5-5-20251001".into()),
+        ..Own::first("Haiku 5.5")
+    };
+    let win = 1;
+    c.apply(UiAction::TogglePicker { win, own, levels });
+    c
+}
+
+#[test]
+fn an_open_picker_lights_the_chats_model_when_the_list_arrives() {
+    let mut c = open_before_the_names(false);
+    c.apply(UiAction::Point(Acct(1)));
+    c.set_accounts(&accounts());
+    let view = c.picker().unwrap();
+    assert_eq!((view.rows.account, view.rows.model), (Some(0), Some(3)));
+    assert_eq!((view.shown, view.cursor), (0, Mod(3)));
+    key(&mut c, "enter");
+    assert_eq!(c.options(1), picked(1, "haiku", None));
+}
+
 #[test]
 fn no_row_of_an_open_picker_moves_when_the_accounts_change() {
     let mut c = controls();
