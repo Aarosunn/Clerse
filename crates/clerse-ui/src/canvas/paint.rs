@@ -717,12 +717,11 @@ pub fn canvas(world: World, camera: Camera, cx: &App) -> AnyElement {
         .h(px(screen.h))
         .overflow_hidden()
         .child(inner)
-        .children(box_out_of_view.map(|(_, field)| field_without_window(field)))
+        .children(box_out_of_view.map(|(_, field)| field_painted_for_its_keys(field)))
         .into_any_element()
 }
 
-/// gpui gives letters only to a field that is painted.
-pub(crate) fn field_without_window(field: Entity<NoteEditor>) -> gpui::Div {
+pub(crate) fn field_painted_for_its_keys(field: Entity<NoteEditor>) -> gpui::Div {
     let field = div().absolute().right_0().w(u(CHAT_MAX_W)).child(field);
     div().absolute().size_0().overflow_hidden().child(field)
 }

@@ -120,3 +120,31 @@ fn a_chat_out_of_view_is_not_drawn_but_its_box_takes_the_letters(cx: &mut TestAp
     cx.simulate_input("ef");
     assert_eq!(in_the_box(&wb, cx), (Some(1), "abcdef".into()));
 }
+
+#[gpui::test]
+fn a_long_draft_comes_back_into_view_with_its_caret(cx: &mut TestAppContext) {
+    use gpui::EntityInputHandler;
+    let (wb, cx) = five(cx, LARGE);
+    goes_to(cx, 1);
+    let input = wb.read_with(cx, |t, _| t.input.clone());
+    let lines = (1..=30).map(|n| format!("line {n}")).collect::<Vec<_>>();
+    let text = lines.join("\n");
+    for (zoom, caret) in [(0.5, text.len() / 2), (1.6, text.len())] {
+        input.update(cx, |i, _| i.fill_at(text.clone(), caret));
+        look_at(&wb, cx, 1, zoom);
+        wb.update(cx, |t, cx| t.pan_by(-20000., 0., cx));
+        draw(cx);
+        cx.simulate_input("ab");
+        look_at(&wb, cx, 1, zoom);
+        draw(cx);
+        let (caret, field) = input.update_in(cx, |i, w, cx| {
+            let at = i.caret()..i.caret();
+            let caret = i.bounds_for_range(at, Default::default(), w, cx);
+            (caret.expect("drawn"), i.bounds)
+        });
+        assert!(
+            field.top() - px(1.) <= caret.top() && caret.bottom() <= field.bottom() + px(1.),
+            "{zoom}: {caret:?} in {field:?}"
+        );
+    }
+}

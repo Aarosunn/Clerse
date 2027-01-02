@@ -226,6 +226,7 @@ pub(super) fn follow_caret(
         }
     }
     let view = window.current_view();
+    let out_of_sight = window.content_mask().bounds.is_empty();
     editor.update(cx, |e, _| {
         e.view = Some(view);
         e.bounds = match (&e.scroll, e.field.map(|f| f.max_h)) {
@@ -235,7 +236,7 @@ pub(super) fn follow_caret(
             }
             _ => bounds,
         };
-        e.scroll_to_caret = false;
+        e.scroll_to_caret = out_of_sight;
     });
     if moved_scroll {
         // The scroll container read its offset before this paint. A notify inside a draw
