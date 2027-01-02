@@ -5,6 +5,25 @@ use std::fmt;
 
 pub type TerminalId = i64;
 
+const TERMINAL_METHODS: [&str; 8] = [
+    "terminal.list",
+    "terminal.open",
+    "terminal.start",
+    "terminal.rename",
+    "terminal.close",
+    "terminal.read",
+    "terminal.write",
+    "terminal.resize",
+];
+
+pub fn is_like_a_terminals(method: &str) -> bool {
+    method.to_lowercase().contains("terminal")
+}
+
+pub fn terminal_method(name: &str) -> Option<&'static str> {
+    TERMINAL_METHODS.into_iter().find(|known| *known == name)
+}
+
 #[derive(Serialize, Deserialize, Debug, Clone, PartialEq, Eq, Hash)]
 #[serde(transparent)]
 pub struct ShellName(pub String);

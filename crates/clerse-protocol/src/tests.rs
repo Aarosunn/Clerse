@@ -2930,6 +2930,55 @@ fn terminal_bytes_are_never_named() {
 }
 
 #[test]
+fn an_answer_that_could_be_a_terminals_shows_nothing_whatever_its_shape() {
+    const SECRET: &str = "plum-tart";
+    let piece = json!([80, 24, SECRET]);
+    for odd in [
+        json!({"from": 0, "end": 9, "start": SECRET}),
+        json!({"from": 0, "end": 9, "start": SECRET, "pieces": null}),
+        json!({"start": SECRET, "pieces": {"0": piece}}),
+        json!({"pieces": [piece]}),
+        json!({"from": 0, "end": SECRET}),
+        json!({"ended": {"typed": SECRET}}),
+        json!({"data": SECRET}),
+        json!({"shown": {"start": SECRET}}),
+        json!({"all": [{"pieces": [piece]}]}),
+        json!([0, 9, SECRET, [piece]]),
+        json!([[SECRET]]),
+        json!(SECRET),
+    ] {
+        let line = json!({"id": 1, "result": odd}).to_string();
+        let response: Response = serde_json::from_str(&line).unwrap();
+        let message: ServerMsg = serde_json::from_str(&line).unwrap();
+        let said: keeper::Said = serde_json::from_str(&line).unwrap();
+        for shown in [
+            format!("{response:?}"),
+            format!("{response:#?}"),
+            format!("{message:?}"),
+            format!("{said:?}"),
+        ] {
+            assert!(!shown.contains("plum"), "{line} shows {shown}");
+        }
+    }
+}
+
+#[test]
+fn every_terminal_call_has_its_method_in_the_list() {
+    let params = json!({"project_id": 1, "terminal_id": 1, "name": "", "shell": SHELL,
+                        "data": "", "cols": 80, "rows": 24});
+    for end in [
+        "list", "open", "start", "rename", "close", "read", "write", "resize",
+    ] {
+        let method = format!("terminal.{end}");
+        parse(json!({"id": 1, "method": method, "params": params}));
+        assert_eq!(terminal_method(&method), Some(method.as_str()));
+    }
+    for other in ["shell.list", "terminal", "terminal.write ", "plum-tart"] {
+        assert_eq!(terminal_method(other), None);
+    }
+}
+
+#[test]
 fn other_answers_still_show_what_they_hold() {
     let result = Outcome::Result(json!({"text": "kept"}));
     assert_eq!(
