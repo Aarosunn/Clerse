@@ -17,3 +17,4 @@ __pycache__/
 # Local drafts, kept out of the public repo
 /docs/plans/core-architecture.md
 /docs/plans/roadmap-ideas.md
+/docs/plans/hypha.md
