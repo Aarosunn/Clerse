@@ -1,4 +1,4 @@
-use super::super::{Answer, Late, Started, Sub, say_repos, to_value};
+use super::super::{Answer, Late, Started, Sub, its_window, say_repos, to_value};
 use super::in_words;
 use crate::App;
 use crate::errors::{internal, not_found};
@@ -6,7 +6,7 @@ use crate::execution::start::not_hidden;
 use crate::features::folder::{self, Folder};
 use crate::features::{
     accounts, btw, canvas_chats, chat, collections, inbox, mode, remote, repos, saved_prompts,
-    schedules, shells, views,
+    schedules, shells, terminals, views,
 };
 use clerse_protocol::{
     Call, ChatCleared, ChatDescribed, ErrorCode, Node, NodeId, Outcome, Project, ProjectId,
@@ -41,6 +41,23 @@ pub(super) fn respond(
                 }
                 Err(e) => Err(e),
             }
+        }
+        Call::TerminalOpen { .. } | Call::TerminalRename { .. } | Call::TerminalStart { .. } => {
+            let (app_c, window) = (app.clone(), its_window(app, sub));
+            let mut answer = Answer::to(id, late).again(true);
+            let terminal = match request.call {
+                Call::TerminalRename { terminal_id, .. }
+                | Call::TerminalStart { terminal_id, .. } => Some(terminal_id),
+                _ => made.first().copied(),
+            };
+            app.spawn(async move {
+                let now = match terminal {
+                    Some(terminal) => terminals::get(&app_c, &window, terminal).await,
+                    None => Ok(None),
+                };
+                answer.send(move || now.and_then(to_value));
+            });
+            return None;
         }
         call => as_it_is_now(app, call, made, sub),
     };

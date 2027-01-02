@@ -96,6 +96,10 @@ fn answers_late(call: &Call) -> bool {
             | Call::RepoRemove { .. }
             | Call::SessionOpen { .. }
             | Call::ShellStop { .. }
+            | Call::TerminalClose { .. }
+            | Call::TerminalOpen { .. }
+            | Call::TerminalRename { .. }
+            | Call::TerminalStart { .. }
             | Call::TurnCancel { .. }
             | Call::TurnRestore { .. }
     )
@@ -242,7 +246,7 @@ fn carry_out_once(
         Claim::Mine(working) => working.carry_out(app, ask.request, sub, late),
         Claim::Said(said) => said.respond(app, ask.request, sub, late),
         Claim::AtWork(first) => {
-            let (app_c, late, mut sub) = (app.clone(), late.clone(), sub.another());
+            let (app_c, late, mut sub) = (app.clone(), late.clone(), sub.another(app));
             app.spawn(async move {
                 let _ = first.await;
                 let to = late.clone();

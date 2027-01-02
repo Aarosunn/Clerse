@@ -291,8 +291,9 @@ impl Sub {
         }
     }
 
-    fn another(&self) -> Self {
+    fn another(&mut self, app: &App) -> Self {
         Self {
+            terminals: Some(its_window(app, self)),
             owner: self.owner.clone(),
             is_lean: self.is_lean,
             ..Self::default()
