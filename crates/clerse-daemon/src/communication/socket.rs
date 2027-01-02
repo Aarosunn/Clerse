@@ -15,20 +15,21 @@ use crate::features::{
     accounts, actions, agents, canvas_chats, chat, clear, collections, commands, context, copies,
     describe, far, files, inbox, links, mode, pictures, projects, remote, reports, repos,
     saved_prompts, schedules, session_files, session_line, session_open, shells, terminals, usage,
-    wipe,
+    views, wipe,
 };
 use crate::in_time::in_place;
 use crate::{App, EVENTS_KEPT, NO_PROJECT, execution, lock};
 use clerse_protocol::Can;
 use clerse_protocol::{
-    AwayTile, Call, CanvasLayout, ChatRepos, DaemonVersion, ErrorCode, Event, EventMsg, Node,
-    NodeId, Outcome, PROTOCOL, ProjectId, Request, Response, RpcError, SectionLayout, SectionTile,
-    ShellId, TileTree, View, encode, is_like_a_terminals, terminal_method,
+    AwayTile, Call, CanvasLayout, CardKind, ChatRepos, DaemonVersion, ErrorCode, Event, EventMsg,
+    FreeWindow, Node, NodeId, Outcome, PROTOCOL, ProjectId, Request, Response, RpcError,
+    SectionLayout, SectionTile, ShellId, TileTree, View, ViewsStack, ViewsWindow, encode,
+    is_like_a_terminals, terminal_method,
 };
 use jiff::Timestamp;
 use jiff::tz::{Offset, TimeZone};
 use serde_json::{Value, json};
-use std::collections::{HashMap, VecDeque};
+use std::collections::{HashMap, HashSet, VecDeque};
 use std::fs::File;
 use std::io;
 use std::os::unix::fs::FileTypeExt;
@@ -1285,10 +1286,49 @@ fn check_layout(l: &CanvasLayout) -> Result<(), RpcError> {
         }
         check_section(s).map_err(bad_request)?;
     }
-    let cards = |s: &SectionLayout| s.windows.iter().flat_map(|w| w.cards.clone()).collect();
-    let cards: Vec<Vec<_>> = l.sections.iter().map(cards).collect();
-    if !distinct(&cards.concat()) {
+    let in_sections = l.sections.iter().flat_map(|s| &s.windows);
+    let windows = in_sections.chain(l.free.iter().flat_map(|w| &w.tabs));
+    let cards = windows.flat_map(|w| w.cards.iter().copied());
+    let cards = cards.chain(l.free_cards.iter().map(|c| c.card()));
+    let (views, terminals): (Vec<_>, Vec<_>) = cards.partition(|c| c.kind() == CardKind::View);
+    if !distinct(&views) {
         return bad("a View may be in one section");
+    }
+    if !distinct(&terminals) {
+        return bad("a terminal may stand in one place");
+    }
+    check_free(l)
+}
+
+fn check_free(l: &CanvasLayout) -> Result<(), RpcError> {
+    let bad = |m: &str| Err(bad_request(m));
+    if l.free.len() > MAX_TILES {
+        return bad("at most 256 free windows");
+    }
+    if l.free_cards.len() > MAX_CARDS {
+        return bad("at most 4096 free cards");
+    }
+    let windows = l.free.iter().map(|w| w.place);
+    let places = windows.chain(l.free_cards.iter().map(|c| c.place));
+    places.into_iter().try_for_each(views::check_place)?;
+    let ids: Vec<_> = l.free.iter().map(|w| w.id).collect();
+    let tabs: Vec<_> = l.free.iter().flat_map(|w| &w.tabs).collect();
+    let tab_ids: Vec<_> = tabs.iter().map(|w| w.id).collect();
+    if !ids.iter().chain(&tab_ids).all(|id| WINDOW_IDS.contains(id)) {
+        return bad("a free window's id must be 1 to 65535");
+    }
+    if !distinct(&ids) || !distinct(&tab_ids) {
+        return bad("a free window and its tab may be there once");
+    }
+    let shows_one = |w: &FreeWindow| w.tabs.iter().any(|t| t.id == w.shown);
+    if tabs.len() > MAX_TILES || !l.free.iter().all(shows_one) {
+        return bad("a free window shows one of its tabs, at most 256 in all");
+    }
+    for w in tabs {
+        check_window(w).map_err(bad_request)?;
+        if w.kind() == Some(CardKind::View) {
+            return bad("a free window holds only terminals");
+        }
     }
     Ok(())
 }
@@ -1346,21 +1386,33 @@ fn check_section(s: &SectionLayout) -> Result<(), &'static str> {
     let cards: Vec<_> = s.windows.iter().flat_map(|w| &w.cards).collect();
     let tabs: Vec<_> = s.stacks.iter().flat_map(|k| &k.tabs).collect();
     if !distinct(&ids) || !distinct(&cards) || !distinct(&tabs) {
-        return Err("a Views window, a View and a tab may be in a section once");
+        return Err("a window, a card and a tab may be in one section once");
     }
     if tabs.len() > MAX_TILES || !s.stacks.iter().all(|k| k.tabs.contains(&k.shown)) {
         return Err("a stack shows one of its at most 256 tabs");
     }
-    for w in &s.windows {
-        if w.name.chars().count() > MAX_VIEWS_NAME || w.name.chars().any(char::is_control) {
-            return Err("a window's name: at most 80 characters, no control characters");
-        }
-        if w.cards.len() > MAX_CARDS {
-            return Err("at most 4096 Views in a window");
-        }
-        check_tiles(w.tree.as_ref(), &w.away)?;
+    let one_kind = |k: &ViewsStack| {
+        let tabs = s.windows.iter().filter(|w| k.tabs.contains(&w.id));
+        let kinds: HashSet<_> = tabs.filter_map(ViewsWindow::kind).collect();
+        kinds.len() < 2
+    };
+    if !s.stacks.iter().all(one_kind) {
+        return Err("a stack holds Views or terminals, not both");
     }
-    Ok(())
+    s.windows.iter().try_for_each(check_window)
+}
+
+fn check_window(w: &ViewsWindow) -> Result<(), &'static str> {
+    if w.name.chars().count() > MAX_VIEWS_NAME || w.name.chars().any(char::is_control) {
+        return Err("a window's name: at most 80 characters, no control characters");
+    }
+    if w.cards.len() > MAX_CARDS {
+        return Err("at most 4096 cards in a window");
+    }
+    if w.is_mixed() {
+        return Err("a window holds Views or terminals, not both");
+    }
+    check_tiles(w.tree.as_ref(), &w.away)
 }
 
 fn distinct<T: Eq + std::hash::Hash>(all: &[T]) -> bool {
