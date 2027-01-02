@@ -28,6 +28,11 @@ impl ViewsPopup {
     pub(crate) fn is_drawn(&self) -> bool {
         self.open.shown().is_some()
     }
+
+    #[cfg(test)]
+    pub(crate) fn serial(&self) -> Option<usize> {
+        self.open.shown().map(|s| s.serial)
+    }
 }
 
 fn empty_text(branch: bool) -> &'static str {

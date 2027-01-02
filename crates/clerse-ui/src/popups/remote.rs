@@ -36,6 +36,16 @@ impl RemotePopup {
         self.open.drop_now();
         self.code = None;
     }
+
+    #[cfg(test)]
+    pub(crate) fn is_drawn(&self) -> bool {
+        self.open.shown().is_some()
+    }
+
+    #[cfg(test)]
+    pub(crate) fn has_code(&self) -> bool {
+        self.code.is_some()
+    }
 }
 
 impl Workbench {

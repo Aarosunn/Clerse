@@ -634,9 +634,15 @@ fn a_views_list_opened_again_while_closing_stays_drawn(cx: &mut TestAppContext) 
     cx.simulate_keystrokes("a");
     redraw(cx);
     assert!(wb.read_with(cx, |t, _| t.views.stands()));
+    let opened = wb.read_with(cx, |t, _| t.views.serial());
     cx.executor().advance_clock(wipe);
     redraw(cx);
     assert!(wb.read_with(cx, |t, _| t.views.stands() && t.views.is_drawn()));
+    assert_eq!(
+        wb.read_with(cx, |t, _| t.views.serial()),
+        opened,
+        "the same opening, not a third one with a fresh animation"
+    );
 }
 
 #[gpui::test]
