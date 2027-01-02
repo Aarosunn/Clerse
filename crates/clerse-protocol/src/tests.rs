@@ -2654,6 +2654,474 @@ fn the_attachment_limits_are_the_ones_protocol_md_names() {
     );
 }
 
+fn bytes(text: &[u8]) -> TerminalBytes {
+    TerminalBytes(text.to_vec())
+}
+
+const SHELL: &str = "0f1e2d3c4b5a69788796a5b4c3d2e1f0";
+
+fn shell_name() -> ShellName {
+    ShellName(SHELL.into())
+}
+
+#[test]
+fn terminal_calls_round_trip_and_leave_out_what_is_not_set() {
+    let (cols, rows, shell) = (80, 24, shell_name());
+    for (method, params, call) in [
+        (
+            "terminal.list",
+            json!({"project_id": 2}),
+            Call::TerminalList { project_id: 2 },
+        ),
+        (
+            "terminal.open",
+            json!({"project_id": 2, "cols": 80, "rows": 24}),
+            Call::TerminalOpen {
+                project_id: 2,
+                node_id: None,
+                cols,
+                rows,
+            },
+        ),
+        (
+            "terminal.start",
+            json!({"terminal_id": 4, "cols": 80, "rows": 24}),
+            Call::TerminalStart {
+                terminal_id: 4,
+                cols,
+                rows,
+            },
+        ),
+        (
+            "terminal.rename",
+            json!({"terminal_id": 4, "name": "build"}),
+            Call::TerminalRename {
+                terminal_id: 4,
+                name: "build".into(),
+            },
+        ),
+        (
+            "terminal.close",
+            json!({"terminal_id": 4}),
+            Call::TerminalClose {
+                terminal_id: 4,
+                anyway: false,
+            },
+        ),
+        (
+            "terminal.read",
+            json!({"shell": SHELL, "from": 7, "wait": true, "most": 4096, "skip": true}),
+            Call::TerminalRead {
+                shell: shell.clone(),
+                from: 7,
+                wait: true,
+                most: Some(4096),
+                skip: true,
+            },
+        ),
+        (
+            "terminal.write",
+            json!({"shell": SHELL, "data": "bHMN"}),
+            Call::TerminalWrite {
+                shell: shell.clone(),
+                data: bytes(b"ls\r"),
+                answer: false,
+            },
+        ),
+        (
+            "terminal.write",
+            json!({"shell": SHELL, "data": "G1sxOzFS", "answer": true}),
+            Call::TerminalWrite {
+                shell: shell.clone(),
+                data: bytes(b"\x1b[1;1R"),
+                answer: true,
+            },
+        ),
+        (
+            "terminal.resize",
+            json!({"shell": SHELL, "cols": 80, "rows": 24}),
+            Call::TerminalResize { shell, cols, rows },
+        ),
+    ] {
+        let wire = json!({"id": 1, "method": method, "params": params});
+        let request = Request { id: 1, call };
+        assert_eq!(serde_json::to_value(&request).unwrap(), wire);
+        let mut newer = wire;
+        newer["params"]["of_later"] = json!(1);
+        assert_eq!(parse(newer), request);
+    }
+    let least = json!({"id": 1, "method": "terminal.read", "params": {"shell": SHELL}});
+    let from_the_first = Call::TerminalRead {
+        shell: shell_name(),
+        from: 0,
+        wait: false,
+        most: None,
+        skip: false,
+    };
+    assert_eq!(parse(least).call, from_the_first);
+}
+
+#[test]
+fn a_terminal_whose_size_nobody_knows_reads_and_so_does_a_state_of_later() {
+    let lost = json!({"id": 4, "project_id": 2, "folder": "/a", "shell": SHELL, "state": "lost",
+                      "busy": false, "opened_at": 1000});
+    let read: Terminal = serde_json::from_value(lost.clone()).unwrap();
+    assert_eq!((read.cols, read.rows), (None, None));
+    assert_eq!(read.state, TerminalState::Lost);
+    assert_eq!(serde_json::to_value(&read).unwrap(), lost);
+
+    let mut open = lost;
+    for (field, value) in [
+        ("state", json!("open")),
+        ("cols", json!(80)),
+        ("rows", json!(24)),
+        ("name", json!("build")),
+    ] {
+        open[field] = value;
+    }
+    let read: Terminal = serde_json::from_value(open.clone()).unwrap();
+    assert_eq!(serde_json::to_value(&read).unwrap(), open);
+    for (wire, state) in [
+        ("ended", TerminalState::Ended),
+        ("away", TerminalState::Away),
+        ("other_version", TerminalState::OtherVersion),
+        ("frozen", TerminalState::Unknown),
+    ] {
+        open["state"] = json!(wire);
+        let read: Terminal = serde_json::from_value(open.clone()).unwrap();
+        assert_eq!(read.state, state);
+    }
+}
+
+#[test]
+fn a_terminals_output_comes_back_to_the_byte_also_when_it_is_no_text() {
+    let every_byte: Vec<u8> = (0..=255).collect();
+    let output = TerminalOutput {
+        shown: TerminalShown {
+            from: 100,
+            end: 356,
+            start: Some(bytes(b"\x1b[1m")),
+            pieces: vec![TerminalPiece {
+                cols: 80,
+                rows: 24,
+                data: TerminalBytes(every_byte),
+            }],
+            skipped: Some(90),
+            ended: Some(ShellEnded {
+                code: None,
+                signal: Some(9),
+                typed: true,
+            }),
+        },
+        answers: true,
+    };
+    let wire = serde_json::to_value(&output).unwrap();
+    assert_eq!(wire["start"], "G1sxbQ==");
+    assert_eq!(wire["ended"], json!({"signal": 9, "typed": true}));
+    let read: TerminalOutput = serde_json::from_value(wire).unwrap();
+    assert_eq!(read, output);
+
+    let nothing_new = json!({"from": 7, "end": 7, "pieces": [], "answers": false});
+    let read: TerminalOutput = serde_json::from_value(nothing_new.clone()).unwrap();
+    assert_eq!(serde_json::to_value(&read).unwrap(), nothing_new);
+}
+
+#[test]
+fn terminal_bytes_are_never_named() {
+    const SECRET: &str = "plum-tart-4711";
+    let data = bytes(SECRET.as_bytes());
+    let as_numbers = format!("{:?}", SECRET.as_bytes());
+    let as_numbers = as_numbers.trim_matches(['[', ']']).to_owned();
+    let in_base64 = "cGx1bS10YXJ0LTQ3MTE=";
+    let names_nothing = |said: String| {
+        for secret in [SECRET, &as_numbers, in_base64, "4711"] {
+            assert!(!said.contains(secret), "{said}");
+        }
+    };
+    let shown = TerminalShown {
+        from: 0,
+        end: 14,
+        start: Some(data.clone()),
+        pieces: vec![TerminalPiece {
+            cols: 80,
+            rows: 24,
+            data: data.clone(),
+        }],
+        skipped: None,
+        ended: None,
+    };
+    let env = keeper::Env(vec![(data.clone(), data.clone())]);
+    let open = keeper::Open {
+        shell: shell_name(),
+        program: "/bin/sh".into(),
+        args: vec![],
+        folder: "/a".into(),
+        env: env.clone(),
+        cols: 80,
+        rows: 24,
+    };
+    let output = TerminalOutput {
+        shown: shown.clone(),
+        answers: true,
+    };
+    let result = Outcome::Result(serde_json::to_value(&output).unwrap());
+    let response = Response {
+        id: 1,
+        outcome: result,
+    };
+    let (shell, answer) = (shell_name(), false);
+    assert_eq!(format!("{data:?}"), "14 bytes");
+    names_nothing(format!("{output:?} {env:?} {open:?}"));
+    names_nothing(format!("{response:?}"));
+    names_nothing(format!("{:?}", ServerMsg::Response(response.clone())));
+    names_nothing(format!("{:?}", keeper::Said::Response(response)));
+    names_nothing(format!(
+        "{:?}",
+        keeper::Call::Write {
+            shell: shell.clone(),
+            data: data.clone(),
+            answer
+        }
+    ));
+    let write = Call::TerminalWrite {
+        shell,
+        data,
+        answer,
+    };
+    names_nothing(format!("{:?}", Request { id: 1, call: write }));
+
+    for broken in [
+        json!(SECRET),
+        json!(4711),
+        json!([SECRET]),
+        json!({SECRET: 1}),
+    ] {
+        let params = json!({"shell": SHELL, "data": broken});
+        for method in ["terminal.write", "write"] {
+            let wire = json!({"id": 1, "method": method, "params": params}).to_string();
+            let error = match method {
+                "write" => serde_json::from_str::<keeper::Request>(&wire).unwrap_err(),
+                _ => serde_json::from_str::<Request>(&wire).unwrap_err(),
+            };
+            assert!(error.to_string().starts_with("not base64"), "{error}");
+        }
+        let output = json!({"from": 0, "end": 1, "pieces": [], "start": broken});
+        names_nothing(
+            serde_json::from_value::<TerminalOutput>(output)
+                .unwrap_err()
+                .to_string(),
+        );
+        for env in [
+            broken.clone(),
+            json!([broken]),
+            json!([["SE9NRQ==", broken]]),
+            json!([["SE9NRQ==", "L2E=", broken]]),
+        ] {
+            let params = json!({"shell": SHELL, "program": "/bin/sh", "folder": "/a", "env": env,
+                                "cols": 80, "rows": 24});
+            let wire = json!({"id": 1, "method": "open", "params": params}).to_string();
+            let error = serde_json::from_str::<keeper::Request>(&wire).unwrap_err();
+            assert!(
+                error.to_string().starts_with("not pairs of base64"),
+                "{error}"
+            );
+        }
+    }
+}
+
+#[test]
+fn other_answers_still_show_what_they_hold() {
+    let result = Outcome::Result(json!({"text": "kept"}));
+    assert_eq!(
+        format!("{result:?}"),
+        r#"Result(Object {"text": String("kept")})"#
+    );
+    let error = RpcError::new(ErrorCode::Busy, "m");
+    let shown = format!("{:?}", Outcome::Error(error.clone()));
+    assert_eq!(shown, format!("Error({error:?})"));
+}
+
+#[test]
+fn what_the_keeper_is_asked_and_says_round_trips() {
+    use keeper::{Call, Event, HeldShell, Open, Request, Said};
+    let (cols, rows, shell) = (80, 24, shell_name());
+    let pair = |name: &[u8], value: &[u8]| (bytes(name), bytes(value));
+    let size = json!({"shell": SHELL, "cols": 80, "rows": 24});
+    let mut open = size.clone();
+    open["program"] = json!("/bin/zsh");
+    open["folder"] = json!("/a");
+    open["env"] = json!([["SE9NRQ==", "L2E="], ["WA==", "/w=="]]);
+    let opens = |args: &[&str]| {
+        Call::Open(Open {
+            shell: shell_name(),
+            program: "/bin/zsh".into(),
+            args: args.iter().map(|arg| (*arg).to_owned()).collect(),
+            folder: "/a".into(),
+            env: keeper::Env(vec![pair(b"HOME", b"/a"), pair(b"X", b"\xff")]),
+            cols,
+            rows,
+        })
+    };
+    let mut as_login = open.clone();
+    as_login["args"] = json!(["-l"]);
+    for (method, params, call) in [
+        ("open", open, opens(&[])),
+        ("open", as_login, opens(&["-l"])),
+        (
+            "read",
+            json!({"shell": SHELL, "from": 7, "wait": true, "most": 4096, "skip": true}),
+            Call::Read {
+                shell: shell.clone(),
+                from: 7,
+                wait: true,
+                most: Some(4096),
+                skip: true,
+            },
+        ),
+        (
+            "write",
+            json!({"shell": SHELL, "data": "G1sxOzFS", "answer": true}),
+            Call::Write {
+                shell: shell.clone(),
+                data: bytes(b"\x1b[1;1R"),
+                answer: true,
+            },
+        ),
+        ("resize", size, Call::Resize { shell, cols, rows }),
+    ] {
+        let wire = json!({"id": 1, "method": method, "params": params});
+        let request = Request { id: 1, call };
+        assert_eq!(serde_json::to_value(&request).unwrap(), wire);
+        let mut newer = wire;
+        newer["params"]["of_later"] = json!(1);
+        assert_eq!(serde_json::from_value::<Request>(newer).unwrap(), request);
+    }
+
+    let read = |line: Value| serde_json::from_value::<Said>(line).unwrap();
+    let changed = HeldShell {
+        shell: shell_name(),
+        cols,
+        rows,
+        busy: true,
+        ended: None,
+    };
+    let wire =
+        json!({"event": "shell_changed", "shell": SHELL, "cols": 80, "rows": 24, "busy": true});
+    assert_eq!(
+        read(wire.clone()),
+        Said::Event(Event::ShellChanged(changed))
+    );
+    assert_eq!(serde_json::to_value(read(wire.clone())).unwrap(), wire);
+    let of_later = json!({"event": "shell_moved", "shell": SHELL, "to": 3});
+    assert_eq!(read(of_later), Said::Event(Event::Unknown));
+}
+
+#[test]
+fn hello_list_and_close_of_the_keeper_stay_to_the_letter() {
+    use keeper::{Call, HeldShell, Hello, PROTOCOL, Request};
+    let close = |anyway| Call::Close {
+        shell: shell_name(),
+        anyway,
+    };
+    let hello = Hello {
+        protocol: 1,
+        release: "0.2.7".into(),
+    };
+    assert_eq!(PROTOCOL, hello.protocol);
+    let held = |ended| HeldShell {
+        shell: shell_name(),
+        cols: 80,
+        rows: 24,
+        busy: false,
+        ended,
+    };
+    let ended = |code, signal, typed| {
+        Some(ShellEnded {
+            code,
+            signal,
+            typed,
+        })
+    };
+    let all = [
+        held(None),
+        held(ended(Some(1), None, false)),
+        held(ended(None, Some(9), true)),
+        held(ended(None, None, true)),
+    ];
+    let (busy, gone) = (ErrorCode::Busy, ErrorCode::NotFound);
+    let (away, no) = (ErrorCode::NotAllowed, |code| RpcError::new(code, "…"));
+    let result = |value: Value| Outcome::Result(value);
+    let doc = include_str!("../../../docs/spec/PROTOCOL.md");
+    let documented = |line: &str| assert!(doc.contains(line), "PROTOCOL.md lacks {line}");
+
+    for (line, call) in [
+        (r#"{"id":1,"method":"hello","params":{}}"#, Call::Hello {}),
+        (r#"{"id":2,"method":"list","params":{}}"#, Call::List {}),
+        (
+            r#"{"id":3,"method":"close","params":{"shell":"0f1e2d3c4b5a69788796a5b4c3d2e1f0"}}"#,
+            close(false),
+        ),
+        (
+            r#"{"id":3,"method":"close","params":{"shell":"0f1e2d3c4b5a69788796a5b4c3d2e1f0","anyway":true}}"#,
+            close(true),
+        ),
+    ] {
+        let id = serde_json::from_str::<Value>(line).unwrap()["id"].as_u64();
+        let request = Request {
+            id: id.unwrap(),
+            call,
+        };
+        assert_eq!(encode(&request).trim_end(), line);
+        assert_eq!(serde_json::from_str::<Request>(line).unwrap(), request);
+        documented(line);
+    }
+    for (line, id, outcome) in [
+        (
+            r#"{"id":1,"result":{"protocol":1,"release":"0.2.7"}}"#,
+            1,
+            result(json!({"protocol": hello.protocol, "release": hello.release})),
+        ),
+        (r#"{"id":3,"result":null}"#, 3, result(Value::Null)),
+        (
+            r#"{"id":1,"error":{"code":"not_allowed","message":"…"}}"#,
+            1,
+            Outcome::Error(no(away)),
+        ),
+        (
+            r#"{"id":3,"error":{"code":"busy","message":"…"}}"#,
+            3,
+            Outcome::Error(no(busy)),
+        ),
+        (
+            r#"{"id":3,"error":{"code":"not_found","message":"…"}}"#,
+            3,
+            Outcome::Error(no(gone)),
+        ),
+    ] {
+        let response = Response { id, outcome };
+        assert_eq!(encode(&response).trim_end(), line);
+        assert_eq!(serde_json::from_str::<Response>(line).unwrap(), response);
+        documented(line);
+    }
+    assert_eq!(
+        serde_json::to_string(&hello).unwrap(),
+        r#"{"protocol":1,"release":"0.2.7"}"#
+    );
+    for (line, shell) in [
+        r#"{"shell":"0f1e2d3c4b5a69788796a5b4c3d2e1f0","cols":80,"rows":24,"busy":false}"#,
+        r#"{"shell":"0f1e2d3c4b5a69788796a5b4c3d2e1f0","cols":80,"rows":24,"busy":false,"ended":{"code":1,"typed":false}}"#,
+        r#"{"shell":"0f1e2d3c4b5a69788796a5b4c3d2e1f0","cols":80,"rows":24,"busy":false,"ended":{"signal":9,"typed":true}}"#,
+        r#"{"shell":"0f1e2d3c4b5a69788796a5b4c3d2e1f0","cols":80,"rows":24,"busy":false,"ended":{"typed":true}}"#,
+    ]
+    .into_iter()
+    .zip(all)
+    {
+        assert_eq!(serde_json::to_string(&shell).unwrap(), line);
+        assert_eq!(serde_json::from_str::<HeldShell>(line).unwrap(), shell);
+        documented(line);
+    }
+}
+
 #[test]
 fn what_protocol_md_calls_unbuilt_does_not_exist() {
     let doc = include_str!("../../../docs/spec/PROTOCOL.md");

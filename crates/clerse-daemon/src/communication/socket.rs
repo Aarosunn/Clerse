@@ -410,6 +410,14 @@ fn changes_no_answer(call: &Call) -> bool {
         | Call::SessionOpen { .. }
         | Call::ShellStop { .. }
         | Call::ShellTell { .. }
+        | Call::TerminalList { .. }
+        | Call::TerminalOpen { .. }
+        | Call::TerminalStart { .. }
+        | Call::TerminalRename { .. }
+        | Call::TerminalClose { .. }
+        | Call::TerminalRead { .. }
+        | Call::TerminalWrite { .. }
+        | Call::TerminalResize { .. }
         | Call::DaemonStop { .. } => false,
     }
 }
@@ -1842,6 +1850,14 @@ fn dispatch(app: &Arc<App>, id: u64, call: Call, sub: &mut Sub) -> Result<Value,
             sub.started.push(Started::Telling(shell_id));
             to_value(shell)
         }
+        Call::TerminalList { .. }
+        | Call::TerminalOpen { .. }
+        | Call::TerminalStart { .. }
+        | Call::TerminalRename { .. }
+        | Call::TerminalClose { .. }
+        | Call::TerminalRead { .. }
+        | Call::TerminalWrite { .. }
+        | Call::TerminalResize { .. } => Err(internal("not built")),
         Call::NodeList { .. }
         | Call::ChatDescribe { .. }
         | Call::ProjectFiles { .. }

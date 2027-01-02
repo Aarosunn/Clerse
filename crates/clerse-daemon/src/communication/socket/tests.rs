@@ -386,6 +386,54 @@ fn asks(app: &Arc<App>, asks: &mut permissions::Asks, project: ProjectId, reply:
     app.perms.pending()[0].request_id.clone()
 }
 
+fn terminal_calls() -> [(&'static str, Value); 8] {
+    let (size, shell) = (json!({"cols": 80, "rows": 24}), "0f1e");
+    let sized = |field: &str, value: Value| {
+        let mut params = size.clone();
+        params[field] = value;
+        params
+    };
+    [
+        ("terminal.list", json!({"project_id": 1})),
+        ("terminal.open", sized("project_id", json!(1))),
+        ("terminal.start", sized("terminal_id", json!(1))),
+        (
+            "terminal.rename",
+            json!({"terminal_id": 1, "name": "build"}),
+        ),
+        ("terminal.close", json!({"terminal_id": 1})),
+        ("terminal.read", json!({"shell": shell, "wait": true})),
+        ("terminal.write", json!({"shell": shell, "data": "bHMN"})),
+        ("terminal.resize", sized("shell", json!(shell))),
+    ]
+}
+
+#[tokio::test]
+async fn each_terminal_call_is_refused_with_the_same_words() {
+    let dir = tempfile::tempdir().unwrap();
+    let store = crate::data::store::Store::open(&dir.path().join("clerse.db")).unwrap();
+    let app = App::for_test(store);
+    let mut client = Client::of(&app).await;
+    for (method, params) in terminal_calls() {
+        client.ask(1, method, params).await;
+        let line = tokio::time::timeout(LONG, client.lines.next_line()).await;
+        let line = line.expect("in time").unwrap().expect("it is served");
+        let said: Value = serde_json::from_str(&line).unwrap();
+        let no = json!({"code": "bad_request", "message": "This daemon cannot do that yet."});
+        assert_eq!(said, json!({"id": 1, "error": no}), "{method}");
+    }
+}
+
+#[test]
+fn of_the_terminal_calls_only_the_reads_let_an_answer_go_ahead() {
+    for (method, params) in terminal_calls() {
+        let request = json!({"id": 1, "method": method, "params": params});
+        let request: Request = serde_json::from_value(request).unwrap();
+        let reads = ["terminal.list", "terminal.read"].contains(&method);
+        assert_eq!(changes_no_answer(&request.call), reads, "{method}");
+    }
+}
+
 #[tokio::test(flavor = "multi_thread", worker_threads = 2)]
 async fn a_stop_and_an_answer_get_through_while_other_calls_are_slow() {
     let dir = tempfile::tempdir().unwrap();

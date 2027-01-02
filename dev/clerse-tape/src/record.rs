@@ -240,6 +240,51 @@ mod tests {
     }
 
     #[test]
+    fn a_terminals_bytes_are_not_on_the_tape() {
+        let path =
+            std::env::temp_dir().join(format!("clerse-tape-term-{}.ndjson", std::process::id()));
+        let log = Mutex::new(Log {
+            file: File::create(&path).unwrap(),
+            start: None,
+        });
+        let (plain, secret) = ("plum-tart", "cGx1bS10YXJ0");
+        let write = json!({"id": 1, "method": "terminal.write",
+                           "params": {"shell": "0f1e", "data": secret}});
+        let plainly = json!({"id": 2, "method": "terminal.write",
+                             "params": {"shell": "0f1e", "data": [plain]}});
+        let piece = json!({"cols": 80, "rows": 24, "data": secret});
+        let read = json!({"id": 3, "result": {"from": 5, "end": 14, "start": secret,
+                          "pieces": [piece, piece], "answers": true}});
+        let image = json!({"kind": "image", "name": "a.png", "data": "a2VwdA=="});
+        let send = json!({"id": 4, "method": "turn.send",
+                          "params": {"node_id": 1, "prompt": "", "attachments": [image]}});
+        let other = json!({"id": 5, "result": {"start": "stays", "data": "too"}});
+        let pass = |lines: &[&Value], dir| {
+            let sent: String = lines.iter().map(|line| format!("{line}\n")).collect();
+            let (mut says, from) = UnixStream::pair().unwrap();
+            let (to, hears) = UnixStream::pair().unwrap();
+            says.write_all(sent.as_bytes()).unwrap();
+            drop(says);
+            pump(from, to, dir, None, &log).unwrap();
+            assert_eq!(io::read_to_string(hears).unwrap(), sent);
+        };
+        pass(&[&write, &plainly, &send], Dir::ClientToDaemon);
+        pass(&[&read, &other], Dir::DaemonToClient);
+        let tape = std::fs::read_to_string(&path).unwrap();
+        std::fs::remove_file(&path).unwrap();
+        assert!(!tape.contains(secret) && !tape.contains(plain), "{tape}");
+
+        let tape = crate::Tape::parse(&tape).unwrap();
+        let on_tape: Vec<_> = tape.entries.into_iter().map(|entry| entry.msg).collect();
+        assert_eq!(on_tape[2..], [send, on_tape[3].clone(), other]);
+        serde_json::from_value::<clerse_protocol::Request>(on_tape[0].clone()).unwrap();
+        let result = on_tape[3]["result"].clone();
+        let read: clerse_protocol::TerminalOutput = serde_json::from_value(result).unwrap();
+        assert_eq!((read.shown.from, read.shown.end), (5, 14));
+        assert_eq!(read.shown.pieces.len(), 2);
+    }
+
+    #[test]
     fn a_tape_that_cannot_be_written_ends_the_recording_with_why() {
         let path =
             std::env::temp_dir().join(format!("clerse-tape-ro-{}.ndjson", std::process::id()));

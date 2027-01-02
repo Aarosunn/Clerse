@@ -6,6 +6,7 @@ use crate::records::{
     PermissionMode, ProjectId, RulesGo, SavedPromptId, ScheduleId, ShellId, TurnOptions, ViewId,
     ViewItem, ViewPlace, ViewState, When, WipeId,
 };
+use crate::records::{ShellName, TerminalBytes, TerminalId};
 use serde::{Deserialize, Serialize};
 use serde_json::Value;
 use std::collections::BTreeMap;
@@ -498,6 +499,60 @@ pub enum Call {
     /// running one.
     #[serde(rename = "shell.tell")]
     ShellTell { shell_id: ShellId },
+
+    #[serde(rename = "terminal.list")]
+    TerminalList { project_id: ProjectId },
+    #[serde(rename = "terminal.open")]
+    TerminalOpen {
+        project_id: ProjectId,
+        #[serde(default, skip_serializing_if = "Option::is_none")]
+        node_id: Option<NodeId>,
+        cols: u16,
+        rows: u16,
+    },
+    #[serde(rename = "terminal.start")]
+    TerminalStart {
+        terminal_id: TerminalId,
+        cols: u16,
+        rows: u16,
+    },
+    #[serde(rename = "terminal.rename")]
+    TerminalRename {
+        terminal_id: TerminalId,
+        name: String,
+    },
+    #[serde(rename = "terminal.close")]
+    TerminalClose {
+        terminal_id: TerminalId,
+        #[serde(default, skip_serializing_if = "std::ops::Not::not")]
+        anyway: bool,
+    },
+    #[serde(rename = "terminal.read")]
+    TerminalRead {
+        shell: ShellName,
+        #[serde(default)]
+        from: u64,
+        #[serde(default, skip_serializing_if = "std::ops::Not::not")]
+        wait: bool,
+        #[serde(default, skip_serializing_if = "Option::is_none")]
+        most: Option<u32>,
+        #[serde(default, skip_serializing_if = "std::ops::Not::not")]
+        skip: bool,
+    },
+    #[serde(rename = "terminal.write")]
+    TerminalWrite {
+        shell: ShellName,
+        data: TerminalBytes,
+        #[serde(default, skip_serializing_if = "std::ops::Not::not")]
+        answer: bool,
+    },
+    #[serde(rename = "terminal.resize")]
+    TerminalResize {
+        shell: ShellName,
+        cols: u16,
+        rows: u16,
+    },
+
     /// → [`ChatDescribed`], stored on the chat's root as the agent's (ADR 0014).
     #[serde(rename = "chat.describe")]
     ChatDescribe { node_id: NodeId },
