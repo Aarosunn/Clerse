@@ -10,7 +10,7 @@ use futures::{SinkExt, StreamExt};
 use gpui::{App, ClipboardItem, Context, KeyDownEvent, Window};
 
 use super::attach::{self, DropSays, NotAttached, Refusal, TerminalText};
-use super::live::{Live, unix_ms};
+use super::live::Live;
 use super::mode::{Modes, Runs};
 use super::queue::Message;
 use super::refused::RefusedDrop;
@@ -296,8 +296,9 @@ impl Workbench {
         let others = l
             .model
             .other_chats(typed_in.as_ref().map_or(&[], |all| &all[..]));
+        let now = l.model.unix_ms();
         let was_lit = self.slash.lit_chat().is_some();
-        self.slash.know_others(others, unix_ms());
+        self.slash.know_others(others, now);
         let lit_is_gone = was_lit && self.slash.lit_chat().is_none();
         if lit_is_gone && let Some(win) = self.composer_win {
             self.wipe_picked.insert(win);
@@ -409,8 +410,9 @@ impl Workbench {
         if let Some((q, answer)) = self.live_mut().and_then(|l| l.model.take_files_answer()) {
             self.slash.offer_files(&q, answer);
         }
-        if let Some(list) = self.live_mut().and_then(|l| l.model.take_sessions()) {
-            self.slash.offer_sessions(list, unix_ms());
+        let sessions = |l: &mut Live| Some((l.model.take_sessions()?, l.model.unix_ms()));
+        if let Some((list, now)) = self.live_mut().and_then(sessions) {
+            self.slash.offer_sessions(list, now);
         }
         if self.slash.lists_chats() {
             self.slash_knows_chats();

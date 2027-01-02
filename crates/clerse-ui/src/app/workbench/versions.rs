@@ -336,7 +336,7 @@ impl Workbench {
         }
         let mut ui = l.ui.clone();
         ui.dock_pick.insert(d.on, head);
-        let flipped = derive(&l.model, &ui, unix_ms()).scene;
+        let flipped = derive(&l.model, &ui, l.model.unix_ms()).scene;
         match flipped
             .windows
             .iter()
