@@ -860,3 +860,18 @@ Before, every new process copied the session. So the terminal listed old copies,
 - Limits: until a laptop connects, its copy has what was wiped elsewhere. After a restart of the server nothing runs there, scheduled messages included, until somebody connects. Linux on x86-64 for now.
 - Open, for the owner: whether chats of two machines may stand on one canvas.
 - Rejected: a port of our own with pairing tokens (study 111): a second door and encryption to keep right, where `ssh` is there and trusted. `ssh -L` to the socket: a socket here for every program of the user, and a right that servers switch off. Keeping the last events and sending them again: too many, and words that a /wipe must hunt. Syncing databases: two truths. The copy in SQLite: erased words stay in its pages.
+
+## ADR 0053: A sprig is an extension, and the core never names one
+2027-01-02 · accepted (owner's job; what the owner did not decide is marked **[C]** in the page). Replaces the line "Plugin host" in SPEC §9; changes no decision of SPEC §4. The whole design: `SPRIGS.md`. Not built.
+
+**Why.** Formulas are spread over the message box, the chat, the side questions, the titles, the protocol and a saved field. Not everyone needs them. The next such feature would be woven in the same way, and each makes the core harder to read and to trust.
+
+- **Core** is what others build on, what must be trusted, or what almost everyone needs on day one. The rest can be a sprig; only LaTeX is decided.
+- **A sprig depends on the core, never the other way.** It does what a point offers. It never approves a permission, reads a login or changes core.
+- **Two halves:** one runs on the machine of the chat, in the daemon, one in the app. They meet only over the socket.
+- **The points come from LaTeX,** seven of them, found in today's code. No point is made for a sprig that does not exist.
+- **Bundled sprigs are our own code, built in.** So the rules hold by what the points offer and by review, not by a wall.
+- **Saved data stays:** `formula` in a side question and in `aside.ask` keep their names until the owner says otherwise.
+- Actions, events, panels, agent tools and storage of its own are a direction only.
+- Open, for the owner: sprigs of other people, and new UI from them. The page lists what that would need.
+- Rejected for now: a sandbox, an installer and a library of sprigs. They serve only sprigs of other people.
