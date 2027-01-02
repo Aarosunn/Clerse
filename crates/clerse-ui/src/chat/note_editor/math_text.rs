@@ -5,7 +5,7 @@ pub(super) struct MathText(pub(super) Entity<NoteEditor>);
 
 pub(super) enum Drawn {
     Hint(Vec<gpui::WrappedLine>),
-    Page(Rc<ui::FormulaPage>),
+    Box(Pixels),
 }
 
 fn drawn(
@@ -20,7 +20,7 @@ fn drawn(
         let ink = color(hint_color(e.field));
         match &mut e.math {
             Some(field) if !field.text().is_empty() => {
-                Drawn::Page(field.page(look.clone(), width, window, cx))
+                Drawn::Box(field.height(look, width, window, cx))
             }
             _ => Drawn::Hint(shape(&hint, &Shaping::of(look), ink, Some(width), window)),
         }
@@ -30,7 +30,7 @@ fn drawn(
 impl Drawn {
     fn height(&self, look: &ui::TextLook) -> Pixels {
         match self {
-            Drawn::Page(page) => page.height(),
+            Drawn::Box(height) => *height,
             Drawn::Hint(lines) => {
                 let rows = lines.iter().map(|l| l.wrap_boundaries().len() + 1);
                 look.line * rows.sum::<usize>().max(1)
@@ -81,7 +81,7 @@ impl Element for MathText {
         let all = drawn(&self.0, look, bounds.size.width, window, cx);
         self.0.update(cx, |e, _| {
             if let Some(field) = &mut e.math {
-                field.origin = bounds.origin;
+                field.place(bounds.origin);
             }
         });
         all
@@ -111,10 +111,13 @@ impl Element for MathText {
                 }
                 Some(bounds.origin)
             }
-            Drawn::Page(page) => {
-                self.under(page, bounds, window, cx);
-                let agent = self.0.read(cx).agent;
-                page.paint(bounds.origin, (color(TEXT), agent), window, cx);
+            Drawn::Box(_) => {
+                self.0.update(cx, |e, cx| {
+                    let agent = e.agent;
+                    if let Some(field) = &mut e.math {
+                        field.paint(look, bounds, agent, window, cx);
+                    }
+                });
                 None
             }
         };
@@ -123,40 +126,5 @@ impl Element for MathText {
             None => (self.0.read(cx).math.as_ref()).and_then(|m| m.caret_bounds()),
         };
         follow_caret(&self.0, bounds, caret, window, cx);
-    }
-}
-
-impl MathText {
-    fn under(&self, page: &ui::FormulaPage, bounds: Bounds<Pixels>, window: &mut Window, cx: &App) {
-        let editor = self.0.read(cx);
-        let Some(field) = &editor.math else {
-            return;
-        };
-        if let Some((path, range)) = field.editor.selection() {
-            let mut areas = page.page.areas(&path, &range);
-            if path.is_empty() {
-                let last = areas.len().saturating_sub(1);
-                for (row, area) in areas.iter_mut().enumerate() {
-                    let left = if row == 0 { area.x } else { 0. };
-                    let right = match row == last {
-                        true => area.x + area.w,
-                        false => f32::from(bounds.size.width),
-                    };
-                    (area.x, area.w) = (left, (right - left).max(0.));
-                }
-            }
-            page.boxes(&areas, bounds.origin, color_a(TITLE_SELECTION_A), window);
-        }
-        if let Some((path, marked)) = field.editor.marked() {
-            let mut areas = page.page.areas(&path, &marked);
-            let thin = f32::from(window.rem_size()) / 16.;
-            for area in &mut areas {
-                (area.y, area.h) = (area.y + area.h - thin, thin);
-            }
-            page.boxes(&areas, bounds.origin, color(TEXT), window);
-        }
-        for unsure in field.unsure() {
-            page.dots(unsure, bounds.origin, editor.agent, window);
-        }
     }
 }

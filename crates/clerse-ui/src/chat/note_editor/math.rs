@@ -1,10 +1,69 @@
 use clerse_math::cursor::Cursor;
-use clerse_math::edit::may_start;
+use clerse_math::edit::{self, Editor, Kind, can_be_math, may_start};
 use clerse_math::flow::Sizes;
 use clerse_math::page::Stand;
 
 use super::*;
-use crate::chat::text_pos::fit;
+use clerse_theme::sprig::Action;
+
+pub const MATH: Typing = Typing {
+    action: Action {
+        name: "math",
+        key: "ctrl-shift-m",
+    },
+    button: button_over,
+    open_box: open,
+};
+
+fn button_over(text: &str, selection: &Range<usize>) -> Option<Button> {
+    let count = |at: usize| text[..at].chars().count();
+    let range = count(selection.start)..count(selection.end);
+    let chars: Vec<char> = text.chars().collect();
+    can_be_math(&chars, &range).then(|| button_to(Kind::Math))
+}
+
+fn button_to(kind: Kind) -> Button {
+    Button {
+        label: match kind {
+            Kind::Math => "Math",
+            Kind::Text => "Text",
+        },
+        action: MATH.action.name,
+    }
+}
+
+fn open(new: &NewBox) -> Option<Box<dyn BoxEditor>> {
+    let field = match &new.start {
+        Start::Loaded { caret } => MathField::read(new.text, *caret, new.max_chars)?,
+        Start::Typed {
+            anchor,
+            caret,
+            by_hand,
+            edit,
+        } => {
+            let at = *anchor.min(caret);
+            let may_begin = match edit {
+                Edit::Type(typed) => typed.chars().any(|c| may_start(new.text, at, c)),
+                Edit::Paste(text) => text.contains("\\(") || text.contains("\\)"),
+                Edit::Act(name) => *name == MATH.action.name,
+                _ => false,
+            };
+            if !may_begin {
+                return None;
+            }
+            let selection = *anchor..*caret;
+            let by_hand = by_hand.clone();
+            let mut field = MathField::of_plain(new.text, selection, by_hand, new.max_chars);
+            field.edit(edit);
+            let editor = &field.editor;
+            if !editor.doc().has_math() && editor.unsure().is_empty() {
+                return None;
+            }
+            field
+        }
+    };
+    Some(Box::new(field))
+}
 
 struct Kept {
     version: usize,
@@ -91,11 +150,13 @@ impl MathField {
         self.after()
     }
 
-    pub(super) fn text(&self) -> &str {
-        &self.text
+    pub(super) fn moved(&mut self, go: impl FnOnce(&mut Editor)) -> bool {
+        go(&mut self.editor);
+        self.stand = None;
+        self.after()
     }
 
-    pub(super) fn byte_of(&self, cursor: &Cursor) -> usize {
+    fn byte_of(&self, cursor: &Cursor) -> usize {
         let doc = self.editor.doc();
         let at = cursor.top_index();
         let is_in_formula = doc.cells.get(at).is_some_and(|c| c.math.is_some())
@@ -107,33 +168,16 @@ impl MathField {
         })
     }
 
-    pub(super) fn caret(&self) -> usize {
-        self.byte_of(self.editor.cursor())
-    }
-
-    pub(super) fn put_caret(&mut self, byte: usize) {
-        let at = self.editor.doc().place_at(byte);
-        self.editor.place(Cursor::top(at), false);
-        self.after();
-    }
-
-    fn select(&mut self, bytes: &Range<usize>) {
-        let doc = self.editor.doc();
-        let (from, to) = (doc.place_at(bytes.start), doc.place_at(bytes.end));
-        self.editor.place(Cursor::top(from), false);
-        self.editor.place(Cursor::top(to), true);
-    }
-
-    pub(super) fn page(
+    fn page(
         &mut self,
-        look: ui::TextLook,
+        look: &ui::TextLook,
         width: Pixels,
         window: &Window,
         cx: &mut App,
     ) -> Rc<ui::FormulaPage> {
         if let Some(kept) = &self.page
             && (kept.version, kept.width) == (self.version, width)
-            && kept.look == look
+            && kept.look == *look
         {
             return kept.page.clone();
         }
@@ -143,7 +187,7 @@ impl MathField {
         self.page = Some(Kept {
             version: self.version,
             width,
-            look,
+            look: look.clone(),
             page: page.clone(),
             unsure: self.editor.unsure(),
         });
@@ -153,7 +197,7 @@ impl MathField {
     fn page_now(&mut self, window: &Window, cx: &mut App) -> Option<Rc<ui::FormulaPage>> {
         let kept = self.page.as_ref()?;
         let (width, look) = (kept.width, kept.look.clone());
-        Some(self.page(look, width, window, cx))
+        Some(self.page(&look, width, window, cx))
     }
 
     fn row(&self) -> Option<usize> {
@@ -173,7 +217,7 @@ impl MathField {
         self.page.as_ref().map(|kept| &*kept.page)
     }
 
-    pub(super) fn unsure(&self) -> &[Range<usize>] {
+    fn unsure(&self) -> &[Range<usize>] {
         self.page.as_ref().map_or(&[], |kept| &kept.unsure)
     }
 
@@ -182,7 +226,7 @@ impl MathField {
         (f32::from(at.x), f32::from(at.y))
     }
 
-    pub(super) fn stand_under(&self, at: Point<Pixels>) -> Option<Stand> {
+    fn stand_under(&self, at: Point<Pixels>) -> Option<Stand> {
         let (x, y) = self.in_page(at);
         self.drawn()?.page.hit(&self.editor.stops(), x, y)
     }
@@ -197,302 +241,241 @@ impl MathField {
         found.cloned()
     }
 
-    pub(super) fn caret_bounds(&self) -> Option<Bounds<Pixels>> {
-        let caret = self.drawn()?.caret(self.editor.cursor(), self.row())?;
-        Some(Bounds::new(self.origin + caret.origin, caret.size))
-    }
-
-    pub(super) fn middle_of_line(&self, byte: usize) -> Option<Pixels> {
-        let at = Cursor::top(self.editor.doc().place_at(byte));
-        let caret = self.drawn()?.caret(&at, None)?;
-        Some(self.origin.y + caret.center().y)
+    fn under(
+        &self,
+        page: &ui::FormulaPage,
+        bounds: Bounds<Pixels>,
+        agent: ui::AgentLook,
+        window: &mut Window,
+    ) {
+        if let Some((path, range)) = self.editor.selection() {
+            let mut areas = page.page.areas(&path, &range);
+            if path.is_empty() {
+                let last = areas.len().saturating_sub(1);
+                for (row, area) in areas.iter_mut().enumerate() {
+                    let left = if row == 0 { area.x } else { 0. };
+                    let right = match row == last {
+                        true => area.x + area.w,
+                        false => f32::from(bounds.size.width),
+                    };
+                    (area.x, area.w) = (left, (right - left).max(0.));
+                }
+            }
+            page.boxes(&areas, bounds.origin, color_a(TITLE_SELECTION_A), window);
+        }
+        if let Some((path, marked)) = self.editor.marked() {
+            let mut areas = page.page.areas(&path, &marked);
+            let thin = f32::from(window.rem_size()) / 16.;
+            for area in &mut areas {
+                (area.y, area.h) = (area.y + area.h - thin, thin);
+            }
+            page.boxes(&areas, bounds.origin, color(TEXT), window);
+        }
+        for unsure in self.unsure() {
+            page.dots(unsure, bounds.origin, agent, window);
+        }
     }
 }
 
-impl NoteEditor {
-    pub(super) fn read_math(&self, text: &str, caret: usize) -> Option<Box<MathField>> {
-        let of = self.field.filter(|f| f.math)?;
-        let field = MathField::read(text, caret, of.max_chars)?;
-        Some(Box::new(field))
+impl BoxEditor for MathField {
+    fn text(&self) -> &str {
+        &self.text
     }
 
-    fn after_math(&mut self, is_changed: bool, cx: &mut Context<Self>) {
-        self.wanted_x = None;
-        self.scroll_to_caret = true;
-        if is_changed {
-            cx.emit(NoteEvent::Edited);
-        }
-        cx.notify();
+    fn caret_byte(&self) -> usize {
+        self.byte_of(self.editor.cursor())
     }
 
-    pub(super) fn change_math<R>(
-        &mut self,
-        cx: &mut Context<Self>,
-        change: impl FnOnce(&mut Editor) -> R,
-    ) -> bool {
-        let Some(field) = &mut self.math else {
-            return false;
-        };
-        let is_changed = field.apply(change);
-        self.after_math(is_changed, cx);
-        true
-    }
-
-    pub(super) fn move_in_math(
-        &mut self,
-        cx: &mut Context<Self>,
-        go: impl FnOnce(&mut Editor),
-    ) -> bool {
-        let Some(field) = &mut self.math else {
-            return false;
-        };
-        go(&mut field.editor);
-        field.stand = None;
-        let is_changed = field.after();
-        self.after_math(is_changed, cx);
-        true
-    }
-
-    pub(super) fn change_if_math(
-        &mut self,
-        cx: &mut Context<Self>,
-        change: impl FnOnce(&mut Editor),
-    ) -> bool {
-        let Some(of) = self.field.filter(|f| f.math) else {
-            return false;
-        };
-        let Some((text, selection)) = self.buf.settled() else {
-            return false;
-        };
-        let mut field = MathField::of_plain(text, selection, self.buf.by_hand(), of.max_chars);
-        field.apply(change);
-        if !field.editor.doc().has_math() && field.editor.unsure().is_empty() {
-            return false;
-        }
-        self.buf.drop_preedit();
-        self.buf.forget_redo();
-        self.math = Some(Box::new(field));
-        self.undone_math = None;
-        self.after_math(true, cx);
-        true
-    }
-
-    fn room(&self) -> usize {
-        let most = self.field.map_or(usize::MAX, |f| f.max_chars);
-        if most == usize::MAX {
-            return most;
-        }
-        let gone = match self.marked() {
-            Some(marked) => self.text()[marked].chars().count(),
-            None => self.selected().chars().count(),
-        };
-        most.saturating_sub(self.text().chars().count().saturating_sub(gone))
-    }
-
-    fn other_place(&self, range: Option<Range<usize>>) -> Option<Range<usize>> {
-        let known = [self.marked(), Some(self.selection())];
-        range.filter(|range| !known.contains(&Some(range.clone())))
-    }
-
-    pub(super) fn type_math(
-        &mut self,
-        range: Option<Range<usize>>,
-        typed: &str,
-        cx: &mut Context<Self>,
-    ) -> bool {
-        let range = self.other_place(range);
-        if let (Some(field), Some(range)) = (&mut self.math, &range) {
-            field.editor.keep_marked();
-            field.select(range);
-        }
-        let typed = fit(typed, self.room());
-        if self.math.is_some() {
-            return self.change_math(cx, |e| e.commit(typed));
-        }
-        let Some((text, selection)) = self.buf.settled() else {
-            return false;
-        };
-        let at = selection.start.min(selection.end);
-        range.is_none()
-            && typed.chars().any(|c| may_start(text, at, c))
-            && self.change_if_math(cx, |e| e.commit(typed))
-    }
-
-    pub(super) fn mark_math(
-        &mut self,
-        range: Option<Range<usize>>,
-        text: &str,
-        selected: Option<Range<usize>>,
-        cx: &mut Context<Self>,
-    ) -> bool {
-        let range = self.other_place(range);
-        let Some(field) = &mut self.math else {
-            return false;
-        };
-        if let Some(range) = &range {
-            field.editor.keep_marked();
-            field.select(range);
-        }
-        let text = fit(text, self.room());
-        let count = |byte: usize| text[..byte.min(text.len())].chars().count();
-        let selected = selected.map(|s| count(s.start)..count(s.end));
-        self.change_math(cx, |e| e.mark(text, selected))
-    }
-
-    pub(super) fn paste_math(&mut self, text: &str, cx: &mut Context<Self>) -> bool {
-        let text = fit(text, self.room());
-        if self.change_math(cx, |e| e.paste(text)) {
-            return true;
-        }
-        let may_hold = |text: &str| text.contains("\\(") || text.contains("\\)");
-        may_hold(text) && self.change_if_math(cx, |e| e.paste(text))
-    }
-
-    pub(super) fn undo_math(&mut self, cx: &mut Context<Self>) -> bool {
-        let Some(field) = &mut self.math else {
-            return false;
-        };
-        let mut is_undone = false;
-        let is_changed = field.apply(|e| is_undone = e.undo());
-        if !is_undone && field.began_in_text {
-            self.undone_math = self.math.take();
-            return false;
-        }
-        self.after_math(is_changed, cx);
-        true
-    }
-
-    pub(super) fn redo_math(&mut self, cx: &mut Context<Self>) -> bool {
-        self.math = self.undone_math.take();
-        self.change_math(cx, Editor::redo)
-    }
-
-    pub(super) fn step_row_in_math(
-        &mut self,
-        down: bool,
-        select: bool,
-        window: &Window,
-        cx: &mut Context<Self>,
-    ) {
-        if self.settle() {
-            cx.emit(NoteEvent::Edited);
-        }
-        let Some(field) = &mut self.math else { return };
-        let Some(page) = field.page_now(window, cx) else {
-            return;
-        };
-        let Some(from) = page.stand(field.editor.cursor(), field.row()) else {
-            return;
-        };
-        let (doc, page) = (field.editor.doc(), &page.page);
-        let Some(spot) = page.spot_at(&from) else {
-            return;
-        };
-        let x = *self.wanted_x.get_or_insert(px(spot.x));
-        let by = if down { 1 } else { -1 };
-        let stops = field.editor.stops();
-        let to = page.above_or_below(doc, &stops, &from, by, f32::from(x));
-        let is_edge = to.is_none();
-        let end = Cursor::top(if down { doc.cells.len() } else { 0 });
-        let to = to.or_else(|| page.stand(&end, None));
-        let is_changed = to.is_some_and(|to| field.stand_at(to, select));
-        self.after_math(is_changed, cx);
-        self.wanted_x = Some(x);
-        if is_edge && !select && self.field.is_some_and(|f| f.enter == Enter::Send) {
-            cx.emit(HistoryStep(if down { 1 } else { -1 }));
-        }
-    }
-
-    pub(super) fn press_math(
-        &mut self,
-        at: Point<Pixels>,
-        select: bool,
-        window: &Window,
-        cx: &mut Context<Self>,
-    ) -> bool {
-        let Some(field) = &mut self.math else {
-            return false;
-        };
-        field.page_now(window, cx);
-        if let Some(to) = field.stand_under(at) {
-            let is_changed = field.stand_at(to, select);
-            self.after_math(is_changed, cx);
-        }
-        true
-    }
-
-    pub(super) fn press_dots(
-        &mut self,
-        at: Point<Pixels>,
-        window: &Window,
-        cx: &mut Context<Self>,
-    ) -> bool {
-        let range = self.math.as_mut().and_then(|field| {
-            field.page_now(window, cx);
-            field.dots_at(at)
-        });
-        range.is_some_and(|range| self.change_math(cx, |e| e.toggle_at(range)))
-    }
-
-    pub(super) fn settle(&mut self) -> bool {
-        match &mut self.math {
-            Some(field) => field.editor.is_composing() && field.apply(Editor::keep_marked),
-            None => {
-                let is_edit = self.buf.settle();
-                if is_edit {
-                    self.undone_math = None;
-                }
-                is_edit
-            }
-        }
-    }
-
-    pub(super) fn selected(&self) -> String {
-        match &self.math {
-            Some(field) => field.editor.copy().unwrap_or_default(),
-            None => self.buf.selected_text().into(),
-        }
-    }
-
-    pub(super) fn selection(&self) -> Range<usize> {
-        let Some(field) = &self.math else {
-            return self.buf.selection();
-        };
-        let Some((path, range)) = field.editor.selection() else {
-            return field.caret()..field.caret();
+    fn selected_bytes(&self) -> Range<usize> {
+        let Some((path, range)) = self.editor.selection() else {
+            return self.caret_byte()..self.caret_byte();
         };
         let cells = match path.first() {
             Some(step) => step.node..step.node + 1,
             None => range,
         };
-        let doc = field.editor.doc();
+        let doc = self.editor.doc();
         let start = match doc.cells[cells.start].math {
             Some(_) => doc.run_of(cells.start).start,
             None => cells.start,
         };
-        doc.byte_at(start)..field.byte_of(&Cursor::top(cells.end))
+        doc.byte_at(start)..self.byte_of(&Cursor::top(cells.end))
     }
 
-    pub(super) fn marked(&self) -> Option<Range<usize>> {
-        let Some(field) = &self.math else {
-            return self.buf.marked();
-        };
-        let (path, range) = field.editor.marked()?;
+    fn selected(&self) -> String {
+        self.editor.copy().unwrap_or_default()
+    }
+
+    fn composed_bytes(&self) -> Option<Range<usize>> {
+        let (path, range) = self.editor.marked()?;
         if !path.is_empty() {
-            return Some(field.caret()..field.caret());
+            return Some(self.caret_byte()..self.caret_byte());
         }
-        let doc = field.editor.doc();
+        let doc = self.editor.doc();
         Some(doc.byte_at(range.start)..doc.byte_at(range.end))
     }
 
-    pub fn put_in_front(&mut self, words: &str, cx: &mut Context<Self>) {
-        let words = words.to_string();
-        if self.change_math(cx, |e| e.put_in_front(&words)) {
-            return;
+    fn button(&self) -> Option<Button> {
+        self.editor.selection_turns_into().map(button_to)
+    }
+
+    fn edit(&mut self, edit: &Edit) -> TextChanged {
+        TextChanged(match *edit {
+            Edit::Type(text) => self.apply(|e| e.commit(text)),
+            Edit::Compose { text, ref selected } => {
+                let count = |byte: usize| text[..byte.min(text.len())].chars().count();
+                let selected = selected.as_ref().map(|s| count(s.start)..count(s.end));
+                self.apply(|e| e.mark(text, selected))
+            }
+            Edit::Paste(text) => self.apply(|e| e.paste(text)),
+            Edit::PutInFront(text) => self.apply(|e| e.put_in_front(text)),
+            Edit::Backspace => self.apply(Editor::backspace),
+            Edit::Delete => self.apply(Editor::delete),
+            Edit::Redo => self.apply(Editor::redo),
+            Edit::Act(name) if name == MATH.action.name => self.apply(Editor::toggle),
+            Edit::Act(_) => false,
+            Edit::Go { to, select } => self.moved(|e| e.go(way(to), select)),
+            Edit::SelectAll => self.moved(Editor::select_all),
+        })
+    }
+
+    fn undo(&mut self) -> Undone {
+        let mut is_undone = false;
+        let text = TextChanged(self.apply(|e| is_undone = e.undo()));
+        match is_undone || !self.began_in_text {
+            true => Undone::InBox(text),
+            false => Undone::BeforeBox,
         }
-        let at = words.len() + self.caret();
-        self.fill_at(words + self.text(), at);
-        cx.notify();
+    }
+
+    fn settle(&mut self) -> TextChanged {
+        TextChanged(self.editor.is_composing() && self.apply(Editor::keep_marked))
+    }
+
+    fn select(&mut self, bytes: &Range<usize>) {
+        self.editor.keep_marked();
+        let doc = self.editor.doc();
+        let (from, to) = (doc.place_at(bytes.start), doc.place_at(bytes.end));
+        self.editor.place(Cursor::top(from), false);
+        self.editor.place(Cursor::top(to), true);
+    }
+
+    fn put_caret(&mut self, byte: usize) {
+        let at = self.editor.doc().place_at(byte);
+        self.editor.place(Cursor::top(at), false);
+        self.after();
+    }
+
+    fn step_row(
+        &mut self,
+        down: bool,
+        select: bool,
+        wanted_x: Option<Pixels>,
+        window: &Window,
+        cx: &mut App,
+    ) -> Option<RowStep> {
+        let page = self.page_now(window, cx)?;
+        let from = page.stand(self.editor.cursor(), self.row())?;
+        let (doc, page) = (self.editor.doc(), &page.page);
+        let spot = page.spot_at(&from)?;
+        let wanted_x = wanted_x.unwrap_or(px(spot.x));
+        let by = if down { 1 } else { -1 };
+        let stops = self.editor.stops();
+        let to = page.above_or_below(doc, &stops, &from, by, f32::from(wanted_x));
+        let at_edge = to.is_none();
+        let end = Cursor::top(if down { doc.cells.len() } else { 0 });
+        let to = to.or_else(|| page.stand(&end, None));
+        Some(RowStep {
+            text: TextChanged(to.is_some_and(|to| self.stand_at(to, select))),
+            wanted_x,
+            at_edge,
+        })
+    }
+
+    fn press_own(
+        &mut self,
+        at: Point<Pixels>,
+        window: &Window,
+        cx: &mut App,
+    ) -> Option<TextChanged> {
+        self.page_now(window, cx);
+        let range = self.dots_at(at)?;
+        Some(TextChanged(self.apply(|e| e.toggle_at(range))))
+    }
+
+    fn press(
+        &mut self,
+        at: Point<Pixels>,
+        select: bool,
+        window: &Window,
+        cx: &mut App,
+    ) -> Option<TextChanged> {
+        self.page_now(window, cx);
+        let to = self.stand_under(at)?;
+        Some(TextChanged(self.stand_at(to, select)))
+    }
+
+    fn height(
+        &mut self,
+        look: &ui::TextLook,
+        width: Pixels,
+        window: &Window,
+        cx: &mut App,
+    ) -> Pixels {
+        self.page(look, width, window, cx).height()
+    }
+
+    fn place(&mut self, origin: Point<Pixels>) {
+        self.origin = origin;
+    }
+
+    fn paint(
+        &mut self,
+        look: &ui::TextLook,
+        bounds: Bounds<Pixels>,
+        agent: ui::AgentLook,
+        window: &mut Window,
+        cx: &mut App,
+    ) {
+        let page = self.page(look, bounds.size.width, window, cx);
+        self.under(&page, bounds, agent, window);
+        page.paint(bounds.origin, (color(TEXT), agent), window, cx);
+    }
+
+    fn caret_bounds(&self) -> Option<Bounds<Pixels>> {
+        let caret = self.drawn()?.caret(self.editor.cursor(), self.row())?;
+        Some(Bounds::new(self.origin + caret.origin, caret.size))
+    }
+
+    fn selected_rows(&self) -> Option<Rows> {
+        let (path, range) = self.editor.selection()?;
+        let areas = self.drawn()?.page.areas(&path, &range);
+        let (first, last) = (areas.first()?, areas.last()?);
+        Some(Rows {
+            start: self.origin + point(px(first.x), px(first.y)),
+            bottom: self.origin.y + px(last.y + last.h),
+        })
+    }
+
+    fn middle_of_line(&self, byte: usize) -> Option<Pixels> {
+        let at = Cursor::top(self.editor.doc().place_at(byte));
+        let caret = self.drawn()?.caret(&at, None)?;
+        Some(self.origin.y + caret.center().y)
+    }
+
+    fn byte_under(&self, at: Point<Pixels>) -> Option<usize> {
+        Some(self.byte_of(&self.stand_under(at)?.cursor))
+    }
+}
+
+fn way(go: Go) -> edit::Go {
+    match go {
+        Go::Left => edit::Go::Left,
+        Go::Right => edit::Go::Right,
+        Go::LineStart => edit::Go::LineStart,
+        Go::LineEnd => edit::Go::LineEnd,
+        Go::Start => edit::Go::Start,
+        Go::End => edit::Go::End,
     }
 }
 
