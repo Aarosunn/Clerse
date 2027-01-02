@@ -1,9 +1,7 @@
-//! The Clerse daemon: owns the conversation DAG in SQLite, drives the CLIs, bridges permission
-//! prompts, and serves the `clerse_protocol` API on a Unix socket.
+//! Owns the chats in SQLite, drives the CLIs, bridges permissions, serves `clerse_protocol`.
 
-/// The standard `eprintln!`, but for one thing: it panics when it cannot write, and this one goes on.
-/// The daemon's messages go to a file on the disk its data is on (`daemon.log`), so on a full disk
-/// the line that says a save failed would end the turn's task before it says so to the user.
+/// The standard `eprintln!` panics when it cannot write, this one goes on: `daemon.log` is on the
+/// disk of the data, and when that is full, a turn must still tell the user that a save failed.
 #[macro_export]
 macro_rules! eprintln {
     ($($line:tt)*) => {

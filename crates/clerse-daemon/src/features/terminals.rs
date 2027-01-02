@@ -287,7 +287,7 @@ async fn open_shell(
         rows: size.rows,
     });
     let mut may_run = false;
-    let mut why = Fail::NotReached.to_the_user();
+    let mut why = Fail::NotReached.into_words();
     for _ in 0..TRIES {
         let fail = match window.line.asks(call.clone(), CHANGE_WAIT).await {
             Ok(answer) => {
@@ -306,7 +306,7 @@ async fn open_shell(
             }
             Fail::NotAsked | Fail::NotAnswered => {
                 may_run |= fail == Fail::NotAnswered;
-                why = fail.to_the_user();
+                why = fail.into_words();
             }
             Fail::OtherVersion => {
                 let why = internal(
@@ -321,7 +321,7 @@ async fn open_shell(
             Fail::NotInTime | Fail::NotReached | Fail::Said(_) => {
                 let was_refused = matches!(fail, Fail::Said(_));
                 may_run = !was_refused && (may_run || fail == Fail::NotInTime);
-                why = fail.to_the_user();
+                why = fail.into_words();
                 break;
             }
         }
@@ -382,9 +382,9 @@ pub(crate) async fn start(
         TerminalState::Lost => false,
         TerminalState::Ended => true,
         TerminalState::Open => return Err(bad_request("the shell of this terminal runs")),
-        TerminalState::OtherVersion => return Err(Fail::OtherVersion.to_the_user()),
+        TerminalState::OtherVersion => return Err(Fail::OtherVersion.into_words()),
         TerminalState::Away | TerminalState::Unknown => {
-            return Err(Fail::NotReached.to_the_user());
+            return Err(Fail::NotReached.into_words());
         }
     };
     Folder::found(app, old.folder.as_ref()).map_err(in_words_for_a_terminal)?;
@@ -453,10 +453,10 @@ async fn close_shell(line: &Line, shell: &ShellName, anyway: bool) -> Result<She
                 return Ok(Shell::WasNotThere);
             }
             Err(why @ (Fail::NotAsked | Fail::NotAnswered)) => why,
-            Err(why) => return Err(why.to_the_user()),
+            Err(why) => return Err(why.into_words()),
         }
     }
-    Err(last.to_the_user())
+    Err(last.into_words())
 }
 
 async fn close_card(
@@ -518,11 +518,11 @@ pub(crate) fn read(
         most,
         skip,
     };
-    let waits = window.line.ask(call).map_err(Fail::to_the_user)?;
+    let waits = window.line.ask(call).map_err(Fail::into_words)?;
     let (terminals, window) = (app.terminals.clone(), window.id);
     Ok(async move {
         let answer = waits.answer_within(READ_WAIT).await;
-        let shown = read_answer(answer.map_err(Fail::to_the_user)?.value)?;
+        let shown = read_answer(answer.map_err(Fail::into_words)?.value)?;
         let answers = terminals.answers(&shell, window);
         Ok(TerminalOutput { shown, answers })
     })
@@ -549,8 +549,8 @@ pub(crate) fn write(
         data,
         answer,
     };
-    let waits = window.line.ask(call).map_err(Fail::to_the_user)?;
-    Ok(async move { waits.answer().await.map(drop).map_err(Fail::to_the_user) })
+    let waits = window.line.ask(call).map_err(Fail::into_words)?;
+    Ok(async move { waits.answer().await.map(drop).map_err(Fail::into_words) })
 }
 
 pub(crate) fn resize(
@@ -562,9 +562,9 @@ pub(crate) fn resize(
     is_of_an_open_card(app, &shell)?;
     app.terminals.is_used(&shell, window.id);
     let call = Call::Resize { shell, cols, rows };
-    let waits = window.line.ask(call).map_err(Fail::to_the_user)?;
+    let waits = window.line.ask(call).map_err(Fail::into_words)?;
     Ok(async move {
         let answer = waits.answer_within(ANSWER_WAIT).await;
-        answer.map(drop).map_err(Fail::to_the_user)
+        answer.map(drop).map_err(Fail::into_words)
     })
 }

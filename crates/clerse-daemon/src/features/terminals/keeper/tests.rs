@@ -18,8 +18,8 @@ fn the_real_program() -> PathBuf {
     assert!(built.status.success(), "{said}");
     let parts = built.stdout.split(|byte| *byte == b'\n');
     let named = parts.filter_map(|part| serde_json::from_slice::<Value>(part).ok());
-    let program = named.filter_map(|part| part["executable"].as_str().map(PathBuf::from));
-    program.last().expect("cargo names the program")
+    let mut program = named.filter_map(|part| part["executable"].as_str().map(PathBuf::from));
+    program.next_back().expect("cargo names the program")
 }
 
 fn that_ends_soon_when_empty(program: &Path, folder: &Path) -> PathBuf {
@@ -117,10 +117,14 @@ async fn the_real_keeper_starts_opens_shows_and_ends() {
     line.asks(close, WAIT).await.map(drop).unwrap();
     let ended = async { while !matches!(news.recv().await, Some(News::Ended) | None) {} };
     timeout(WAIT, ended).await.expect("the keeper ends");
-    let gone = line.asks(Call::List {}, WAIT).await;
-    let gone = gone.err();
-    assert!(
-        matches!(gone, Some(Fail::NoKeeper | Fail::NotReached)),
-        "{gone:?}"
-    );
+    let none_lives = async {
+        loop {
+            match line.asks(Call::List {}, WAIT).await {
+                Err(Fail::NoKeeper) => return,
+                Err(Fail::NotAsked | Fail::NotAnswered | Fail::NotReached) => {}
+                other => panic!("{:?}", other.err()),
+            }
+        }
+    };
+    timeout(WAIT, none_lives).await.expect("its lock is free");
 }

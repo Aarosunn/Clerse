@@ -39,7 +39,7 @@ pub(super) enum Fail {
 }
 
 impl Fail {
-    pub(super) fn to_the_user(self) -> RpcError {
+    pub(super) fn into_words(self) -> RpcError {
         match self {
             Self::NoKeeper => not_found("This shell is gone."),
             Self::NotReached | Self::NotAsked | Self::NotInTime => {
@@ -352,7 +352,7 @@ impl<'a> Talk<'a> {
         };
         let hello = match greeted {
             Ok(Ok(answer)) => read::<Hello>(answer.value),
-            Ok(Err(why)) => Err(why.to_the_user()),
+            Ok(Err(why)) => Err(why.into_words()),
             Err(_) => return Err(Over::Connection),
         };
         let Ok(Hello { protocol, .. }) = hello else {

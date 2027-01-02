@@ -85,11 +85,11 @@ impl Keeper {
             is_silent: watch::Sender::new(false),
             running: Mutex::new(None),
         }));
-        tokio::spawn(keeper.clone().is_started(dir.to_owned()));
+        tokio::spawn(keeper.clone().runs(dir.to_owned()));
         keeper
     }
 
-    async fn is_started(self, dir: PathBuf) {
+    async fn runs(self, dir: PathBuf) {
         let mut both = pipe::OpenOptions::new();
         both.read_write(true);
         let asks = BufReader::new(both.open_receiver(dir.join("asks")).unwrap());

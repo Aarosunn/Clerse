@@ -284,7 +284,7 @@ async fn a_silent_keeper_is_left_alone_and_its_terminals_are_away() {
     assert_eq!(code(late.try_open(None).await), "internal");
     assert_eq!(code(late.try_close(there.id, true).await), "internal");
     assert_eq!((stage.rows(), stage.starts().len()), (1, 1));
-    assert_eq!(stage.keeper.names(), [there.shell.0.clone()]);
+    assert_eq!(stage.keeper.names(), [there.shell.0.as_str()]);
     stage.keeper.is_silent(false);
     let is_there = |all: &[Terminal]| all == [there.clone()];
     late.until("it is there again", is_there).await;
@@ -487,9 +487,9 @@ async fn what_is_typed_and_shown_is_written_nowhere() {
     refused.unwrap_err();
     let words = [secret.to_owned(), BASE64_STANDARD.encode(secret)];
     let before_it_ends = files_with(stage.dir(), &words);
-    assert_eq!(before_it_ends, [PathBuf::new(); 0]);
+    assert_eq!(before_it_ends, Vec::<PathBuf>::new());
     program.stops(&mut window).await;
-    assert_eq!(files_with(stage.dir(), &words), [PathBuf::new(); 0]);
+    assert_eq!(files_with(stage.dir(), &words), Vec::<PathBuf>::new());
     let of_the_card = files_with(stage.dir(), &[shell]);
     assert_eq!(of_the_card, [stage.dir().join("data/canvas.db")]);
     let db = Db::open(&stage.dir().join("data/canvas.db"));
@@ -649,7 +649,7 @@ async fn an_archived_project_keeps_its_terminals() {
     for state in ["archived", "active"] {
         let to = json!({"project_id": window.project, "state": state});
         window.client.ask("project.update", to).await;
-        assert_eq!(stage.keeper.names(), [open.shell.0.clone()]);
+        assert_eq!(stage.keeper.names(), [open.shell.0.as_str()]);
     }
     assert_eq!(window.list().await, [open]);
 }
