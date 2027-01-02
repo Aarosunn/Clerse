@@ -1,4 +1,5 @@
 use super::*;
+use std::collections::HashSet;
 
 #[derive(Serialize, Deserialize, Debug, Clone, PartialEq)]
 pub struct View {
@@ -89,13 +90,15 @@ pub struct CanvasLayout {
     /// One per chat whose section was arranged or moved; a chat without one gets the default.
     #[serde(skip_serializing_if = "Vec::is_empty")]
     pub sections: Vec<SectionLayout>,
-    #[serde(skip)]
+    /// Terminal windows that stand in no section.
+    #[serde(skip_serializing_if = "Vec::is_empty")]
     pub free: Vec<FreeWindow>,
-    #[serde(skip)]
+    /// Terminals that stand in no window.
+    #[serde(skip_serializing_if = "Vec::is_empty")]
     pub free_cards: Vec<FreeCard>,
 }
 
-/// Terminal windows that stand free on the canvas, in one place as tabs. Views are never in one.
+/// Tabs that share one place on the canvas.
 #[derive(Serialize, Deserialize, Debug, Clone, PartialEq)]
 pub struct FreeWindow {
     /// The client gives it, as it does those of `tabs`: each once among all free windows.
@@ -107,7 +110,6 @@ pub struct FreeWindow {
     pub tabs: Vec<ViewsWindow>,
 }
 
-/// A terminal that stands on the canvas alone, in no window.
 #[derive(Serialize, Deserialize, Debug, Clone, Copy, PartialEq)]
 pub struct FreeCard {
     pub terminal: TerminalId,
@@ -115,17 +117,21 @@ pub struct FreeCard {
 }
 
 impl CanvasLayout {
-    /// Each View has its card in one section: of several that list it, the sections of chats
-    /// `first` keep it, else the first one does.
+    /// Each card has one place. Of several that list it, the sections of chats `first` keep it, then
+    /// what stands free, then the other sections, each in their order.
     pub fn one_place(&mut self, first: &[NodeId]) {
-        let mut order: Vec<&mut SectionLayout> = self.sections.iter_mut().collect();
-        order.sort_by_key(|s| !first.contains(&s.root));
-        let mut taken = std::collections::HashSet::new();
-        for s in order {
-            for w in &mut s.windows {
-                w.cards.retain(|c| !taken.contains(c));
-            }
-            taken.extend(s.windows.iter().flat_map(|w| w.cards.iter().copied()));
+        let (first, others): (Vec<_>, Vec<_>) =
+            (self.sections.iter_mut()).partition(|s| first.contains(&s.root));
+        let mut taken = HashSet::new();
+        for s in first {
+            leave_out(&mut s.windows, &mut taken);
+        }
+        for w in &mut self.free {
+            leave_out(&mut w.tabs, &mut taken);
+        }
+        (self.free_cards).retain(|c| taken.insert(c.card()));
+        for s in others {
+            leave_out(&mut s.windows, &mut taken);
         }
     }
 
@@ -146,12 +152,27 @@ impl CanvasLayout {
     }
 }
 
+fn leave_out(windows: &mut [ViewsWindow], taken: &mut HashSet<Card>) {
+    for w in windows.iter_mut() {
+        w.cards.retain(|c| !taken.contains(c));
+    }
+    taken.extend(windows.iter().flat_map(|w| w.cards.iter().copied()));
+}
+
 fn swap_id(id: &mut NodeId, a: NodeId, b: NodeId) {
     *id = match *id {
         id if id == a => b,
         id if id == b => a,
         id => id,
     };
+}
+
+impl FreeCard {
+    pub fn card(self) -> Card {
+        Card::Terminal {
+            terminal: self.terminal,
+        }
+    }
 }
 
 /// The box that tiles one chat with its windows (ADR 0028), in canvas units: the left column with the
@@ -245,7 +266,7 @@ pub struct TileWidth {
     pub w: f64,
 }
 
-/// It shows while it has an open View or was opened empty.
+/// It shows while it has an open card or was opened empty. It holds Views or terminals, never both.
 #[derive(Serialize, Deserialize, Debug, Clone, PartialEq, Default)]
 #[serde(default)]
 pub struct ViewsWindow {
@@ -267,17 +288,49 @@ pub struct ViewsWindow {
     pub away: Vec<AwayTile<Card>>,
 }
 
+impl ViewsWindow {
+    fn names(&self) -> impl Iterator<Item = Card> + '_ {
+        let tiled = self.tree.iter().flat_map(TileTree::leaves);
+        let left = (self.away.iter()).flat_map(|a| a.beside.iter().chain([&a.tile]));
+        self.cards.iter().chain(tiled).chain(left).copied()
+    }
+
+    /// One opened by hand waits for Views. `None`: nothing is left in it that says.
+    pub fn kind(&self) -> Option<CardKind> {
+        let waits = self.empty.then_some(CardKind::View);
+        self.names().next().map(Card::kind).or(waits)
+    }
+
+    pub fn is_mixed(&self) -> bool {
+        self.names().any(|c| Some(c.kind()) != self.kind())
+    }
+}
+
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Hash)]
+pub enum CardKind {
+    View,
+    Terminal,
+}
+
 /// View 3 and terminal 3 are two things: compare and key cards, never their numbers.
 #[derive(Serialize, Deserialize, Debug, Clone, Copy, PartialEq, Eq, Hash, PartialOrd, Ord)]
 #[serde(untagged)]
 pub enum Card {
     /// Its bare number, as before there were terminals.
     View(ViewId),
-    #[serde(skip)]
-    Terminal { terminal: TerminalId },
+    Terminal {
+        terminal: TerminalId,
+    },
 }
 
 impl Card {
+    pub fn kind(self) -> CardKind {
+        match self {
+            Card::View(_) => CardKind::View,
+            Card::Terminal { .. } => CardKind::Terminal,
+        }
+    }
+
     pub fn view(self) -> Option<ViewId> {
         match self {
             Card::View(id) => Some(id),

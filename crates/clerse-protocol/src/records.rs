@@ -50,7 +50,7 @@ pub type WipeId = i64;
 
 /// Raised with every change that a client or daemon of the other side would get wrong, not for an
 /// addition. 1 was v0.1.0, which had no `daemon.version`.
-pub const PROTOCOL: u32 = 5;
+pub const PROTOCOL: u32 = 6;
 
 #[derive(Serialize, Deserialize, Debug, Clone, PartialEq, Eq)]
 pub struct DaemonVersion {

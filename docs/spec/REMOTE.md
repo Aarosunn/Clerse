@@ -99,7 +99,7 @@ Words: **far** is the other machine, **here** the one with the window. A **place
 | `lean?: bool` | echo of the param `lean` (§6): this connection leaves pictures out. Only with `files` |
 
     {"id":51,"method":"daemon.version","params":{"key":"clerse-key-…","client":"5f0c…e1","lean":true}}
-    {"id":51,"result":{"version":"0.2.7","protocol":5,"started_at":1798900000000,"pid":4711,"turns":1,
+    {"id":51,"result":{"version":"0.2.7","protocol":6,"started_at":1798900000000,"pid":4711,"turns":1,
       "can":["numbers","once"],
       "machine":{"id":"9b1d…07"},"at":{"run":"c41a…9e","n":88120},"now":1798900012345}}
 
