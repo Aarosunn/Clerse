@@ -774,3 +774,67 @@ async fn an_update_that_cannot_empty_the_log_waits_until_it_can() {
     let log = updated.log_after_a_start().await;
     assert!(log.starts_with(ANEW), "{log}");
 }
+
+const CRASHES: &str = "CLERSE_TEST_CRASHES";
+
+struct PanicsWhenWritten;
+
+impl std::fmt::Display for PanicsWhenWritten {
+    fn fmt(&self, _: &mut std::fmt::Formatter) -> std::fmt::Result {
+        panic!("written with quokka")
+    }
+}
+
+async fn crash(how: &str) {
+    if how == "without words" {
+        clerse_daemon::log::panics_without_words();
+    }
+    let task = tokio::spawn(async { panic!("cut inside quokka") });
+    assert!(task.await.unwrap_err().is_panic());
+    let in_a_line = async { clerse_daemon::eprintln!("{PanicsWhenWritten}") };
+    assert!(tokio::spawn(in_a_line).await.unwrap_err().is_panic());
+    clerse_daemon::eprintln!("still running");
+}
+
+async fn said_by_a_crash(how: &str, backtrace: &str) -> String {
+    let this_test = "startup::a_panic_logs_its_place_and_no_words";
+    let child = tokio::process::Command::new(std::env::current_exe().unwrap())
+        .args(["--exact", this_test, "--nocapture"])
+        .env(CRASHES, how)
+        .env("RUST_BACKTRACE", backtrace)
+        .env_remove("RUST_LIB_BACKTRACE")
+        .kill_on_drop(true)
+        .output();
+    let ended = timeout(Duration::from_secs(20), child).await;
+    let ended = ended.expect("a panic does not hang").unwrap();
+    let said = String::from_utf8(ended.stderr).unwrap();
+    assert!(ended.status.success(), "{said}");
+    assert!(said.contains("still running\n"), "{said}");
+    said
+}
+
+#[tokio::test]
+async fn a_panic_logs_its_place_and_no_words() {
+    if let Ok(how) = std::env::var(CRASHES) {
+        return crash(&how).await;
+    }
+    let usual = said_by_a_crash("as usual", "0").await;
+    assert_eq!(usual.matches("quokka").count(), 2, "{usual}");
+
+    for backtrace in ["0", "1"] {
+        let said = said_by_a_crash("without words", backtrace).await;
+        assert!(!said.contains("quokka"), "{said}");
+        let places: Vec<_> = (said.lines())
+            .filter(|line| line.starts_with("clerse-daemon: panicked at "))
+            .collect();
+        assert_eq!(places.len(), 2, "{said}");
+        for place in places {
+            let (_, at) = place.split_once("tests/daemon/startup.rs:").expect(place);
+            let line = at.split(':').next().unwrap();
+            assert!(line.parse::<u32>().is_ok(), "{place}");
+            assert!(place.contains(" in thread "), "{place}");
+        }
+        let traced = said.contains("startup::crash");
+        assert_eq!(traced, backtrace == "1", "{said}");
+    }
+}

@@ -732,9 +732,8 @@ impl Workbench {
 
     pub(crate) fn go_to_worker(&mut self, chat: NodeId, cx: &mut Context<Self>) {
         let win = chat as WinId;
-        if let Some(l) = self.live_mut()
-            && l.ui.reveal(&l.docks, chat)
-        {
+        let turned = (self.live_mut()).is_some_and(|l| l.ui.reveal(&l.docks, chat));
+        if turned && let Some(l) = self.live_mut() {
             l.model.status.clear();
         }
         match self.scene.windows.iter().any(|w| w.id == win) {
@@ -743,6 +742,9 @@ impl Workbench {
                 self.send_from_model(cx, |m| m.go_to_worker(chat));
                 self.view_goes_to(win);
             }
+        }
+        if turned {
+            self.refresh(cx);
         }
     }
 

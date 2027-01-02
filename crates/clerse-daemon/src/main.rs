@@ -6,6 +6,7 @@ use std::process::ExitCode;
 const DB_FILE: &str = "canvas.db";
 
 fn main() -> ExitCode {
+    clerse_daemon::log::panics_without_words();
     if std::env::args_os().nth(1).is_some_and(|a| a == RELAY_ARG) {
         return clerse_daemon::relay_agent_tools();
     }
