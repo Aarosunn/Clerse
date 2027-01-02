@@ -2336,6 +2336,7 @@ async fn a_cli_that_is_not_started_says_why_in_the_log() {
 
 fn about_failures() -> Vec<String> {
     let mut said = crate::log::take_said();
+    assert!(!said.concat().contains("Quittenbaum"), "{said:?}");
     said.retain(|line| line.contains("warn:") || line.contains("failed"));
     said
 }
@@ -2373,9 +2374,7 @@ done
          not picked",
         turn.node.id
     );
-    let said = about_failures();
-    assert_eq!(said, [line]);
-    assert!(!said.concat().contains("Quittenbaum"), "{said:?}");
+    assert_eq!(about_failures(), [line]);
 }
 
 #[tokio::test]
@@ -2411,9 +2410,7 @@ done
         assert_eq!(turn.node.content.error.as_deref(), Some(shown));
         let id = turn.node.id;
         let line = format!("clerse-daemon: turn for node {id} failed: CliError{why}");
-        let said = about_failures();
-        assert_eq!(said, [line]);
-        assert!(!said.concat().contains("Quittenbaum"), "{said:?}");
+        assert_eq!(about_failures(), [line]);
     }
 }
 
