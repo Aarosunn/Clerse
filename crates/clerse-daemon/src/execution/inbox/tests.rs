@@ -4,8 +4,8 @@ use crate::drivers::event::BackgroundLine;
 use crate::execution::pool::Pool;
 use crate::features::{canvas_chats, spawned::Spawned};
 use clerse_protocol::{
-    Agent, ChatInbox, ItemState, MessageId, MessageState, NodeContent, Role, TurnOptions, When,
-    Writer, WrittenBy,
+    Agent, ChatInbox, Event, ItemState, MessageId, MessageState, NodeContent, Role, TurnOptions,
+    When, Writer, WrittenBy,
 };
 use proptest::prelude::*;
 
@@ -282,7 +282,7 @@ async fn a_message_to_a_chat_that_left_waits_until_another_can_leave() {
     chat.post(Writer::Owner, false);
     let mut a_turn_ended = std::pin::pin!(app.turn_ended.notified());
     a_turn_ended.as_mut().enable();
-    try_next(&app, head);
+    try_next(&app, head, false);
     let inbox = chat.inbox();
     assert_eq!((inbox.paused, inbox.waiting.len()), (None, 1));
     let tried_a_turn = tokio::time::timeout(std::time::Duration::ZERO, a_turn_ended).await;
@@ -538,4 +538,112 @@ async fn a_note_about_a_command_waits_while_the_cli_may_tell_it_itself() {
     let elsewhere = Pool::settling(&app, other.unwrap().id);
     assert!(goes(), "that is another chat");
     drop(elsewhere);
+}
+
+struct Asking {
+    chat: Chat,
+    heard: tokio::sync::broadcast::Receiver<(i64, Arc<crate::EventMsg>)>,
+    repos: [String; 2],
+    _dir: tempfile::TempDir,
+}
+
+impl Asking {
+    fn new() -> Self {
+        let dir = tempfile::tempdir().unwrap();
+        let mut chat = Chat::new();
+        let repos = ["a", "b"].map(|name| {
+            let repo = dir.path().canonicalize().unwrap().join(name);
+            std::fs::create_dir(&repo).unwrap();
+            std::fs::write(repo.join(".mcp.json"), "{}").unwrap();
+            let repo = repo.to_str().unwrap().to_owned();
+            chat.app.store.add_repo(chat.head, &repo).unwrap();
+            repo
+        });
+        chat.post(Writer::Chat, false);
+        let heard = chat.app.events.subscribe();
+        Asking {
+            chat,
+            heard,
+            repos,
+            _dir: dir,
+        }
+    }
+
+    fn told(&mut self, was_answered: bool) -> Vec<Option<String>> {
+        try_next(&self.chat.app, self.chat.head, was_answered);
+        let mut told = vec![];
+        while let Ok((_, msg)) = self.heard.try_recv() {
+            if let Event::ChatInboxUpdated { inbox } = &msg.event {
+                assert_eq!((inbox.paused, inbox.waiting.len()), (None, 1));
+                told.push(inbox.asks_about.as_ref().map(|asked| asked.path.clone()));
+            }
+        }
+        told
+    }
+
+    fn says(&self) -> Option<String> {
+        let inbox = inbox::get(&self.chat.app, self.chat.head).unwrap();
+        inbox.asks_about.map(|asked| asked.path)
+    }
+}
+
+#[tokio::test(flavor = "multi_thread")]
+async fn a_question_about_a_folder_is_told_once_and_starts_no_turn() {
+    let mut asking = Asking::new();
+    let [a, b] = asking.repos.clone();
+    let app = asking.chat.app.clone();
+    let mut a_turn_ended = std::pin::pin!(app.turn_ended.notified());
+    a_turn_ended.as_mut().enable();
+    assert_eq!(asking.told(false), [Some(a.clone())]);
+    assert_eq!(asking.told(false), [], "nothing new");
+    assert_eq!(asking.told(true), [Some(a.clone())], "the answer was late");
+    let changed = app.inbox_changed.notified();
+    crate::features::repos::remove(&app, asking.chat.head, &a).unwrap();
+    changed.await;
+    assert_eq!(asking.told(false), [Some(b)], "the next folder");
+    let tried_a_turn = tokio::time::timeout(std::time::Duration::ZERO, a_turn_ended).await;
+    assert!(tried_a_turn.is_err(), "it would look again without end");
+}
+
+#[tokio::test(flavor = "multi_thread")]
+async fn only_a_message_that_could_go_asks_about_its_folder() {
+    let mut asking = Asking::new();
+    let (app, head) = (asking.chat.app.clone(), asking.chat.head);
+    let a = Some(asking.repos[0].clone());
+    let running = app.claim_turn(Some(head), 9).unwrap();
+    assert_eq!(asking.told(false), []);
+    assert_eq!(asking.says(), None, "a reply runs there");
+    drop(running);
+    assert_eq!(asking.told(false), std::slice::from_ref(&a));
+    let all = inbox::waiting(&app).unwrap();
+    assert_eq!(
+        all[0].asks_about.as_ref().map(|asked| &asked.path),
+        a.as_ref()
+    );
+
+    inbox::stop(&app, Some(head), &[head]).unwrap();
+    assert_eq!(asking.says(), None, "he pressed Stop");
+    inbox::go_on(&app, head).unwrap();
+    try_next(&app, head, false);
+    assert_eq!(asking.says(), a);
+    let message = asking.chat.inbox().waiting[0].id;
+    inbox::delete(&app, message).unwrap();
+    assert_eq!(asking.says(), None, "nothing waits");
+}
+
+#[tokio::test(flavor = "multi_thread")]
+async fn a_wiped_chat_asks_no_more_in_any_window() {
+    let mut asking = Asking::new();
+    let (app, head) = (asking.chat.app.clone(), asking.chat.head);
+    let a = Some(asking.repos[0].clone());
+    assert_eq!(asking.told(false), [a]);
+    inbox::only_these_ask(&app, &[head]);
+    assert!(asking.heard.try_recv().is_err(), "it still waits");
+    inbox::only_these_ask(&app, &[]);
+    let (_, told) = asking.heard.try_recv().unwrap();
+    assert!(
+        matches!(&told.event, Event::ChatInboxUpdated { inbox }
+            if inbox.node_id == head && inbox.asks_about.is_none()),
+        "{told:?}"
+    );
 }

@@ -1,11 +1,13 @@
 use super::{Request, Words, begin_turn, went_on};
 use crate::App;
 use crate::data::store::{About, NewAttachment, Taken};
+use crate::drivers::Folders;
 use crate::errors::internal;
 use crate::features::attachments::{input_of, new_attachment};
+use crate::features::{accounts, folder};
 use clerse_protocol::{
-    AccountId, AttachmentInput, AttachmentKind, ChatMessage, Node, NodeId, NodeStatus, RpcError,
-    ShellId, TurnOptions, TurnStarted, Writer, WrittenBy,
+    AccountId, AttachmentInput, AttachmentKind, ChatMessage, FolderAsked, MessageId, Node, NodeId,
+    NodeStatus, RpcError, ShellId, TurnOptions, TurnStarted, Writer, WrittenBy,
 };
 use std::sync::Arc;
 
@@ -29,10 +31,7 @@ pub(crate) fn start_message_turn(app: &Arc<App>, taken: Taken) -> Result<TurnSta
         for &id in &taken.along {
             attachments.push(note(NOTE_OF_CLERSE, waiting(app, id)?.0.text));
         }
-        let options = match message.by.writer {
-            Writer::Owner if message.schedule_id.is_none() => own,
-            _ => as_last_time(app, &line)?,
-        };
+        let options = options_of(app, &message, own, &line)?;
         let by = message.by;
         let shell = command_told_of(app, &taken)?;
         Request {
@@ -47,6 +46,36 @@ pub(crate) fn start_message_turn(app: &Arc<App>, taken: Taken) -> Result<TurnSta
         }
     };
     begin_turn(app, asked)
+}
+
+pub(crate) fn folder_question(
+    app: &App,
+    head: NodeId,
+    message: MessageId,
+) -> Result<Option<FolderAsked>, RpcError> {
+    let (message, own) = waiting(app, message)?;
+    let line = app.store.window_line_ids(head).map_err(internal)?;
+    let last = *line.last().ok_or_else(no_message)?;
+    let last = app.store.get_node(last).map_err(internal)?;
+    let last = last.ok_or_else(no_message)?;
+    let account = options_of(app, &message, own, &line)?.account_id;
+    let driver = accounts::row(app, account.unwrap_or(last.account_id))?.driver;
+    let project = app.store.get_project(last.project_id).map_err(internal)?;
+    let project = project.ok_or_else(|| internal("the chat's project is missing"))?;
+    let folders = Folders::now(app, &project, last.id)?;
+    Ok(folder::for_agent(app, &folders, driver)?.err())
+}
+
+fn options_of(
+    app: &App,
+    message: &ChatMessage,
+    own: TurnOptions,
+    line: &[NodeId],
+) -> Result<TurnOptions, RpcError> {
+    match message.by.writer {
+        Writer::Owner if message.schedule_id.is_none() => Ok(own),
+        _ => as_last_time(app, line),
+    }
 }
 
 fn waiting(app: &App, id: i64) -> Result<(ChatMessage, TurnOptions), RpcError> {

@@ -57,6 +57,7 @@ pub(super) fn inbox(waiting: &[ChatMessage]) -> ChatInbox {
         receives: true,
         paused: None,
         error: None,
+        asks_about: None,
         in_row: 0,
         waiting: waiting.to_vec(),
     }

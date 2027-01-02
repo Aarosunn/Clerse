@@ -568,6 +568,7 @@ fn event(l: &Live, kind: usize, (c, i, k): (i64, i64, i64), now: i64, new: i64) 
                 receives: k % 2 == 0,
                 paused: (k > 6).then_some(Pause::Row),
                 error: None,
+                asks_about: None,
                 in_row: k as u32,
                 waiting: (0..k % 4).map(waits).collect(),
             },

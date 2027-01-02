@@ -127,6 +127,9 @@ fn change(
     let project = in_a_chat(app, node)?.project_id;
     let is_news = make(&app.store).map_err(internal)?;
     let (chat, _) = app.store.repos(node).map_err(internal)?;
+    if is_news {
+        app.inbox_changed.notify_waiters();
+    }
     Ok(Changed {
         project,
         chat,

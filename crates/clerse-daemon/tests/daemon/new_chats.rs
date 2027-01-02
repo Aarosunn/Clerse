@@ -147,6 +147,11 @@ async fn a_chat_an_agent_opens_waits_for_the_answer_about_its_folder_and_then_go
     .await;
     sent_as(&mut c, "after it").await;
     let waits = inbox(&mut c, opened).await;
+    let asked = clerse_protocol::FolderAsked {
+        driver: clerse_protocol::Driver::Claude,
+        path: other.to_str().unwrap().to_owned(),
+    };
+    assert_eq!(waits.asks_about, Some(asked), "the app can ask by itself");
     let waiting: Vec<_> = waits.waiting.iter().map(|m| m.text.as_str()).collect();
     assert_eq!((waits.paused, waits.error), (None, None), "no reply failed");
     assert_eq!(waiting, ["look at it"]);

@@ -83,6 +83,7 @@ fn inbox_is(wb: &Entity<Workbench>, cx: Cx, waiting: &[ChatMessage]) {
         receives: true,
         paused: None,
         error: None,
+        asks_about: None,
         in_row: 0,
         waiting: waiting.to_vec(),
     };
