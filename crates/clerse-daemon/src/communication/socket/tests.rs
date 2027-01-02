@@ -409,7 +409,7 @@ fn terminal_calls() -> [(&'static str, Value); 8] {
 }
 
 #[tokio::test]
-async fn each_terminal_call_about_what_is_not_there_is_not_found() {
+async fn each_terminal_call_is_refused_with_the_same_words() {
     let dir = tempfile::tempdir().unwrap();
     let store = crate::data::store::Store::open(&dir.path().join("clerse.db")).unwrap();
     let app = App::for_test(store);
@@ -419,8 +419,13 @@ async fn each_terminal_call_about_what_is_not_there_is_not_found() {
         let line = tokio::time::timeout(LONG, client.lines.next_line()).await;
         let line = line.expect("in time").unwrap().expect("it is served");
         let said: Value = serde_json::from_str(&line).unwrap();
-        assert_eq!(said["id"], 1, "{method}");
-        assert_eq!(said["error"]["code"], "not_found", "{method}: {said}");
+        let message = match method {
+            "terminal.list" | "terminal.open" => "no project 1",
+            "terminal.start" | "terminal.rename" | "terminal.close" => "no terminal 1",
+            _ => "no terminal has this shell",
+        };
+        let no = json!({"code": "not_found", "message": message});
+        assert_eq!(said, json!({"id": 1, "error": no}), "{method}");
     }
 }
 
