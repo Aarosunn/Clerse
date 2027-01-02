@@ -71,6 +71,7 @@ pub(crate) struct App {
     _data_lock: Option<std::fs::File>,
     pub perms: control::permissions::Permissions,
     pub events: broadcast::Sender<(ProjectId, Arc<EventMsg>)>,
+    numbers: Mutex<data::store::Numbers>,
     workspace_changes: Mutex<()>,
     account_changes: Mutex<()>,
     commands_changes: Mutex<()>,
@@ -229,10 +230,29 @@ impl App {
             }
             _ => None,
         };
-        let _ = self.events.send((project_id, Arc::new(msg)));
+        {
+            let mut numbers = self.numbers();
+            msg.n = self.next_in(&mut numbers);
+            let _ = self.events.send((project_id, Arc::new(msg)));
+        }
         if node_change && project_id != NO_PROJECT {
             self.note_activity(project_id, goes_on);
         }
+    }
+
+    fn numbers(&self) -> InOrder<std::sync::MutexGuard<'_, data::store::Numbers>> {
+        in_time::in_order(LockOrder::Numbers, || in_time::lock(&self.numbers))
+    }
+
+    fn next_in(&self, numbers: &mut data::store::Numbers) -> Option<u64> {
+        numbers.next(&self.store).unwrap_or_else(|e| {
+            eprintln!("clerse-daemon: an event goes out without a number: {e}");
+            None
+        })
+    }
+
+    pub(crate) fn stands_at(&self) -> clerse_protocol::Place {
+        self.numbers().at()
     }
 
     fn log_event(&self, event: &Event) {
@@ -672,9 +692,10 @@ impl App {
         tasks.spawn(fut);
     }
 
-    fn idle(store: data::store::Store) -> Self {
+    fn idle(store: data::store::Store, numbers: data::store::Numbers) -> Self {
         Self {
             store,
+            numbers: Mutex::new(numbers),
             _data_lock: None,
             started_at: data::store::now_ms(),
             program: None,
@@ -738,8 +759,14 @@ impl App {
     pub(crate) fn for_test(store: data::store::Store) -> Arc<Self> {
         Arc::new(Self {
             data_dir: std::env::temp_dir(),
-            ..Self::idle(store)
+            ..Self::idle_for_test(store)
         })
+    }
+
+    #[cfg(test)]
+    pub(crate) fn idle_for_test(store: data::store::Store) -> Self {
+        let numbers = data::store::Numbers::begin(&store).unwrap();
+        Self::idle(store, numbers)
     }
 }
 
@@ -771,6 +798,9 @@ impl Handle {
         if let Err(e) = self.app.store.flush_live_text() {
             eprintln!("clerse-daemon: could not save streamed text: {e}");
         }
+        if let Err(e) = self.app.numbers().end(&self.app.store) {
+            eprintln!("clerse-daemon: clients will read anew, the last number is not kept: {e}");
+        }
         for file in &self.files {
             let _ = std::fs::remove_file(file);
         }
@@ -797,6 +827,7 @@ pub async fn start(config: Config) -> io::Result<Handle> {
     let window_key = clerse_protocol::make_key(&key_file).map_err(|e| lock::named(&key_file, e))?;
     let store = open_store(&config)?;
     (store.remember_label(&drivers::claude::LABEL)).map_err(io::Error::other)?;
+    let numbers = data::store::Numbers::begin(&store).map_err(io::Error::other)?;
     let agents = config.agent_tools.and_then(|program| {
         communication::agent_socket::open(&program, &config.socket)
             .inspect_err(|e| eprintln!("clerse-daemon: chats cannot start agents: {e}"))
@@ -816,7 +847,7 @@ pub async fn start(config: Config) -> io::Result<Handle> {
         trash: config.trash,
         data_dir,
         clerse_home: config.clerse_home,
-        ..App::idle(store)
+        ..App::idle(store, numbers)
     });
     features::folder::resolve_old_answers(&app).map_err(|e| io::Error::other(e.message))?;
     features::transcripts::spawn_hourly_sweep(&app);

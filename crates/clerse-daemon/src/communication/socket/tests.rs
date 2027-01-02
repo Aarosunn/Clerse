@@ -172,7 +172,7 @@ async fn a_slow_list_of_sessions_holds_up_no_call_and_leaves_out_a_chat_begun_me
     let projects = dir.path().canonicalize().unwrap().join("projects");
     let app = Arc::new(App {
         transcripts_dir: projects.clone(),
-        ..App::idle(store)
+        ..App::idle_for_test(store)
     });
     let (project, _, reply) = chat_in(&app);
     std::fs::create_dir_all(projects.join("-p")).unwrap();
@@ -1104,10 +1104,11 @@ fn a_slow_look_at_a_chats_repos_holds_up_no_call_and_a_change_is_told_though_its
         drop(go_on);
         let there = [a, b].map(|path| json!({"path": path, "there": true}));
         let now = json!({"chat_id": chat, "repos": there});
-        let told = json!({"event": "chat_repos_updated", "chat": now});
+        let first = app.stands_at().n;
+        let told = |n| json!({"event": "chat_repos_updated", "chat": now, "n": first + n});
         let mut want = vec![
-            told.clone(),
-            told,
+            told(1),
+            told(2),
             json!({"id": 2, "result": now}),
             json!({"id": 3, "result": [now]}),
         ];

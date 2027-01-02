@@ -119,7 +119,6 @@ impl Env {
         self.start().await;
     }
 
-    /// A second home with the files of this one as they lie on the disk now: nothing was ended.
     pub(crate) fn as_after_a_crash(&self) -> Env {
         let dir = tempfile::tempdir().unwrap();
         for folder in ["data", "proj"] {

@@ -1,29 +1,61 @@
 use super::{DbResult, Store};
 use clerse_protocol::{Hex32, Place, RunId};
+use rusqlite::{named_params, params};
+
+const TAKEN_AT_ONCE: u64 = 100_000;
 
 pub(crate) struct Numbers {
     at: Place,
+    up_to: u64,
+    has_ended: bool,
 }
 
 impl Numbers {
-    pub(crate) fn begin(_store: &Store) -> DbResult<Self> {
-        let run = Hex32::try_from("0".repeat(32)).expect("32 hex digits");
-        let at = Place {
-            run: RunId(run),
-            n: 0,
-        };
-        Ok(Self { at })
+    pub(crate) fn begin(store: &Store) -> DbResult<Self> {
+        let begin = "INSERT INTO event_runs (run, first_n, up_to)
+                     SELECT lower(hex(randomblob(16))), n, n + :more
+                     FROM (SELECT coalesce(max(coalesce(last_n, up_to)), 0) + 1 AS n
+                           FROM event_runs)
+                     RETURNING run, first_n, up_to";
+        let more = named_params! {":more": (TAKEN_AT_ONCE - 1) as i64};
+        store.db().query_row(begin, more, |r| {
+            let run = Hex32::try_from(r.get::<_, String>(0)?).expect("16 bytes in hex");
+            Ok(Self {
+                at: Place {
+                    run: RunId(run),
+                    n: r.get::<_, i64>(1)? as u64,
+                },
+                up_to: r.get::<_, i64>(2)? as u64,
+                has_ended: false,
+            })
+        })
     }
 
     pub(crate) fn at(&self) -> Place {
         self.at.clone()
     }
 
-    pub(crate) fn next(&mut self, _store: &Store) -> DbResult<Option<u64>> {
+    pub(crate) fn next(&mut self, store: &Store) -> DbResult<Option<u64>> {
+        if self.has_ended {
+            return Ok(None);
+        }
+        if self.at.n == self.up_to {
+            self.store_in(store, "up_to", self.up_to + TAKEN_AT_ONCE)?;
+            self.up_to += TAKEN_AT_ONCE;
+        }
+        self.at.n += 1;
         Ok(Some(self.at.n))
     }
 
-    pub(crate) fn end(&mut self, _store: &Store) -> DbResult<()> {
+    pub(crate) fn end(&mut self, store: &Store) -> DbResult<()> {
+        self.has_ended = true;
+        self.store_in(store, "last_n", self.at.n)
+    }
+
+    fn store_in(&self, store: &Store, column: &str, n: u64) -> DbResult<()> {
+        let set = format!("UPDATE event_runs SET {column} = ?2 WHERE run = ?1");
+        let run = String::from(self.at.run.0.clone());
+        store.db().execute(&set, params![run, n as i64])?;
         Ok(())
     }
 }
@@ -31,8 +63,6 @@ impl Numbers {
 #[cfg(test)]
 mod tests {
     use super::*;
-
-    const BLOCK: u64 = 100_000;
 
     fn open(dir: &tempfile::TempDir) -> Store {
         Store::open(&dir.path().join("runs.db")).unwrap()
@@ -55,8 +85,8 @@ mod tests {
             (0, true),
             (3, false),
             (0, false),
-            (2 * BLOCK, false),
-            (BLOCK, true),
+            (2 * TAKEN_AT_ONCE, false),
+            (TAKEN_AT_ONCE, true),
             (1, true),
         ] {
             let store = open(&dir);
@@ -111,7 +141,7 @@ mod tests {
         let refuse = "CREATE TRIGGER refused BEFORE UPDATE ON event_runs
                       BEGIN SELECT RAISE(ABORT, 'no room'); END";
         store.db().execute_batch(refuse).unwrap();
-        let of_this_block = BLOCK - 1;
+        let of_this_block = TAKEN_AT_ONCE - 1;
         give(&mut numbers, &store, of_this_block);
         let last = numbers.at();
         for _ in 0..2 {

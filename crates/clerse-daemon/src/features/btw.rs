@@ -1583,7 +1583,7 @@ read -r more
         let app = Arc::new(App {
             claude_bin: dir.path().join("no-cli"),
             data_dir: dir.path().to_owned(),
-            ..App::idle(store)
+            ..App::idle_for_test(store)
         });
         let p = blank_project(&app);
         let (user, done) = (Role::User, NodeStatus::Done);
