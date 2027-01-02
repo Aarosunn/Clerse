@@ -463,9 +463,11 @@ pub struct Model {
     cwd: String,
     pub home: Option<String>,
     pub daemon_paths: (String, String),
+    of: machine::Of,
     error_status: Option<String>,
     pub(super) closed: Option<String>,
     unreachable: Option<NoDaemon>,
+    unreachable_when_late: Option<NoDaemon>,
     pub pressed: Option<Press>,
     status_node: Option<(NodeId, String)>,
     stopping: Option<(stopping::Stoppable, String)>,
@@ -650,7 +652,9 @@ impl Model {
             error_status: None,
             closed: None,
             unreachable: None,
+            unreachable_when_late: None,
             pressed: None,
+            of: Default::default(),
             status_node: None,
             stopping: None,
             in_place: HashMap::new(),
@@ -1100,6 +1104,8 @@ mod keys;
 pub mod looks;
 mod lost;
 mod lost_answers;
+mod machine;
+pub use machine::{FarPath, MachineKey};
 mod nav;
 pub mod no_daemon;
 mod notes;

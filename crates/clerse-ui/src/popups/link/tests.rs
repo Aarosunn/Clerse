@@ -278,3 +278,28 @@ fn a_host_the_system_reads_otherwise_is_named() {
     assert_eq!(named("https://%D0%B0pple.com"), apple);
     assert_eq!(named("https:evil.example"), Some("evil.example".into()));
 }
+
+#[gpui::test]
+fn a_link_of_a_far_chat_opens_no_file_and_no_program_here(cx: &mut TestAppContext) {
+    for (address, is_offered) in [
+        ("https://a.example/x", true),
+        ("http://a.example/x", true),
+        ("mailto:a@b.example", true),
+        ("file:///etc/hosts", false),
+        ("FILE:///etc/hosts", false),
+        ("zed://file/etc/hosts", false),
+        ("ssh://a.example", false),
+    ] {
+        let (wb, cx) = open(&format!("See [this]({address})"), cx);
+        wb.update_in(cx, |t, w, cx| {
+            t.with_live(w, cx, |l| l.model.is_of_far_machine("Server"));
+        });
+        click(cx, LINK);
+        assert!(shown(&wb, cx).is_some(), "{address}");
+        let offered = cx.debug_bounds("link-open").is_some();
+        assert_eq!(offered, is_offered, "{address}");
+        click(cx, "link-copy");
+        let copied = cx.read_from_clipboard().and_then(|c| c.text());
+        assert_eq!(copied.as_deref(), Some(address));
+    }
+}

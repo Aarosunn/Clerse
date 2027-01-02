@@ -1,10 +1,8 @@
-use clerse_daemon::{Config, GUARD_ARG, RELAY_ARG, eprintln, run};
+use clerse_daemon::{Config, DB_FILE, GUARD_ARG, RELAY_ARG, eprintln, run};
+use clerse_protocol::BRIDGE_ARG;
 use clerse_sprig::{TextHalf, switched_off};
 use std::path::PathBuf;
 use std::process::ExitCode;
-
-/// Not v0.1.0's `clerse.db` (ADR 0027).
-const DB_FILE: &str = "canvas.db";
 
 const BUNDLED_SPRIGS: [TextHalf; 0] = [];
 
@@ -15,6 +13,7 @@ fn main() -> ExitCode {
     }
     match std::env::args_os().nth(1) {
         Some(arg) if arg == GUARD_ARG => clerse_daemon::guard(),
+        Some(arg) if arg == BRIDGE_ARG => clerse_daemon::connect(),
         None => {
             clerse_daemon::memory::keep_little();
             daemon()
@@ -28,6 +27,9 @@ Usage: clerse-daemon
 
 The part of Clerse that runs in the background: it keeps the chats and runs the CLIs.
 `clerse` starts it by itself.
+
+Commands:
+  connect        pass a window on another machine on to the running one (used over ssh)
 
 Options:
   -h, --help     print this and exit

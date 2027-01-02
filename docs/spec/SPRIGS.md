@@ -59,7 +59,7 @@ A sprig may have only one half. The halves meet only over the socket, like the a
 
 `TextHalf` is the daemon half and the part of the app half that both need; `AppHalf` holds it. All of it is read once, at the start, and nothing is loaded while a program runs. Of the points below, 3 (the "Fix" button) and 6 (typed text at rest) are not built.
 
-**The switches.** `sprigs.json` in the data folder turns bundled sprigs off by name: `{"off": ["latex"]}`. Each program reads it when it starts, so a change counts after both were started again. Without the file all are on. A file that cannot be read turns none off, and the program says so on stderr. A name that no bundled sprig has does nothing. The app has no control for it yet.
+**The switches.** `sprigs.json` in the data folder turns bundled sprigs off by name: `{"off": ["latex"]}`. Each program reads the one on its own machine when it starts, so a change counts after both were started again. Without the file all are on. A file that cannot be read turns none off, and the program says so on stderr. A name that no bundled sprig has does nothing. The app has no control for it yet.
 
 ## The points LaTeX needs
 

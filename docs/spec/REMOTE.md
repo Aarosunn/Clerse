@@ -12,7 +12,7 @@
 9. No laptop is connected and an agent asks for permission: it is denied after 60 s as today, and the agent goes on. A question waits.
 10. A server's canvas has no terminals until their missing part is built, which is done now, in v0.2.7. Not yet: the phone, one waiting list for all machines, moving a chat; whether chats of laptop and server may share a canvas stays open.
 
-Design of 2027-01-02, approved by the owner that day. The decision is ADR 0052. Of it the daemon's half of `files` is built (§6 pictures, §7), and the store of the copy here (§5, `state/copy.rs` in `clerse-model`), which nothing uses yet. **[C]** marks a choice by Claude; the owner decided: `ssh` carries it, Tailscale at most as a network below (Clerse neither needs nor installs it), Clerse installs and updates its daemon there, small now on a base that stays.
+Design of 2027-01-02, approved by the owner that day. The decision is ADR 0052. Built of it: the daemon's half of `files` (§6 pictures, §7), and the connection (§1 and, of §2, `machine`, `client`, `now`), by the setting `CLERSE_MACHINE` only (`DEVELOPING.md`), and the store of the copy here (§5, `state/copy.rs` in `clerse-model`), which nothing uses yet. **[C]** marks a choice by Claude; the owner decided: `ssh` carries it, Tailscale at most as a network below (Clerse neither needs nor installs it), Clerse installs and updates its daemon there, small now on a base that stays.
 
 Where code of today is named, paths are short: `app/`, `state/`, `viewer/`, `chat/` and `hub/` lie in `crates/clerse-ui/src` and `crates/clerse-ui/model/src`, `communication/`, `execution/`, `features/`, `data/`, `lib.rs`, `lock.rs`, `program.rs` and `main.rs` in `crates/clerse-daemon/src`, `key.rs`, `paths.rs`, `events.rs`, `messages.rs` and `records.rs` in `crates/clerse-protocol/src`.
 
@@ -79,6 +79,8 @@ Words: **far** is the other machine, **here** the one with the window. A **place
 | `no_key`, `no_answer`, a first line that is none | `needs_you` | the bridge's `why` | no |
 | no bridge line after 30 s **[C]** | `needs_you` | "ssh waits for something, maybe a touch of your security key." The app ends it after 60 s | no |
 
+Where the table says `ssh <name>`, the sentence has the name that `ssh` gets. Until §8 is built the app starts no far daemon: after `no_daemon` the user reads "Clerse does not run on <name>." (`needs_you`), and after an older or newer daemon that one of the two must be updated. Until §5 is built `offline` too waits for a click, after one new try at once.
+
 `needs_you` and `no_clerse` are tried again on a click only. A far daemon that is `locked`, newer or older: §8.
 
 **The daemon there** is an ordinary one. Its socket lies in the data folder, `<data_dir>/clerse.sock`, given by `CLERSE_SOCKET` at its start **[C]**: the runtime folder, where `paths.rs` puts it, can be emptied when the last login ends. (`TERMINAL.md` does the same for the shells.) The agents' socket lies beside it. A path too long for a socket (107 bytes) is refused by the installer with a sentence.
@@ -91,7 +93,7 @@ Words: **far** is the other machine, **here** the one with the window. A **place
 
 | | |
 |---|---|
-| param `client?` | 32 lowercase hex digits, random for each running app. When a connection opens with a `client` that an older one has, the daemon closes the older one first: what was read from it but not begun is dropped, what was begun is finished. So a dead connection never holds on, and a late request of it cannot arrive after the new one. Anything else than 32 such digits is `bad_request`. A second connection that the same app opens on purpose (`store_text_on_its_own_connection`, `app/client.rs`) sends none |
+| param `client?` | 32 lowercase hex digits, random for each running app. When a connection opens with a `client` that an older one has, the daemon closes the older one first: what was read from it but not begun is dropped, what was begun is finished, and only then is the new one answered. It waits three seconds at most: a request that stands still must not keep the app out. Such a one goes on, and with its id (§4) it is still done once. So a dead connection never holds on, and a late request of it cannot arrive after the new one. Anything else than 32 such digits is `bad_request`. A second connection that the same app opens on purpose (`store_text_on_its_own_connection`, `app/client.rs`) sends none |
 | `can?: string[]` | what this daemon does of this page: `numbers` (§3), `once` (§4), `files` (§7), `terminals` (§7). Each daemon half adds its word in the change that builds it. Unknown words are skipped |
 | `machine?: {"id": string}` | the lasting id, 32 lowercase hex digits |
 | `at?: Place` | where the numbers stand now (§3). With `numbers` or `once`, and then every event has its `n` |
@@ -109,7 +111,7 @@ A daemon asked for something of this page that it does not do answers `bad_reque
 
 **The app keys all it knows by `(machine, id)`.** The ids on the wire and in SQLite stay as they are. This machine has the key `here`, so nothing local changes. One model for each machine, never one list with both, and one connection for each machine opened since the app's start, kept until its end **[C]**: so switching waits for nothing.
 - Two names with one id: the second is refused, "That is <name> already." A copied database on two machines looks the same; its places differ (§3), so nothing mixes, but both cannot be in the list. Known limit.
-- Another id under a known name: "This is another Clerse than before." It gets a copy of its own; the old one stays until it is forgotten.
+- Another id under a known name: "This is another Clerse than before." A running app does not go on with it; the next start does. It gets a copy of its own; the old one stays until it is forgotten.
 
 **Two laptops** are two clients, as two windows are today. What one answers or changes the other hears by events; a message on a chat that went on is refused with `went_on` and stays in its box; a canvas or card changed on both gives `conflict` and goes on top (`PROTOCOL.md`).
 
@@ -301,7 +303,7 @@ One connection carries all **[C]**. A second one, or a second `ssh`, would need 
 
 ### Paths
 
-A path of a far chat is text. The app keeps it as `FarPath(machine, String)`, never as `PathBuf`, so no function that touches the disk here takes it. "Open in …" says "This file is on <name>." Copying the path works. What this page's calls return is shown, never opened, started or used as a file name here.
+A path of a far chat is text. The app keeps it as `FarPath(machine, String)`, never as `PathBuf`, so no function that touches the disk here takes it. "Open in …" says "This file is on <name>." Copying the path works. Of the links in a far chat only `http`, `https` and `mailto` open; any other (`file:`, an editor's) can only be copied. What this page's calls return is shown, never opened, started or used as a file name here.
 
 ### Folders and files: `files`
 

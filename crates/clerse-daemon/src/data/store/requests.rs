@@ -1,5 +1,7 @@
 use super::{DbResult, Store, enum_from_row, enum_str, now_ms, settings::set_setting_on, to_json};
-use clerse_protocol::{ErrorCode, Place};
+use clerse_protocol::{ErrorCode, MachineId, Place};
+use rusqlite::Error::FromSqlConversionFailure;
+use rusqlite::types::Type;
 use rusqlite::{Connection, OptionalExtension, params};
 use serde::{Deserialize, Serialize};
 use serde_json::json;
@@ -10,9 +12,10 @@ const KEPT_MS: i64 = 30 * 24 * 60 * 60 * 1000;
 const KEPT_AT_MOST: i64 = 100_000;
 const FLOOR: &str = "requests_floor";
 const SECRET: &str = "requests_secret";
+const MACHINE: &str = "machine_id";
 
-pub(crate) fn is_of_the_requests(key: &str) -> bool {
-    key == FLOOR || key == SECRET
+pub(crate) fn is_kept_by_clerse(key: &str) -> bool {
+    [FLOOR, SECRET, MACHINE].contains(&key)
 }
 
 #[derive(Debug, Clone, PartialEq, Eq)]
@@ -132,14 +135,23 @@ impl Store {
     }
 
     pub(crate) fn requests_secret(&self) -> DbResult<String> {
-        let secret = "SELECT value_json FROM settings WHERE scope = 'global' AND key = ?1";
+        self.made_once(SECRET, 32)
+    }
+
+    pub(crate) fn machine_id(&self) -> DbResult<MachineId> {
+        let id = self.made_once(MACHINE, 16)?;
+        serde_json::from_str(&id).map_err(|e| FromSqlConversionFailure(0, Type::Text, e.into()))
+    }
+
+    fn made_once(&self, key: &str, bytes: u32) -> DbResult<String> {
+        let there = "SELECT value_json FROM settings WHERE scope = 'global' AND key = ?1";
         let new = "INSERT INTO settings (scope, key, value_json)
-                   VALUES ('global', ?1, json_quote(lower(hex(randomblob(32)))))
+                   VALUES ('global', ?1, json_quote(lower(hex(randomblob(?2)))))
                    RETURNING value_json";
         let db = self.db();
-        match db.query_row(secret, [SECRET], |r| r.get(0)).optional()? {
-            Some(secret) => Ok(secret),
-            None => db.query_row(new, [SECRET], |r| r.get(0)),
+        match db.query_row(there, [key], |r| r.get(0)).optional()? {
+            Some(there) => Ok(there),
+            None => db.query_row(new, params![key, bytes], |r| r.get(0)),
         }
     }
 

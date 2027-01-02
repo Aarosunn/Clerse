@@ -24,6 +24,17 @@ CLERSE_CODEX_BIN=none CLERSE_AGY_BIN=none CLERSE_CLAUDE_BIN=$PWD/.target/debug/c
 
 These variables only reach a daemon that the window starts. If one is already running, stop it (`pkill -x clerse-daemon`) before you switch between fake and real. `CLERSE_SOCKET` and `CLERSE_DATA_DIR` leave your own data alone. The projects' own folders are then in `projects/` of the data folder; `CLERSE_HOME`, if set, wins (so the command drops it), and without both they are in `~/.clerse`.
 
+## A daemon on another machine
+
+There is no button for it yet. Write the machine into `machines.json` in the app's data folder, then start the app with its name:
+
+```sh
+echo '{"version":1,"machines":[{"name":"Server","ssh":"myserver"}]}' > ~/.local/share/clerse/machines.json
+CLERSE_MACHINE=Server .target/debug/clerse
+```
+
+`ssh` is the name you give to `ssh`, and your own settings, login agent and known hosts hold. Over there `~/.local/lib/clerse/current/clerse-daemon` must lie and a daemon must run already: the app neither installs nor starts one. The whole design: [REMOTE.md](spec/REMOTE.md). The tests use a machine of their own (`crates/clerse-far`).
+
 ## Checks
 
 - `just check`: `cargo fmt --check`, clippy with and without the `replay` feature, all tests, doc tests, and gpui's own tests.
@@ -221,7 +232,7 @@ line.cut_at_random(Way::Back, 0..50_000);     // or cut_after(way, bytes)
 
 | Path | What it is |
 |---|---|
-| `crates/clerse-protocol` | Every message, record and event of the socket (serde types), socket and data paths. No I/O but the key file (`key.rs`), which whoever opens or shares the socket uses. |
+| `crates/clerse-protocol` | Every message, record and event of the socket (serde types), socket and data paths. No I/O but the key file (`key.rs`), which whoever opens or shares the socket uses, and the look at who holds the data folder (`bridge.rs`). |
 | `crates/clerse-daemon` | SQLite store, permission bridge, session pool, socket server, the drivers for `claude`, `codex` and `agy`, features (side questions, chat, plan, context, views, …), and the stand-in CLIs. |
 | `crates/clerse-far` | For tests only: another machine behind `ssh`, with a daemon and the fake CLI, and a line to it with delay, little bandwidth and cuts. See [A far machine in a test](#a-far-machine-in-a-test). |
 | `crates/clerse-genui` | The figures an agent draws in a reply: reads the text of a `ui` block, lays it out, forms it and paints it. Knows neither the daemon nor the app; tried out in `dev/genui`. In the app: `crates/clerse-ui/src/figures/` puts them in the place of their code blocks. |

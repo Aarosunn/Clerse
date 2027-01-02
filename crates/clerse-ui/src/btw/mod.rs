@@ -28,7 +28,7 @@ use crate::canvas::room::Beside;
 use crate::canvas::scene::{Rect, WinId, WinKind};
 use crate::chat::input::Submitted;
 use crate::chat::items::CommandPart;
-use crate::chat::live::{Live, unix_ms};
+use crate::chat::live::Live;
 use crate::chat::note_editor::{NoteEditor, btw_box};
 use crate::chat::queue::Message;
 use crate::derive::question_about;
@@ -603,11 +603,11 @@ impl Workbench {
         if let Some(view) = view_of_win(win) {
             let mine = l.model.asides.iter().filter(|a| a.view_id == Some(view));
             let list: Vec<&Aside> = mine.collect();
-            return (history_rows(&list, unix_ms()), figure::EMPTY);
+            return (history_rows(&list, l.model.unix_ms()), figure::EMPTY);
         }
         let list = window_asides(&l.model.nodes, &l.win_of_node, &l.model.asides, win);
         let branch = (l.model.nodes.iter()).any(|n| n.id == win as NodeId && !n.is_chat());
-        (history_rows(&list, unix_ms()), empty_text(branch))
+        (history_rows(&list, l.model.unix_ms()), empty_text(branch))
     }
 
     fn panel_el(

@@ -114,7 +114,7 @@ impl Workbench {
             empty: w.none[usize::from(branch)],
             all: all.then_some(w.all),
         };
-        let now = crate::chat::live::unix_ms();
+        let now = l.model.unix_ms();
         let on = |id| open.is_some_and(|o| o.tabs.contains(&id));
         let rows = (of.iter())
             .map(|e| row(e, s.key.kind, on(e.id), now))
