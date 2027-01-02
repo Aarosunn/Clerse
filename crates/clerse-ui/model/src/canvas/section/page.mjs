@@ -1,5 +1,5 @@
 // Writes page.json: what the UX page's own tiling functions do for a list of random steps.
-//   node crates/clerse-ui/src/canvas/section/page.mjs     (from the repo root; free, about 1 s)
+//   node crates/clerse-ui/model/src/canvas/section/page.mjs     (from the repo root; free, about 1 s)
 // The functions are taken from docs/artifact/versions/ux/index.html as they stand; only the event
 // handlers around them (a press, a move, a release) are written out here. `tests.rs` replays the
 // same steps through `canvas::section` and compares every rect.
