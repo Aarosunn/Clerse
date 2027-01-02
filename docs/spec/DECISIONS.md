@@ -840,3 +840,18 @@ Before, every new process copied the session. So the terminal listed old copies,
 - **The QR code is made in the app** with `qrcodegen` (MIT, 15 KB, no dependencies), so the link goes to no service. The link is only in the app's memory, and in the clipboard once the user copies it. A test reads the drawn code back with `rqrr` (MIT or Apache-2.0, a part under ISC, 51 KB, tests only).
 - **A message from the phone is the user's own** (2026-12-31, job 635): it and its answer are stored like a message typed here, also after the switch is off if it was queued before. Only the CLI's own announcement makes a turn one (DRIVERS.md, §8); the guard against turns nobody asked for stays for all others. Its permission mode is the chat's, and what it asks goes through the bridge. If it cannot be stored in its chat (wiped, deleted, no right to the folder), its turn is ended and a notice says so, without its words. `/wipe` and `/clear` wait while one is being taken.
 - Rejected: `--remote-control` at the start (it would be on for a whole process from its first word, and changes how chats start); a setting that switches it on (the user would not see that the chat leaves the computer).
+
+## ADR 0053: A sprig is an extension, and the core never names one
+2027-01-02 · accepted (owner's job; what the owner did not decide is marked **[C]** in the page). Replaces the line "Plugin host" in SPEC §9; changes no decision of SPEC §4. The whole design: `SPRIGS.md`. Not built.
+
+**Why.** Formulas are spread over the message box, the chat, the side questions, the titles, the protocol and a saved field. Not everyone needs them. The next such feature would be woven in the same way, and each makes the core harder to read and to trust.
+
+- **Core** is what others build on, what must be trusted, or what almost everyone needs on day one. The rest can be a sprig; only LaTeX is decided.
+- **A sprig depends on the core, never the other way.** It does what a point offers. It never approves a permission, reads a login or changes core.
+- **Two halves:** one runs on the machine of the chat, in the daemon, one in the app. They meet only over the socket.
+- **The points come from LaTeX,** seven of them, found in today's code. No point is made for a sprig that does not exist.
+- **Bundled sprigs are our own code, built in.** So the rules hold by what the points offer and by review, not by a wall.
+- **Saved data stays:** `formula` in a side question and in `aside.ask` keep their names until the owner says otherwise.
+- Actions, events, panels, agent tools and storage of its own are a direction only.
+- Open, for the owner: sprigs of other people, and new UI from them. The page lists what that would need.
+- Rejected for now: a sandbox, an installer and a library of sprigs. They serve only sprigs of other people.
