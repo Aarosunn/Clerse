@@ -1,13 +1,14 @@
 //! The socket to the daemon. Which daemon it goes on with: ADR 0027; one that stands still: ADR
 //! 0036.
 
+pub mod again;
 mod writer;
 
 use self::writer::{Limits, Writer};
 use crate::state::no_daemon::{Age, NoDaemon, Press, age_of};
 use clerse_protocol::{
-    Call, DaemonVersion, ErrorCode, Node, Outcome, ProjectId, Request, RpcError, ServerMsg, View,
-    ViewId, ViewItem, encode,
+    Call, DaemonVersion, ErrorCode, Node, Outcome, Place, ProjectId, Request, RpcError, ServerMsg,
+    View, ViewId, ViewItem, encode,
 };
 use futures::channel::mpsc::{UnboundedReceiver, unbounded};
 use std::collections::{HashMap, HashSet};
@@ -51,6 +52,7 @@ pub struct Conn {
     pending: HashMap<u64, Call>,
     lists: Lists,
     socket: PathBuf,
+    pub place: Option<Place>,
 }
 
 pub struct Open {
@@ -433,6 +435,7 @@ struct Link {
     next_id: u64,
     put_aside: Option<String>,
     started_at: i64,
+    place: Option<Place>,
 }
 
 impl Link {
@@ -449,6 +452,7 @@ impl Link {
             next_id: first_id(),
             put_aside: None,
             started_at: 0,
+            place: None,
         })
     }
 
@@ -496,6 +500,7 @@ impl Link {
                 locked = version.locked.then_some(version.pid);
                 self.put_aside = version.put_aside.take();
                 self.started_at = version.started_at;
+                self.place = again::place_of(&version);
                 Ok(version)
             }
             Err(e) if e.code == ErrorCode::NotAllowed => {
@@ -563,6 +568,7 @@ impl Link {
             pending: HashMap::new(),
             lists,
             socket: self.socket,
+            place: self.place,
         };
         Ok((conn, rx))
     }
@@ -674,15 +680,26 @@ fn in_own_session(command: &mut Command) -> &mut Command {
 
 #[cfg(any(test, feature = "test-support"))]
 pub fn pair() -> (Connection, UnixStream) {
+    pair_from(0, None)
+}
+
+#[cfg(any(test, feature = "test-support"))]
+pub fn pair_with(version: &DaemonVersion) -> (Connection, UnixStream) {
+    pair_from(first_id(), again::place_of(version))
+}
+
+#[cfg(any(test, feature = "test-support"))]
+fn pair_from(next_id: u64, place: Option<Place>) -> (Connection, UnixStream) {
     let (mine, daemon) = UnixStream::pair().unwrap();
     let link = Link {
         socket: PathBuf::new(),
         key: Err(String::new()),
         reader: BufReader::new(mine.try_clone().unwrap()),
         writer: mine,
-        next_id: 0,
+        next_id,
         put_aside: None,
         started_at: 0,
+        place,
     };
     (link.run().unwrap(), daemon)
 }
