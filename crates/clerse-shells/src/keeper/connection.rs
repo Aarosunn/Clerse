@@ -1,4 +1,4 @@
-use super::held::{Held, bad_request, internal};
+use super::held::{Held, Wanted, bad_request, internal};
 use super::shells::{Shells, not_held};
 use clerse_protocol::keeper::{Call, Event, HeldShell, Hello, PROTOCOL, Request, Said};
 use clerse_protocol::{ErrorCode, Outcome, Response, RpcError, ShellName, TerminalShown, encode};
@@ -29,7 +29,7 @@ pub(super) enum Done {
     Hello,
     List,
     Opened(Weak<Held>),
-    Shown(Weak<Held>, u64),
+    Shown(Weak<Held>, Wanted),
     NothingShownYet,
 }
 
@@ -146,7 +146,11 @@ pub(super) async fn carry_out(shells: Arc<Shells>, call: Call) -> Result<Done, R
             return Ok(Done::Opened(Arc::downgrade(&held)));
         }
         Call::Read {
-            shell, from, wait, ..
+            shell,
+            from,
+            wait,
+            most,
+            skip,
         } => {
             let until = Instant::now() + LONGEST_WAIT;
             let held = shells.find(&shell);
@@ -160,7 +164,10 @@ pub(super) async fn carry_out(shells: Arc<Shells>, call: Call) -> Result<Done, R
             } else {
                 held.await?
             };
-            return Ok(Done::Shown(Arc::downgrade(&held), from));
+            return Ok(Done::Shown(
+                Arc::downgrade(&held),
+                Wanted { from, most, skip },
+            ));
         }
         Call::Write {
             shell,
@@ -183,7 +190,7 @@ impl Done {
             }),
             Self::List => serde_json::to_value(shells.list()),
             Self::Opened(held) => serde_json::to_value(still_held(&held)?.as_it_is()),
-            Self::Shown(held, from) => serde_json::to_value(still_held(&held)?.shown(from)),
+            Self::Shown(held, wanted) => serde_json::to_value(still_held(&held)?.shown(&wanted)),
             Self::NothingShownYet => serde_json::to_value(TerminalShown {
                 from: 0,
                 end: 0,

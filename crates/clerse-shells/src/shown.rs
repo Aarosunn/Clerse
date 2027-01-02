@@ -2,8 +2,11 @@ use crate::Size;
 use crate::before::Before;
 use std::collections::VecDeque;
 use std::fmt;
+use std::ops::Range;
 
 const LINE_SOUGHT: u64 = 4096;
+const FAR_BEHIND: u64 = 256 * 1024;
+const LEFT_BY_A_SKIP: u64 = 64 * 1024;
 
 pub struct Kept {
     bytes: VecDeque<u8>,
@@ -17,7 +20,8 @@ pub struct Kept {
 pub struct Since {
     pub first: u64,
     pub next: u64,
-    pub is_cut: bool,
+    pub start: Option<Vec<u8>>,
+    pub skipped: Option<u64>,
     pub pieces: Vec<Piece>,
 }
 
@@ -47,8 +51,7 @@ impl Kept {
             self.drop_first(too_many, &mut added);
             let sought = (limit_at + LINE_SOUGHT).saturating_sub(self.first_held()) as usize;
             let coming = self.bytes.iter().chain(added).copied();
-            let more = (self.before.to_a_line(coming.clone().take(sought)))
-                .unwrap_or_else(|| self.before.to_a_place_to_cut(coming));
+            let more = self.before.to_the_cut(coming, sought);
             self.drop_first(more, &mut added);
         }
         self.bytes.extend(added);
@@ -75,31 +78,66 @@ impl Kept {
     }
 
     pub fn since(&self, from: u64) -> Since {
-        self.part(from, usize::MAX)
+        self.part(from, usize::MAX, false)
     }
 
-    pub fn part(&self, from: u64, most: usize) -> Since {
-        let first = from.clamp(self.first_held(), self.next);
+    pub fn part(&self, from: u64, most: usize, skip: bool) -> Since {
+        let oldest = from.clamp(self.first_held(), self.next);
+        let is_far_behind = self.next - oldest > FAR_BEHIND;
+        let (first, start, skipped) = if skip && is_far_behind {
+            let (first, before) = self.cut_near_the_end();
+            (first, Some(before.start()), Some(first - oldest))
+        } else {
+            let start = (from < self.first_held()).then(|| self.start());
+            (oldest, start, None)
+        };
         let next = self.next.min(first.saturating_add(most as u64));
-        let ends = self.sizes.iter().skip(1).map(|&(start, _)| start);
-        let pieces = self
-            .sizes
-            .iter()
-            .zip(ends.chain([self.next]))
-            .filter_map(|(&(start, size), end)| {
-                let (start, end) = (start.max(first), end.min(next));
-                (start < end).then(|| Piece {
-                    size,
-                    bytes: self.copy(start, end),
-                })
-            })
-            .collect();
         Since {
             first,
             next,
-            is_cut: from < self.first_held(),
-            pieces,
+            start,
+            skipped,
+            pieces: self.pieces(first..next),
         }
+    }
+
+    fn pieces(&self, range: Range<u64>) -> Vec<Piece> {
+        let pieces = self.at_each_size().filter_map(|(size, stretch)| {
+            let part = common(&stretch, &range);
+            (!part.is_empty()).then(|| Piece {
+                size,
+                bytes: self.slices(part).concat(),
+            })
+        });
+        pieces.collect()
+    }
+
+    fn cut_near_the_end(&self) -> (u64, Before) {
+        let limit_at = self.next - LEFT_BY_A_SKIP;
+        let mut before = self.before.clone();
+        self.read(&mut before, self.first_held()..limit_at);
+        let coming = self.slices(limit_at..self.next).into_iter().flatten();
+        let more = before.to_the_cut(coming.copied(), LINE_SOUGHT as usize);
+        let first = limit_at + more as u64;
+        self.read(&mut before, limit_at..first);
+        (first, before)
+    }
+
+    fn read(&self, before: &mut Before, range: Range<u64>) {
+        for (size, stretch) in self.at_each_size() {
+            for bytes in self.slices(common(&stretch, &range)) {
+                before.read(bytes, size);
+            }
+            if range.start < stretch.end && stretch.end <= range.end && stretch.end < self.next {
+                before.resized();
+            }
+        }
+    }
+
+    fn at_each_size(&self) -> impl Iterator<Item = (Size, Range<u64>)> {
+        let ends = self.sizes.iter().skip(1).map(|&(start, _)| start);
+        let sizes = self.sizes.iter().zip(ends.chain([self.next]));
+        sizes.map(|(&(start, size), end)| (size, start..end))
     }
 
     pub fn end(&self) -> u64 {
@@ -122,10 +160,9 @@ impl Kept {
             };
             let held = at_this_size.min(self.bytes.len());
             let (gone, rest) = added.split_at(at_this_size - held);
-            let (front, back) = self.bytes.as_slices();
-            let in_front = held.min(front.len());
             let size = self.sizes[0].1;
-            for bytes in [&front[..in_front], &back[..held - in_front], gone] {
+            let [front, back] = slices(&self.bytes, 0..held);
+            for bytes in [front, back, gone] {
                 self.before.read(bytes, size);
             }
             self.bytes.drain(..held);
@@ -148,10 +185,25 @@ impl Kept {
         self.next - self.bytes.len() as u64
     }
 
-    fn copy(&self, start: u64, end: u64) -> Vec<u8> {
+    fn slices(&self, range: Range<u64>) -> [&[u8]; 2] {
         let at = |number: u64| (number - self.first_held()) as usize;
-        self.bytes.range(at(start)..at(end)).copied().collect()
+        slices(&self.bytes, at(range.start)..at(range.end))
     }
+}
+
+fn common(stretch: &Range<u64>, range: &Range<u64>) -> Range<u64> {
+    let start = stretch.start.clamp(range.start, range.end);
+    start..stretch.end.clamp(start, range.end)
+}
+
+fn slices(bytes: &VecDeque<u8>, range: Range<usize>) -> [&[u8]; 2] {
+    let (front, back) = bytes.as_slices();
+    let in_front = |at: usize| at.min(front.len());
+    let in_back = |at: usize| at.saturating_sub(front.len());
+    [
+        &front[in_front(range.start)..in_front(range.end)],
+        &back[in_back(range.start)..in_back(range.end)],
+    ]
 }
 
 impl fmt::Debug for Kept {
@@ -282,7 +334,8 @@ mod tests {
         let more = Since {
             first: 2,
             next: 6,
-            is_cut: false,
+            start: None,
+            skipped: None,
             pieces: vec![piece(80, b"cd"), piece(90, b"ef")],
         };
         assert_eq!(kept.since(read.next), more);
@@ -298,13 +351,14 @@ mod tests {
         let part = |first, next, pieces| Since {
             first,
             next,
-            is_cut: first == 2,
+            start: (first == 2).then(Vec::new),
+            skipped: None,
             pieces,
         };
         let pieces = vec![piece(80, b"cdef"), piece(90, b"g")];
-        assert_eq!(kept.part(0, 5), part(2, 7, pieces));
-        assert_eq!(kept.part(7, 5), part(7, 8, vec![piece(90, b"h")]));
-        assert_eq!(kept.part(4, 1), part(4, 5, vec![piece(80, b"e")]));
+        assert_eq!(kept.part(0, 5, true), part(2, 7, pieces));
+        assert_eq!(kept.part(7, 5, true), part(7, 8, vec![piece(90, b"h")]));
+        assert_eq!(kept.part(4, 1, false), part(4, 5, vec![piece(80, b"e")]));
         assert_eq!(kept.end(), 8);
     }
 
@@ -315,11 +369,12 @@ mod tests {
         let late = Since {
             first: 2,
             next: 6,
-            is_cut: true,
+            start: Some(vec![]),
+            skipped: None,
             pieces: vec![piece(80, b"cdef")],
         };
         assert_eq!(kept.since(1), late);
-        assert!(!kept.since(2).is_cut);
+        assert_eq!(kept.since(2).start, None);
     }
 
     #[test]
@@ -330,7 +385,8 @@ mod tests {
             let nothing = Since {
                 first: 2,
                 next: 2,
-                is_cut: false,
+                start: None,
+                skipped: None,
                 pieces: vec![],
             };
             assert_eq!(kept.since(from), nothing);
@@ -490,6 +546,93 @@ mod tests {
         kept.add(&vec![b'g'; 100 * 1024 - 7]);
         assert!(held(&kept).starts_with(b"fg"));
         assert_eq!(kept.start(), b"\x1b[0m\x1b[38;5;1m");
+    }
+
+    fn assert_skips_like_a_small_keeper(what: &str, printed: &[(u16, Vec<u8>)]) {
+        let small_limit = LEFT_BY_A_SKIP as usize;
+        let [mut small, mut large] = [small_limit, 400 * 1024].map(kept);
+        for (cols, bytes) in printed {
+            for kept in [&mut small, &mut large] {
+                kept.resized(*cols, 24);
+                kept.add(bytes);
+            }
+        }
+        let oldest = large.since(0).first;
+        let skips = large.part(0, usize::MAX, true);
+        let like = Since {
+            start: Some(small.start()),
+            skipped: Some(small.since(0).first - oldest),
+            ..small.since(0)
+        };
+        assert!(skips == like, "{what}: {skips:?}, not {like:?}");
+        let more = large.part(skips.first, 1, true);
+        assert_eq!((more.start, more.skipped), (None, None), "{what}");
+    }
+
+    #[test]
+    fn a_skip_starts_like_a_small_keeper() {
+        const KB: usize = 1024;
+        let letters = |count: usize| vec![b'a'; count];
+        let long = |before: usize, text: usize| {
+            [letters(before), b"\x1b]0;".to_vec(), letters(text)].concat()
+        };
+        let lines = |count: usize| "\x1b[3;4;31mwords 漢\n".repeat(count).into_bytes();
+        let area = b"\x1b[3;9r".to_vec();
+        for (what, printed) in [
+            ("lines", vec![(80, lines(30_000))]),
+            ("one line", vec![(80, letters(300 * KB))]),
+            (
+                "sizes",
+                vec![(80, lines(9000)), (90, lines(9000)), (100, lines(9000))],
+            ),
+            (
+                "a scroll area before a new size",
+                vec![(80, area.clone()), (90, lines(20_000))],
+            ),
+            (
+                "a scroll area at the size of the cut",
+                vec![(80, lines(9000)), (90, area), (90, lines(20_000))],
+            ),
+            (
+                "a new size at the cut",
+                vec![(80, letters(300 * KB)), (90, letters(64 * KB))],
+            ),
+            (
+                "a new size just behind the cut",
+                vec![(80, lines(20_000)), (90, lines(3270)), (100, lines(1))],
+            ),
+            (
+                "a sequence that ends",
+                vec![(
+                    80,
+                    [
+                        long(300 * KB, 30 * KB),
+                        b"\x07b\nc".to_vec(),
+                        letters(50 * KB),
+                    ]
+                    .concat(),
+                )],
+            ),
+            (
+                "a sequence without an end",
+                vec![(80, long(300 * KB, 90 * KB))],
+            ),
+        ] {
+            assert_skips_like_a_small_keeper(what, &printed);
+        }
+    }
+
+    #[test]
+    fn only_one_who_is_far_behind_skips() {
+        let mut kept = kept(300 * 1024);
+        kept.add(&[b'a'; 1 + FAR_BEHIND as usize]);
+        assert_eq!(kept.part(1, 9, true).first, 1);
+        let end = kept.end();
+        let skips = kept.part(0, 9, true);
+        let first = end - LEFT_BY_A_SKIP;
+        assert_eq!((skips.first, skips.next), (first, first + 9));
+        assert_eq!(skips.skipped, Some(first));
+        assert_eq!(kept.part(0, 9, false).first, 0);
     }
 
     #[test]
