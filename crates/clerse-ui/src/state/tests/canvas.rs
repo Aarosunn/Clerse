@@ -807,6 +807,11 @@ fn a_set_message_that_waits_counts_as_his_send_until_it_is_gone_or_held() {
     assert!(!stands_in_the_middle(&mut m, 20), "they are held back");
 
     let mut m = waits();
+    m.canvas.renumber(20, 21);
+    m.canvas.renumber(21, 20);
+    assert!(!stands_in_the_middle(&mut m, 20), "the chat was wiped");
+
+    let mut m = waits();
     m.on_closed("test");
     assert!(!stands_in_the_middle(&mut m, 20), "nobody knows any more");
 }
