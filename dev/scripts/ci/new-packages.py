@@ -31,7 +31,7 @@ OWNER_SAID_YES = {}
 NOT_CORE = {"clerse-genui", "clerse-math", "clerse-shells", "clerse-tape", "clerse-term", "genui"}
 VENDORED = "crates/vendor/"
 
-FAULTS = {"vulnerability", "unsound", "notice", "yanked"}
+FAULTS = {"vulnerability", "unsound", "notice", "yanked", "yanked-ignored"}
 
 
 def run(*command, folder=ROOT, limit=120):
