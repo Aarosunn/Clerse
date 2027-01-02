@@ -20,6 +20,7 @@ pub(super) const MIGRATIONS: &[&str] = &[
     include_str!("../../../migrations/0015_given_up_sessions.sql"),
     include_str!("../../../migrations/0016_canvas_places.sql"),
     include_str!("../../../migrations/0017_schedules.sql"),
+    include_str!("../../../migrations/0018_event_runs.sql"),
 ];
 
 const APPLICATION_ID: i64 = 0x436C_7273;
