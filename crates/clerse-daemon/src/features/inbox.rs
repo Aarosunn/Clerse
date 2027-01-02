@@ -74,7 +74,7 @@ pub(crate) fn only_these_ask(app: &App, heads: &[NodeId]) {
     }
 }
 
-fn read(app: &App, head: NodeId) -> Result<ChatInbox, RpcError> {
+pub(crate) fn read(app: &App, head: NodeId) -> Result<ChatInbox, RpcError> {
     let inbox = app.store.chat_inbox(head).map_err(internal)?;
     Ok(ChatInbox {
         asks_about: app.inbox_asks.about(&inbox),

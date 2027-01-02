@@ -2,7 +2,7 @@ use crate::data::store::{Change, DbResult, Kind, Runs, Thing};
 use crate::errors::{bad_request, internal, not_found};
 use crate::features::repos::{Look, Of};
 use crate::features::{
-    accounts, canvas_chats, collections, commands, context, folder, mode, remote, schedules,
+    accounts, canvas_chats, collections, commands, context, folder, inbox, mode, remote, schedules,
 };
 use crate::{App, NO_PROJECT};
 use clerse_protocol::{
@@ -210,7 +210,7 @@ pub(crate) fn as_it_is(app: &App, thing: Thing) -> Result<Vec<EventMsg>, RpcErro
         }),
         Kind::ChatRepos => repos(app, id)?,
         Kind::ChatInbox => Some(Event::ChatInboxUpdated {
-            inbox: app.store.chat_inbox(id).map_err(internal)?,
+            inbox: inbox::read(app, id)?,
         }),
         Kind::SavedPrompts => (app.store.project_of(id).map_err(internal)?)
             .map(|project_id| {
