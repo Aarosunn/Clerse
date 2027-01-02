@@ -10,6 +10,7 @@ use std::sync::Arc;
 
 const KEPT_MS: i64 = 30 * 24 * 60 * 60 * 1000;
 const KEPT_AT_MOST: i64 = 100_000;
+const TOO_OLD: &str = "SELECT max(n) FROM requests INDEXED BY requests_by_time WHERE at < ?1";
 const FLOOR: &str = "requests_floor";
 const SECRET: &str = "requests_secret";
 const MACHINE: &str = "machine_id";
@@ -86,7 +87,7 @@ fn note_on(
 ) -> DbResult<()> {
     let Noted { asked, n } = noted;
     let now = now_ms();
-    db.execute(
+    let written = db.execute(
         "INSERT INTO requests (id, method, what, state, code, made, n, at)
          VALUES (?1, ?2, ?3, ?4, ?5, ?6, ?7, ?8)
          ON CONFLICT (id) DO UPDATE
@@ -103,12 +104,14 @@ fn note_on(
             now
         ],
     )?;
-    forget_old_on(db, now)
+    match written {
+        0 => Ok(()),
+        _ => forget_old_on(db, now),
+    }
 }
 
 fn forget_old_on(db: &Connection, now: i64) -> DbResult<()> {
-    let too_old = "SELECT max(n) FROM requests WHERE at < ?1";
-    let too_old: Option<i64> = db.query_row(too_old, [now - KEPT_MS], |r| r.get(0))?;
+    let too_old: Option<i64> = db.query_row(TOO_OLD, [now - KEPT_MS], |r| r.get(0))?;
     let too_many = "SELECT n FROM requests ORDER BY n DESC LIMIT 1 OFFSET ?1";
     let too_many = db.query_row(too_many, [KEPT_AT_MOST], |r| r.get(0));
     let Some(up_to) = too_old.max(too_many.optional()?) else {
