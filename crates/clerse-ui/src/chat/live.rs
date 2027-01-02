@@ -1,7 +1,7 @@
 use crate::state::IdMap;
 use std::collections::{BTreeSet, HashMap};
 use std::io::ErrorKind;
-use std::time::{Instant, SystemTime, UNIX_EPOCH};
+use std::time::Instant;
 
 use clerse_protocol::{Call, Event, NodeId, NodeStatus, Outcome, ServerMsg};
 use gpui::Keystroke;
@@ -14,6 +14,7 @@ use crate::derive::{Lit, LitOn, Scope, UiState};
 use crate::hub::live::AgentSetting;
 use crate::hub::model::Section;
 use crate::state::elsewhere::Elsewhere;
+pub use crate::state::unix_ms;
 use crate::state::{ModalGuard, Model, View};
 
 #[derive(Clone, Debug, PartialEq, Eq)]
@@ -66,7 +67,10 @@ impl Live {
     pub fn section_of(&self, win: NodeId) -> NodeId {
         let tiled =
             (self.sections.iter()).find(|d| d.layout.root == win || d.open.branches.contains(&win));
-        tiled.map_or_else(|| crate::btw::root_of(&self.model, win), |d| d.layout.root)
+        tiled.map_or_else(
+            || crate::state::root_of(&self.model, win),
+            |d| d.layout.root,
+        )
     }
 
     pub fn in_section(&self, chat: NodeId) -> impl Fn(NodeId) -> bool + '_ {
@@ -78,7 +82,7 @@ impl Live {
         }
         move |win| {
             let tiled = of.get(&win).copied();
-            tiled.unwrap_or_else(|| crate::btw::root_of(&self.model, win)) == chat
+            tiled.unwrap_or_else(|| crate::state::root_of(&self.model, win)) == chat
         }
     }
 
@@ -515,12 +519,6 @@ fn context_tokens(usage: &Value) -> Option<u64> {
         + n("cache_creation_input_tokens")
         + n("output_tokens");
     (total > 0).then_some(total)
-}
-
-pub fn unix_ms() -> i64 {
-    SystemTime::now()
-        .duration_since(UNIX_EPOCH)
-        .map_or(0, |d| d.as_millis() as i64)
 }
 
 pub fn key_name(ks: &Keystroke) -> Option<String> {

@@ -903,7 +903,7 @@ fn derive_scene(model: &Model, ui: &UiState, now_ms: i64, scope: &Scope) -> Deri
         }
     }
     if let Some(w) = d.scene.windows.iter().find(|w| Some(w.id) == selected_win) {
-        let root = crate::btw::root_of(model, w.id as NodeId) as WinId;
+        let root = crate::state::root_of(model, w.id as NodeId) as WinId;
         let chat = (d.scene.windows.iter())
             .find(|c| w.kind == WinKind::Thread && c.kind == WinKind::Thread && c.id == root)
             .unwrap_or(w);
@@ -914,7 +914,7 @@ fn derive_scene(model: &Model, ui: &UiState, now_ms: i64, scope: &Scope) -> Deri
         let named = [crumb(&chat.title, false, true), crumb(last, true, false)];
         d.scene.crumb.extend(named);
     } else if let Some(s) = model.selected {
-        let root = crate::btw::root_of(model, s);
+        let root = crate::state::root_of(model, s);
         if let Some(sec) = d
             .scene
             .sections

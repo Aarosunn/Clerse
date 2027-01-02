@@ -15,7 +15,7 @@ use clerse_protocol::{
 use serde_json::{Map, Value};
 use std::cell::RefCell;
 use std::collections::{BTreeMap, BTreeSet, HashMap, HashSet};
-use std::time::Instant;
+use std::time::{Instant, SystemTime, UNIX_EPOCH};
 
 use crate::chat::queue::Message;
 use crate::chat::slash::Said;
@@ -687,7 +687,7 @@ impl Model {
             clipboard: None,
             tz: Default::default(),
             system_tz: false,
-            clock: crate::chat::live::unix_ms,
+            clock: unix_ms,
             habits: Default::default(),
             activity: HashMap::new(),
             allow_rules: vec![],
@@ -1036,12 +1036,19 @@ impl TurnOut {
 }
 
 pub use answer::{Left, leaves_question};
+pub(crate) use chats::root_of;
 pub use no_daemon::{NoDaemon, Press};
 
 pub use clerse_protocol::is_task_tool;
 
 fn parse<T: serde::de::DeserializeOwned>(v: Value) -> Option<T> {
     serde_json::from_value(v).ok()
+}
+
+pub fn unix_ms() -> i64 {
+    SystemTime::now()
+        .duration_since(UNIX_EPOCH)
+        .map_or(0, |d| d.as_millis() as i64)
 }
 
 fn first_line_of(text: &str) -> &str {

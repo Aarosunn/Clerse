@@ -1209,3 +1209,7 @@ impl Model {
         self.first_returned_to_box();
     }
 }
+
+pub(crate) fn root_of(model: &Model, id: NodeId) -> NodeId {
+    model.root_of(id).unwrap_or(id)
+}

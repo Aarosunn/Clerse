@@ -127,10 +127,6 @@ impl Btw {
     }
 }
 
-pub(crate) fn root_of(model: &crate::state::Model, id: NodeId) -> NodeId {
-    model.root_of(id).unwrap_or(id)
-}
-
 pub(crate) fn window_asides<'a>(
     nodes: &[Node],
     win_of_node: &IdMap<NodeId, WinId>,
