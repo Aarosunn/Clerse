@@ -7,7 +7,7 @@ use clerse_protocol::{
 use rustix::io::{FdFlags, fcntl_setfd};
 use rustix::process::{Pid, Signal, kill_process};
 use serde_json::Value;
-use std::collections::HashMap;
+use std::collections::{HashMap, VecDeque};
 use std::ffi::OsStr;
 use std::fs::File;
 use std::io::{BufRead, BufReader, Read, Write};
@@ -15,7 +15,7 @@ use std::os::unix::ffi::{OsStrExt, OsStringExt};
 use std::os::unix::fs::MetadataExt;
 use std::os::unix::net::UnixStream;
 use std::path::{Path, PathBuf};
-use std::process::{Command, Output, Stdio};
+use std::process::{Child, Command, Output, Stdio};
 use std::time::{Duration, Instant};
 use tempfile::TempDir;
 
@@ -481,6 +481,69 @@ fn a_start_waits_for_a_lock_that_is_only_looked_at() {
     drop(looked_at);
     succeeds(&start.wait_with_output().unwrap());
     data.keeper();
+}
+
+fn connections_to(socket: &Path) -> usize {
+    let all = std::fs::read_to_string("/proc/net/unix").unwrap();
+    let socket = socket.to_str().unwrap();
+    let named = all.lines().filter(|line| line.ends_with(socket)).count();
+    named.saturating_sub(1)
+}
+
+fn with_a_keeper_that_hangs() -> (Data, i32, Child) {
+    let data = Data::held();
+    data.starts();
+    let keeper = data.keeper();
+    kill_process(Pid::from_raw(keeper).unwrap(), Signal::STOP).unwrap();
+    wait_until("its stop", || stat(keeper).unwrap().state == "T");
+    let start = data.command().stderr(Stdio::piped()).spawn().unwrap();
+    wait_until("its question", || connections_to(&data.socket()) == 1);
+    (data, keeper, start)
+}
+
+#[test]
+fn a_start_that_asks_a_dying_keeper_takes_its_place() {
+    let (data, first, start) = with_a_keeper_that_hangs();
+    kill(first);
+    succeeds(&start.wait_with_output().unwrap());
+    assert_ne!(data.keeper(), first);
+    data.connects().says_hello();
+}
+
+#[test]
+fn a_start_gives_up_on_a_keeper_that_hangs_and_leaves_it_alone() {
+    let (data, keeper, start) = with_a_keeper_that_hangs();
+    refuses(&start.wait_with_output().unwrap(), "does not answer");
+    assert_eq!(data.keeper(), keeper);
+    kill_process(Pid::from_raw(keeper).unwrap(), Signal::CONT).unwrap();
+    data.connects().says_hello();
+}
+
+#[test]
+fn with_no_descriptor_left_a_connection_waits_until_another_ends() {
+    const DESCRIPTORS: usize = 24;
+    const AT_ONCE: usize = 8;
+    let data = Data::held();
+    let limited = format!("ulimit -n {DESCRIPTORS}; exec \"$0\" \"$1\"");
+    let mut start = Command::new("/bin/sh");
+    start
+        .args(["-c", &limited, PROGRAM])
+        .arg(data.folder.path());
+    succeeds(&start.output().unwrap());
+    let mut waiting = VecDeque::new();
+    for _ in 0..2 * DESCRIPTORS {
+        let mut daemon = data.connects();
+        let hello = daemon.sends(Call::Hello {});
+        waiting.push_back((daemon, hello));
+    }
+    let mut inside = VecDeque::new();
+    for (mut daemon, hello) in waiting {
+        if inside.len() == AT_ONCE {
+            inside.pop_front();
+        }
+        daemon.answer(hello).unwrap();
+        inside.push_back(daemon);
+    }
 }
 
 #[test]
