@@ -133,12 +133,32 @@ GitHub's machines do the same in `dev/scripts/ci/tools.sh`. On any other machine
 
 `cargo nextest run -p clerse-shells` takes about 4 s: one test waits for the 3 s after which `close` kills.
 
+## A far machine in a test
+
+`crates/clerse-far` is for tests only (`architecture.rs` refuses it elsewhere): another machine behind `ssh`, and a line to it that is slow and cut at will. Name it under `[dev-dependencies]`: `clerse-far = { path = "../clerse-far" }`.
+
+```rust
+let machine = Machine::with_daemon("allow");  // or Machine::start(), without a daemon
+let line = Line::to(machine.at());
+line.delay(Duration::from_millis(200));       // there and back; also bandwidth(bytes per second)
+let out = machine.ssh(line.at()).arg("ls").output();
+line.swallow();                               // nothing arrives, nobody is told; carry_on() ends it
+line.cut();                                   // ends the open connections; new ones go through
+```
+
+- **The machine** is an `sshd` in `bwrap`, on a free port of 127.0.0.1, with keys of its own and the user `far`. Its home is in memory. Of this computer it has `/usr` and the network, no other file and no process, so a path of one side means nothing on the other. It ends with the value, or with the test's process: `src/init.sh` is process 1 there and waits for its input to close, and with process 1 the kernel ends all others.
+- **Its daemon** replays `dev/fixtures/claude/<name>.ndjson` and listens on `SOCKET`, the key beside it, both paths of the far machine. Its log is `/tmp/daemon.log` there. The first test that asks builds the daemon, in a folder `clerse-far/` of its own in cargo's target folder, so that no program another test runs is replaced. That took three minutes and 900 MB in January 2027; later only what changed is built.
+- **`machine.ssh(..)`** reads neither `~/.ssh` nor an agent nor the system's settings. Add options first, then the command.
+- **The line** is a proxy without root. What is set holds for open connections too; the bandwidth is that of each connection and each way. What was swallowed arrives after `carry_on()`, as TCP would send it again.
+- **Needed:** Linux, `bwrap`, `ssh` and `sshd`. When one is missing the test fails and names it.
+
 ## Repository layout
 
 | Path | What it is |
 |---|---|
 | `crates/clerse-protocol` | Every message, record and event of the socket (serde types), socket and data paths. No I/O but the key file (`key.rs`), which whoever opens or shares the socket uses. |
 | `crates/clerse-daemon` | SQLite store, permission bridge, session pool, socket server, the drivers for `claude`, `codex` and `agy`, features (side questions, chat, plan, context, views, …), and the stand-in CLIs. |
+| `crates/clerse-far` | For tests only: another machine behind `ssh`, with a daemon and the fake CLI, and a line to it with delay, little bandwidth and cuts. See [A far machine in a test](#a-far-machine-in-a-test). |
 | `crates/clerse-genui` | The figures an agent draws in a reply: reads the text of a `ui` block, lays it out, forms it and paints it. Knows neither the daemon nor the app; tried out in `dev/genui`. In the app: `crates/clerse-ui/src/figures/` puts them in the place of their code blocks. |
 | `crates/clerse-ui` | The window (GPUI, program `clerse`), one folder per feature. State logic is kept apart from drawing so that it can be unit tested. |
 | `crates/clerse-math` | Math that is typed and drawn inside a text: what a key changes, reading and writing LaTeX, and where each sign and the cursor go. In an open bracket of a formula every key belongs to the formula, words too, until the bracket is closed or a new line, a backtick or a dollar ends it; the switch gives the typed text back. Between two dollar signs, as in code, no formula begins: a formula there turns back into the letters that were typed. It knows no window and no app; it holds the font STIX Two Math. |
