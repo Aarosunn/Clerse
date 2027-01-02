@@ -904,6 +904,7 @@ impl Translator {
                         } else {
                             text.clone()
                         },
+                        log: None,
                     }
                 };
                 let failed = matches!(end, End::Failed { .. });

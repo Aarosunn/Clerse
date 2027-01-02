@@ -1468,6 +1468,7 @@ async fn however_a_turn_ends_after_a_stop_it_was_stopped_unless_the_reply_was_co
         reason: EndReason::Overloaded,
         api_status: Some(529),
         message: "overloaded".into(),
+        log: None,
     };
     for (end, reason) in [
         (failed, EndReason::Cancelled),
@@ -1724,6 +1725,7 @@ async fn what_a_failed_turn_left_running_is_ended_or_stays_a_shell() {
             reason: EndReason::CliError,
             api_status: None,
             message: "no".into(),
+            log: None,
         };
         script.says.send(ended(failed)).unwrap();
         turn.run_once(idle, &Origin::New, &prompt()).await;
@@ -1757,6 +1759,7 @@ async fn a_failed_turn_of_an_archived_chat_keeps_no_process() {
         reason: EndReason::CliError,
         api_status: None,
         message: "no".into(),
+        log: None,
     };
     script.says.send(ended(failed)).unwrap();
     turn.run_once(idle, &Origin::New, &prompt()).await;
@@ -2215,6 +2218,7 @@ async fn a_reply_that_its_cli_ends_as_failed_is_logged_with_reason_and_status_an
             reason: EndReason::Overloaded,
             api_status,
             message: "Quittenbaum".into(),
+            log: None,
         }));
         let id = turn.node.id;
         let line = format!("clerse-daemon: turn for node {id} failed: Overloaded{said}");

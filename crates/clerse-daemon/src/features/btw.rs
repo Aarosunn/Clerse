@@ -813,6 +813,7 @@ fn answered(turn: TurnEnd, said: String, cost_base: Option<f64>) -> AttemptData 
             reason,
             api_status,
             message,
+            ..
         } => (reason, api_status, Some(message)),
         End::Interrupted => (EndReason::Cancelled, None, Some("cancelled".into())),
         End::SessionGone => {

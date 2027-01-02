@@ -299,6 +299,7 @@ impl CodexSession {
             reason,
             api_status: None,
             message: message.clone(),
+            log: None,
         };
         self.finish(end, message);
     }

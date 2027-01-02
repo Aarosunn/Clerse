@@ -251,6 +251,7 @@ fn a_login_that_is_not_there_is_an_auth_end() {
         reason: EndReason::Auth,
         api_status: None,
         message,
+        ..
     } = &turn_ends(&events)[0].end
     else {
         panic!("{events:?}")
@@ -1215,6 +1216,7 @@ fn a_turns_end_says_why_what_it_cost_and_what_was_refused() {
         reason: EndReason::ApiError,
         api_status: Some(404),
         message,
+        ..
     } = &end.end
     else {
         panic!("{end:?}")
@@ -1250,7 +1252,8 @@ fn an_error_without_a_text_still_has_a_message() {
         End::Failed {
             reason: EndReason::CliError,
             api_status: None,
-            message: "claude reported an error".into()
+            message: "claude reported an error".into(),
+            log: None,
         }
     );
 }
@@ -1294,6 +1297,7 @@ fn a_reached_limit_ends_the_turn_and_is_shown_as_used_up() {
         reason: EndReason::RateLimited,
         api_status: Some(429),
         message,
+        ..
     } = &ends[0].end
     else {
         panic!("{events:?}")

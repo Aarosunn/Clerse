@@ -115,6 +115,7 @@ fn failed(why: &'static str) -> End {
         reason: EndReason::CliError,
         api_status: None,
         message: why.into(),
+        log: None,
     }
 }
 

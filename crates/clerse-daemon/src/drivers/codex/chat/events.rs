@@ -241,6 +241,7 @@ impl CodexSession {
                     reason: failure.kind.end_reason(),
                     api_status: None,
                     message: text.clone(),
+                    log: None,
                 }
             }
         };

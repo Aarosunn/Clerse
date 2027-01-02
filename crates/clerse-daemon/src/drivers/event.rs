@@ -270,6 +270,8 @@ pub(crate) enum End {
         reason: EndReason,
         api_status: Option<u16>,
         message: String,
+        /// As in `Gone`: a sentence of Clerse's own, never the words of a CLI, a chat, a file or a path.
+        log: Option<String>,
     },
     SessionGone,
 }

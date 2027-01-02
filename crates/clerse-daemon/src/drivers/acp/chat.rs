@@ -319,6 +319,7 @@ impl AcpSession {
             reason,
             api_status: None,
             message: message.clone(),
+            log: None,
         };
         self.finish(end, message);
     }
@@ -586,6 +587,7 @@ impl AcpSession {
                     reason: failure.kind.end_reason(),
                     api_status: None,
                     message: text.clone(),
+                    log: None,
                 }
             }
         };

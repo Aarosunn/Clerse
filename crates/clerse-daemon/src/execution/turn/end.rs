@@ -37,6 +37,7 @@ impl Turn {
                 reason: EndReason::Auth,
                 api_status,
                 message,
+                ..
             } => {
                 let message = accounts::not_signed_in(&self.app, &self.setup.cli, message);
                 (EndReason::Auth, api_status, Some(message))
@@ -45,6 +46,7 @@ impl Turn {
                 reason,
                 api_status,
                 message,
+                ..
             } => (reason, api_status, Some(message)),
             End::Interrupted => (EndReason::Cancelled, None, Some("cancelled".to_owned())),
             End::Completed => (EndReason::Completed, None, None),
