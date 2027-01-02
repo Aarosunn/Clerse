@@ -882,7 +882,10 @@ async fn a_crash_of_the_daemon_leaves_no_memory_on_the_disk_and_its_clis_stay_no
     window.start(root, "write").await.unwrap();
     window.control_request().await;
     let log = daemon.env.log();
-    let cli = log.lines().filter_map(|l| l.strip_prefix("pid ")).last();
+    let cli = log
+        .lines()
+        .filter_map(|l| l.strip_prefix("pid "))
+        .next_back();
     assert!(may_be_dumped(cli.unwrap().parse().unwrap()));
 
     let answer = std::fs::read_to_string(daemon.env.dir.path().join("answer")).unwrap();

@@ -3,10 +3,7 @@
 #   source "$root/dev/scripts/lib/sway.sh"
 #   sway_start <dir> <width-px> <height-px> <scale> <who> <program> [--cpu | --gpu-i-am-here | --intel | --intel-i-am-here]   # sets sway_pid, exports SWAYSOCK
 #   sway_stop [status]        # returns that status of the run, or 3 when a graphics chip hung meanwhile
-#   daemon_of <data-folder>        # the daemon that holds it: its process, or nothing; 1 when that cannot be told. The system
-#                                  # shows nobody its environment or files: the number is in its lock, which /proc/locks confirms
-#   stop_daemon_of <data-folder>   # the daemon an app of ours started there (it outlives the app), or one that waits for the
-#                                  # folder; back when it has ended. 1: it had to be killed after 20 s, or cannot be told
+#   daemon_of | stop_daemon_of <data-folder>   # the daemon that holds it: says its process, or nothing | ends it. 1 when it cannot
 # <dir> gets sway.conf and sway.log. The output is <width-px> x <height-px> physical px at <scale>; the caller picks its own
 # size, scale and what else to start. <program> is what will draw there: 3 when it may not (gpu-guard.sh). 1, with sway's log
 # on stderr, when no IPC socket appears in 10 s; <who> names the caller in that message.

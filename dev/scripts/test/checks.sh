@@ -3,20 +3,17 @@
 #
 #   dev/scripts/test/checks.sh <out-dir>
 #
-# Sessions of lib/live.sh with a daemon and no window (fake claude, no quota); a minute. Build first (`cargo build`).
+# Sessions of lib/live.sh with a daemon and no window (fake claude, no quota); a minute. Build first. Exits 1 when a check misses its fault.
 #   count      a CLI that works is counted, and the daemon's guard is not
 #   none       a session that leaves nothing: live_stop says 0
 #   left       a process that a CLI put out of the daemon's reach is found after the session and stopped; live_stop says 1
-#   daemon     lib/sway.sh: a daemon is found by its folder and ended, also one that waits for it; one that cannot be told or
-#              does not stop is a fault
+#   daemon     lib/sway.sh finds one by its folder and ends it, also one that waits for the folder; what it cannot is a fault
 #   died       a daemon that is gone though nobody stopped it is seen by the sampler's last look
 #   sampler    a sampler that ended early is a fault of the session
 #   map        an element that is not drawn is gone; without a map, or with a dead app, nothing is
-#   growth     lib/soak.py: files and memory that grow and turns that fail are named, a flat phase is not
-#   files      lib/soak.py counts the open files of a process, which the daemon shows nobody
+#   growth     lib/soak.py: files and memory that grow and turns that fail are named, a flat phase is not; open files are counted
 #   wrappers   lib/realrun.py runs-dir, which tools/perf.sh and perf-gate.sh ask for cap-run, finds .runs from a linked worktree
 #   binaries   lib/daemon_client.py takes the build of CARGO_TARGET_DIR, never an older one in .target
-# Exits 1 when a check did not see its fault.
 set -uo pipefail
 root=$(cd "$(dirname "$0")/../../.." && pwd)
 top=${1:?usage: checks.sh <out-dir>}
