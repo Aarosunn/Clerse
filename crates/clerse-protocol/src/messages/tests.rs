@@ -491,7 +491,9 @@ fn a_request_names_what_the_daemon_has_to_be_able_to_do() {
         assert_eq!(request.needs(), needs, "{wire}");
         wire["once"] = json!({"since": place});
         let request: Request = serde_json::from_value(wire.clone()).unwrap();
-        needs.push(Can::Once);
+        if !IGNORE_ONCE.contains(&method) {
+            needs.push(Can::Once);
+        }
         assert_eq!(request.needs(), needs, "{wire}");
     }
 }
@@ -565,4 +567,99 @@ fn an_id_that_is_not_32_lowercase_hex_digits_is_refused() {
     }
     let bad = json!({"id": 1, "method": "daemon.version", "params": {"client": "me"}});
     assert!(serde_json::from_value::<Request>(bad).is_err());
+}
+
+const IGNORE_ONCE: [&str; 56] = [
+    "project.list",
+    "collection.list",
+    "node.list",
+    "chat.nodes",
+    "aside.list",
+    "canvas.get",
+    "canvas.chats",
+    "repo.list",
+    "view.list",
+    "attachment.get",
+    "context.usage",
+    "plan.get",
+    "inbox.list",
+    "inbox.list_saved",
+    "message.inbox",
+    "message.waiting",
+    "message.sent",
+    "schedule.list",
+    "allow_rule.list",
+    "folder.get",
+    "folder.list",
+    "settings.get",
+    "account.list",
+    "usage.limits",
+    "usage.cost",
+    "agent.list",
+    "agent.nodes",
+    "agent.waiting",
+    "shell.list",
+    "shell.running",
+    "shell.output",
+    "tool.output",
+    "chat.get_mode",
+    "chat.get_remote_control",
+    "project.files",
+    "copy.list",
+    "copy.diff",
+    "session.list",
+    "session.line",
+    "session.elsewhere",
+    "wipe.list",
+    "picture.read",
+    "dir.list",
+    "file.read",
+    "daemon.version",
+    "daemon.stop",
+    "events.subscribe",
+    "events.resume",
+    "upload.begin",
+    "upload.piece",
+    "upload.drop",
+    "canvas.show",
+    "account.models",
+    "chat.commands",
+    "context.refresh",
+    "usage.refresh",
+];
+
+#[test]
+fn once_counts_for_every_method_but_the_ones_remote_md_leaves_out() {
+    let params = r#"{"project_id": 1, "node_id": 1, "account_id": 1, "agent_id": 1,
+        "shell_id": 1, "view_id": 1, "id": 1, "tool_use_id": "t", "scope": "global", "key": "k",
+        "collection_id": 1, "aside_id": 1, "message_id": 1, "saved_prompt_id": 1,
+        "schedule_id": 1, "rule_id": 1, "wipe_id": 1, "version": 1, "updates": [], "by": "owner",
+        "name": "n", "to": 1, "text": "t", "prompt": "p", "path": "a", "docked": true,
+        "off_canvas": true, "pinned": true, "on": true, "enabled": true, "mode": "auto",
+        "layout": {}, "item": {"kind": "note", "title": "t"}, "when": {"kind": "once", "at": 1},
+        "request_id": "r", "decision": "deny", "answer": "no", "value": 1, "driver": "claude",
+        "head": "h", "session_id": "s", "from": 0, "most": 1, "upload": "0123456789abcdef0123456789abcdef", "bytes": 1,
+        "data": "", "mark": "m"}"#;
+    let params: Value = serde_json::from_str(params).unwrap();
+    let unknown = json!({"id": 1, "method": "nope", "params": {}});
+    let all = serde_json::from_value::<Request>(unknown)
+        .unwrap_err()
+        .to_string();
+    let all: Vec<&str> = all.split('`').skip(3).step_by(2).collect();
+    assert!(
+        all.contains(&"project.list") && all.contains(&"upload.drop"),
+        "{all:?}"
+    );
+    for method in all.iter().chain(&IGNORE_ONCE) {
+        let mut params = params.clone();
+        if method.starts_with("daemon.") {
+            params = json!({});
+        }
+        let once = json!({"since": {"run": RUN, "n": 1}});
+        let wire = json!({"id": 1, "method": method, "params": params, "once": once});
+        let request: Request = serde_json::from_value(wire)
+            .unwrap_or_else(|e| panic!("give this test what {method} needs: {e}"));
+        let counts = request.needs().contains(&Can::Once);
+        assert_eq!(counts, !IGNORE_ONCE.contains(method), "{method}");
+    }
 }

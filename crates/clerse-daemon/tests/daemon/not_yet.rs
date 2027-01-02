@@ -164,3 +164,20 @@ async fn a_client_that_says_who_it_is_gets_in_and_an_answer_without_new_fields()
     }
     c.ask("project.list", json!({})).await;
 }
+
+#[tokio::test]
+async fn once_is_skipped_where_nothing_could_be_done_twice() {
+    let env = Env::new("allow").await;
+    let mut c = env.stranger().await;
+    let once = json!({"since": place(), "drop": true});
+    for (id, method, params) in [
+        (1, "daemon.version", json!({"key": env.key()})),
+        (2, "project.list", json!({})),
+        (3, "usage.refresh", json!({})),
+    ] {
+        let asked = json!({"id": id, "method": method, "params": params, "once": once});
+        let answer = c.raw(&format!("{asked}\n")).await;
+        assert_eq!((answer.id, answer.again), (id, false));
+        assert!(matches!(answer.outcome, Outcome::Result(_)), "{answer:?}");
+    }
+}
