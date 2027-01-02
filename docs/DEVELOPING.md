@@ -137,7 +137,7 @@ The program `clerse-shells` (`src/keeper.rs`) holds these shells for the daemon.
 
 | File in `src/keeper/` | |
 |---|---|
-| `lock.rs` | `shells.lock`, the wait for a keeper that is there already, the socket |
+| `lock.rs` | `shells.start.lock` and `shells.lock`, the wait for a keeper that is there already, the socket |
 | `leave.rs` | the second process: what the first one hands it, and the pipe on which the first one hears that it is ready, or why not |
 | `door.rs` | who holds `canvas.db.lock`. It asks for the lock shared and gives it back at once, so a daemon that starts in that moment gets it with its next try, 20 ms later |
 | `shells.rs` | which shells there are, the limit of 32, and when the keeper ends |
@@ -146,7 +146,9 @@ The program `clerse-shells` (`src/keeper.rs`) holds these shells for the daemon.
 
 - **The lock outlives the first process** because `flock` belongs to the open file, and the second process gets that same open file as its stdin; the socket comes as its stdout. So nothing may unlock it by hand. It is a fresh start of the program and not a bare fork: then no thread, signal setting or descriptor of the first one is left in it. Who starts the program with `--second-process` by hand is refused, because he has no such lock.
 - **The system names the first process, which is gone, as the one that listens.** So who connects cannot learn the keeper's number from the connection.
-- **One thread runs all of it.** Only the start of a shell gets a thread of its own, because a folder on a network that hangs would stop all others. State is changed between two `await`s, never across one, so two calls never see it half changed.
+- **A start that has to wait has helper threads**, one that blocks on the lock and one that asks the socket; the first process waits for the word of either. They are only in the first process. It starts the second one with `Command`, and between fork and exec `clean_in_its_own_session` makes only system calls, so it does not matter in what state another thread was. The umask, which counts for the whole process, is changed only for `bind`: no helper creates a file. Without a wait there is no helper.
+- **The listening socket is an `AsyncFd`** and not tokio's `UnixListener`: that one stays ready after an error and would fail again at once, here the readiness is cleared and the next connection sets it. `door.rs` opens the lock before the connection is accepted, so that a missing descriptor is never taken for a no.
+- **One thread runs all of the keeper.** Only the start of a shell gets a thread of its own, because a folder on a network that hangs would stop all others. State is changed between two `await`s, never across one, so two calls never see it half changed.
 - **A shell that is being opened has its place already.** It counts for the limit and keeps the keeper alive, and a call that names it waits until it is open.
 - **When the keeper itself cannot read a terminal any more**, its shell is told as ended without a reason.
 

@@ -1,5 +1,5 @@
 use super::held::{Held, internal};
-use super::locked;
+use super::{Frees, locked};
 use clerse_protocol::keeper::{HeldShell, Open};
 use clerse_protocol::{ErrorCode, RpcError, ShellName};
 use std::sync::{Arc, Mutex};
@@ -21,6 +21,7 @@ pub(super) struct Shells {
     all: Mutex<All>,
     changed: watch::Sender<()>,
     settled: Notify,
+    freed: Arc<Notify>,
     times: Times,
 }
 
@@ -74,6 +75,7 @@ impl Shells {
             }),
             changed: watch::Sender::new(()),
             settled: Notify::new(),
+            freed: Arc::default(),
             times,
         })
     }
@@ -124,6 +126,10 @@ impl Shells {
         Visit(self.clone())
     }
 
+    pub(super) fn freed(&self) -> Arc<Notify> {
+        self.freed.clone()
+    }
+
     pub(super) fn changes(&self) -> watch::Receiver<()> {
         self.changed.subscribe()
     }
@@ -169,7 +175,8 @@ impl Shells {
             all.places.push(place);
             Ok(())
         })?;
-        let opened = match Held::open(open).await {
+        let _what_the_start_had_open = Frees(self.freed());
+        let opened = match Held::open(open, Frees(self.freed())).await {
             Ok((held, output)) => {
                 let (shells, kept) = (self.clone(), held.clone());
                 tokio::spawn(async move {
@@ -189,6 +196,7 @@ impl Shells {
 
     pub(super) async fn close(&self, name: &ShellName, anyway: bool) -> Result<(), RpcError> {
         let held = self.find(name).await?;
+        let _what_the_end_had_open = Frees(self.freed());
         held.close(anyway).await?;
         let is_it = |place: &Place| place.opened().is_some_and(|it| Arc::ptr_eq(&it, &held));
         self.change(|all| all.places.retain(|place| !is_it(place)));

@@ -32,12 +32,12 @@ The engine runs only in the app. So keeper and daemon build without Zig, and a f
 
 **Who starts it.** The daemon, with the first terminal that is opened: `clerse-shells <data folder>`. The program lies beside the daemon's own **[C]**: a name and a file of its own, so `pkill -x clerse-daemon`, which Clerse itself tells the user to run, does not end the shells. A start goes like this **[C]**:
 1. It looks whether its parent holds the data folder (see "Who may come in"). If not, it ends with a sentence.
-2. It takes the lock `shells.lock` in the data folder. The lock file is never removed.
+2. It takes the lock `shells.lock` in the data folder. The lock file is never removed. Before that it takes `shells.start.lock` and keeps it until a keeper answers **[C]**: so one start follows the other, and whoever finds `shells.lock` taken knows that no other start is half done.
 3. With the lock it removes a leftover `shells.sock`, listens there (0600), then leaves its parent: it starts itself once more in a session of its own (`setsid`), with `/` as its folder, and hands it the lock and the socket. This second process is the keeper and holds the lock for as long as it lives. It has no output anywhere, and no descriptor and no signal setting the first one was started with. The first process ends once the second one says that it is ready.
 
 When the command returns, the keeper answers. 0: a keeper runs, this one or one before it. 1: this start made none, and one sentence on stderr says why; one that is silent may still be there. 2: wrong arguments. So the keeper hangs on no process of ours: not on the daemon, the app, or the terminal Clerse was started from.
 
-**One for each data folder.** Whoever cannot get the lock waits up to 10 s until the first one answers, and leaves. The daemon then uses that one. Lock and socket lie in the data folder and not in the runtime folder **[C]**: the system may empty that one at logout while the shells live on, and then nobody could reach them. A path too long for a socket (107 bytes on Linux) is refused with a sentence.
+**One for each data folder.** Whoever cannot get the lock asks the one that has it, and waits for its answer or for the lock itself, whichever comes first, 10 s at most with the wait for an earlier start. An answer: it leaves, and the daemon uses that one. The lock: whoever had it has died, or only looked; then it becomes the keeper. Neither: the one there hangs, and it leaves with a sentence and touches nothing. Lock and socket lie in the data folder and not in the runtime folder **[C]**: the system may empty that one at logout while the shells live on, and then nobody could reach them. A path too long for a socket (107 bytes on Linux) is refused with a sentence.
 
 **Dead or only silent.** Only the lock proves that no keeper lives: the daemon can take it for a moment. A keeper that does not answer, a time limit, or a file that cannot be read prove nothing: then the daemon starts none, ends none, and says that it cannot reach the terminals. Nobody but the holder of the lock removes the socket. The keeper leaves it behind when it ends, and the next one replaces it. These are the lessons of Orca, whose shells once ran on behind a socket that another process had removed.
 
@@ -90,6 +90,8 @@ The keeper holds the last 2 MB that each shell showed, as raw bytes. Each byte h
 | One answer with output | 256 KB **[C]** |
 
 2 MB are about 25,000 lines of 80 letters.
+
+**When the keeper has no descriptor left** (the system's limit, usually 1024), a new connection waits in the queue and is not refused **[C]**. The keeper tries again when a connection or a shell of its own has ended, and when somebody new connects. So it also gets on when the whole system had none left and it holds nothing itself. Each of these starts one try, never a second by itself.
 
 ## What is stored, and what never is
 

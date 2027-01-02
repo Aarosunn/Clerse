@@ -1,4 +1,4 @@
-use super::locked;
+use super::{Frees, locked};
 use clerse_protocol::keeper::{HeldShell, Open};
 use clerse_protocol::{
     ErrorCode, RpcError, ShellEnded, ShellName, TerminalBytes, TerminalPiece, TerminalShown,
@@ -25,6 +25,7 @@ pub(super) struct Held {
     now: Mutex<Now>,
     news: watch::Sender<()>,
     typed: Notify,
+    _frees_last: Frees,
 }
 
 struct Now {
@@ -53,7 +54,7 @@ impl NextLook {
 }
 
 impl Held {
-    pub(super) async fn open(open: Open) -> Result<(Arc<Self>, Output), RpcError> {
+    pub(super) async fn open(open: Open, frees: Frees) -> Result<(Arc<Self>, Output), RpcError> {
         let as_opened = HeldShell {
             shell: open.shell,
             cols: open.cols,
@@ -88,6 +89,7 @@ impl Held {
             as_opened,
             news: watch::Sender::new(()),
             typed: Notify::new(),
+            _frees_last: frees,
         };
         Ok((Arc::new(held), output))
     }
