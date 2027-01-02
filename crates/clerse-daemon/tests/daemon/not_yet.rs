@@ -155,7 +155,7 @@ async fn a_stop_that_may_only_be_looked_up_is_refused_and_the_reply_runs_on() {
 }
 
 #[tokio::test]
-async fn a_client_that_says_who_it_is_gets_in_and_hears_of_nothing_that_is_not_done_yet() {
+async fn a_client_that_says_who_it_is_gets_in_and_an_answer_without_new_fields() {
     let env = Env::new("allow").await;
     let mut c = env.stranger().await;
     let wrong = json!({"key": env.key(), "client": "me"});
