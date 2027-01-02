@@ -19,6 +19,8 @@ mod errors;
 mod execution;
 mod features;
 mod in_time;
+#[cfg(target_os = "linux")]
+mod install;
 use data::store::{Change, DbResult, Thing};
 use execution::start::AgentLimits;
 use in_time::{InOrder, LockOrder};
@@ -44,6 +46,8 @@ pub use communication::agent_socket::{RELAY_ARG, relay as relay_agent_tools};
 pub use drivers::process::guard::{GUARD_ARG, guard_with, run as guard};
 pub use drivers::process::scrub_inherited_env as scrub_claude_env;
 pub use drivers::{acp::command::found as find_agy, codex::command::found as find_codex};
+#[cfg(target_os = "linux")]
+pub use install::install;
 pub use features::open_sessions::others_with_session_open;
 pub use features::transcripts::transcripts_dir;
 pub use features::trash::Trash;

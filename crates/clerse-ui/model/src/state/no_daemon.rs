@@ -1,4 +1,4 @@
-use clerse_protocol::{DaemonVersion, ErrorCode, PROTOCOL, RpcError, Work};
+use clerse_protocol::{DaemonVersion, ErrorCode, PROTOCOL, RpcError, Work, release};
 use serde::{Deserialize, Serialize};
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
@@ -6,6 +6,7 @@ pub enum Press {
     TryAgain,
     RestartNow,
     GoOn,
+    Install,
 }
 
 impl Press {
@@ -14,6 +15,7 @@ impl Press {
             Press::TryAgain => "Try again",
             Press::RestartNow => "Restart now",
             Press::GoOn => "Go on",
+            Press::Install => "Install",
         }
     }
 }
@@ -36,6 +38,7 @@ pub enum FarState {
     NeedsYou,
     Offline,
     NoClerse,
+    MayInstall,
 }
 
 impl NoDaemon {
@@ -46,6 +49,10 @@ impl NoDaemon {
                 is: FarState::Opening,
                 ..
             } => "Opening your canvases",
+            NoDaemon::Far {
+                is: FarState::MayInstall,
+                ..
+            } => "Install Clerse there?",
             NoDaemon::Down(_) | NoDaemon::Locked(_) | NoDaemon::Far { .. } => {
                 "Your canvases can't be opened"
             }
@@ -90,6 +97,10 @@ impl NoDaemon {
                 is: FarState::Opening,
                 ..
             } => None,
+            NoDaemon::Far {
+                is: FarState::MayInstall,
+                ..
+            } => Some(Press::Install),
             NoDaemon::Down(_) | NoDaemon::Locked(_) | NoDaemon::Far { .. } => Some(Press::TryAgain),
             NoDaemon::Old {
                 restarting: false, ..
@@ -111,7 +122,13 @@ impl NoDaemon {
     }
 }
 
-fn still_runs(r: &Work) -> String {
+pub fn update_waits(r: &Work) -> String {
+    let (what, is_one) = counted(r);
+    let run = if is_one { "runs" } else { "run" };
+    format!("An update waits: {what} {run}.")
+}
+
+fn counted(r: &Work) -> (String, bool) {
     let counts = [
         (r.turns, "reply", "replies"),
         (r.asides, "side question", "side questions"),
@@ -130,6 +147,11 @@ fn still_runs(r: &Work) -> String {
     } else {
         format!("{} and {last}", what.join(", "))
     };
+    (what, one)
+}
+
+fn still_runs(r: &Work) -> String {
+    let (what, one) = counted(r);
     let background = r.agents > 0 && Work { agents: 0, ..*r } == Work::default();
     format!(
         "{what} still {} the old version. The new one starts when {} done; restarting now ends {}.",
@@ -168,16 +190,6 @@ pub fn age_of(answer: Result<DaemonVersion, RpcError>) -> Result<Age, String> {
         Err(e) if e.code == ErrorCode::BadRequest => Ok(Age::BeforeVersions),
         Err(e) => Err(format!("clerse-daemon: {}", e.message)),
     }
-}
-
-fn release(version: &str) -> Vec<u32> {
-    version
-        .split(['-', '+'])
-        .next()
-        .unwrap_or_default()
-        .split('.')
-        .map(|n| n.parse().unwrap_or(0))
-        .collect()
 }
 
 #[cfg(test)]

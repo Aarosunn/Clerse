@@ -32,6 +32,7 @@ image = { workspace = true, features = ["gif", "jpeg", "png", "webp"] }
 jiff.workspace = true
 # Tells whether a text is still the one that was parsed (`derive/parse_cache.rs`). gpui already builds it. MIT/Apache.
 rustc-hash = "2.1"
+sha2 = "0.10"
 unicode-segmentation = "1.13"
 rustix = { version = "1", features = ["fs", "process"] }
 

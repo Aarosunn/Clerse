@@ -1,13 +1,14 @@
 mod first_line;
-mod ssh;
+pub(super) mod ssh;
 mod words;
 
 use self::first_line::{First, Skipped};
 pub(super) use self::ssh::Line;
 use self::ssh::Running;
+use super::install::Updater;
 use super::{Connection, Link};
 use crate::app::machines::{self, Machine};
-use crate::state::no_daemon::{FarState, NoDaemon};
+use crate::state::no_daemon::{FarState, NoDaemon, Press};
 use crate::state::unix_ms;
 use clerse_protocol::{
     BridgeSays, Call, Can, ClientId, DaemonVersion, ErrorCode, Hex32, MachineId, NoBridge,
@@ -102,6 +103,16 @@ impl Finder {
         words::out_of_reach(self.name(), None)
     }
 
+    pub fn that_installs_from(self, _folder: PathBuf) -> Finder {
+        self
+    }
+
+    pub fn press(&mut self, _press: Press) {}
+
+    pub fn updater(&mut self) -> Option<Updater> {
+        None
+    }
+
     pub fn find(&mut self) -> Result<Connection, NoDaemon> {
         let mut opening = match self.opening.take() {
             Some(opening) => opening,
@@ -148,7 +159,7 @@ impl Finder {
         }
         machines::check_ssh_name(&self.machine.ssh).map_err(words::needs_you)?;
         let version = *(self.version).get_or_insert_with(|| ssh::version((self.ssh)()));
-        let command = ssh::to_the_bridge((self.ssh)(), &self.machine.ssh, version);
+        let command = ssh::to_run((self.ssh)(), &self.machine.ssh, version, ssh::THE_BRIDGE);
         let (line, ours) = Line::start(command).map_err(|e| words::cannot_start(&e))?;
         self.last = Some(line.running());
         Ok(Opening {
@@ -243,4 +254,4 @@ fn this_app() -> ClientId {
 }
 
 #[cfg(all(test, target_os = "linux"))]
-mod tests;
+pub(super) mod tests;

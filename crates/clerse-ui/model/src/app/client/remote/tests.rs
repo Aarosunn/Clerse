@@ -24,12 +24,12 @@ use std::sync::Mutex;
 use std::sync::mpsc::{Receiver, channel};
 use tempfile::TempDir;
 
-const LIMIT: Duration = Duration::from_secs(30);
+pub(in crate::app::client) const LIMIT: Duration = Duration::from_secs(30);
 const INSTALLS: &str = "cd; mkdir -p project .local/lib/clerse/0123456789abcdef && \
                         cd .local/lib/clerse && ln -s 0123456789abcdef current && \
                         ln -s /opt/clerse/clerse-daemon current/";
 
-fn on(far: &clerse_far::Machine, command: &str) -> String {
+pub(in crate::app::client) fn on(far: &clerse_far::Machine, command: &str) -> String {
     let mut ssh = far.ssh(far.at());
     let out = ssh.arg(command).stdin(Stdio::null()).output().unwrap();
     assert!(out.status.success(), "{command}: {out:?}");
@@ -42,7 +42,7 @@ fn far(fixture: &str) -> clerse_far::Machine {
     far
 }
 
-fn options(far: &clerse_far::Machine, at: SocketAddr) -> Vec<OsString> {
+pub(in crate::app::client) fn options(far: &clerse_far::Machine, at: SocketAddr) -> Vec<OsString> {
     let ssh = far.ssh(at);
     let mut options: Vec<_> = ssh.get_args().map(ToOwned::to_owned).collect();
     assert_eq!(options.pop().as_deref(), Some("far".as_ref()));
@@ -50,7 +50,7 @@ fn options(far: &clerse_far::Machine, at: SocketAddr) -> Vec<OsString> {
     options
 }
 
-fn ssh_with(options: Vec<OsString>) -> Ssh {
+pub(in crate::app::client) fn ssh_with(options: Vec<OsString>) -> Ssh {
     Arc::new(move || {
         let mut ssh = Command::new("ssh");
         ssh.args(&options).env_remove("SSH_AUTH_SOCK");
@@ -58,10 +58,10 @@ fn ssh_with(options: Vec<OsString>) -> Ssh {
     })
 }
 
-struct Laptop(TempDir);
+pub(in crate::app::client) struct Laptop(TempDir);
 
 impl Laptop {
-    fn with(names: &[&str]) -> Laptop {
+    pub(in crate::app::client) fn with(names: &[&str]) -> Laptop {
         let dir = tempfile::tempdir().unwrap();
         let all: Vec<_> = (names.iter())
             .map(|name| json!({"name": name, "ssh": "far"}))
@@ -71,16 +71,16 @@ impl Laptop {
         Laptop(dir)
     }
 
-    fn list(&self) -> PathBuf {
+    pub(in crate::app::client) fn list(&self) -> PathBuf {
         self.0.path().join("machines.json")
     }
 
-    fn finder(&self, name: &str, ssh: Ssh) -> Finder {
+    pub(in crate::app::client) fn finder(&self, name: &str, ssh: Ssh) -> Finder {
         let machine = Machine::new(name, "far");
         Finder::with(machine, self.list(), ssh, Patience::default())
     }
 
-    fn to(&self, name: &str, far: &clerse_far::Machine) -> Finder {
+    pub(in crate::app::client) fn to(&self, name: &str, far: &clerse_far::Machine) -> Finder {
         self.finder(name, ssh_with(options(far, far.at())))
     }
 
@@ -98,27 +98,27 @@ impl Laptop {
     }
 }
 
-fn no(found: Result<Connection, NoDaemon>) -> (FarState, String) {
+pub(in crate::app::client) fn no(found: Result<Connection, NoDaemon>) -> (FarState, String) {
     match found.map(|_| ()) {
         Err(NoDaemon::Far { is, why }) => (is, why),
         other => panic!("{other:?}"),
     }
 }
 
-struct Window {
-    conn: Conn,
-    heard: Receiver<Incoming>,
+pub(in crate::app::client) struct Window {
+    pub(in crate::app::client) conn: Conn,
+    pub(in crate::app::client) heard: Receiver<Incoming>,
 }
 
 impl Window {
-    fn of(found: Result<Connection, NoDaemon>) -> Window {
+    pub(in crate::app::client) fn of(found: Result<Connection, NoDaemon>) -> Window {
         let (conn, said) = found.unwrap_or_else(|no| panic!("no connection: {no:?}"));
         let (tx, heard) = channel();
         std::thread::spawn(move || block_on_stream(said).try_for_each(|said| tx.send(said)));
         Window { conn, heard }
     }
 
-    fn hear(&self) -> Incoming {
+    pub(in crate::app::client) fn hear(&self) -> Incoming {
         self.heard.recv_timeout(LIMIT).expect("the daemon goes on")
     }
 
@@ -145,12 +145,12 @@ impl Window {
         }
     }
 
-    fn ask(&mut self, method: &str, params: Value) -> Value {
+    pub(in crate::app::client) fn ask(&mut self, method: &str, params: Value) -> Value {
         let answer = self.try_ask(method, params);
         answer.unwrap_or_else(|e| panic!("{method}: {e:?}"))
     }
 
-    fn new_chat(&mut self) -> (ProjectId, NodeId) {
+    pub(in crate::app::client) fn new_chat(&mut self) -> (ProjectId, NodeId) {
         let project = self.ask("project.add", json!({"path": "/home/far/project"}));
         let project = project["id"].as_i64().unwrap();
         let of_project = json!({"project_id": project});
@@ -159,7 +159,7 @@ impl Window {
         (project, chat["id"].as_i64().unwrap())
     }
 
-    fn reply_to(&mut self, chat: NodeId, prompt: &str) -> String {
+    pub(in crate::app::client) fn reply_to(&mut self, chat: NodeId, prompt: &str) -> String {
         let sent = json!({"node_id": chat, "prompt": prompt});
         let sent = self.ask("turn.send", sent);
         loop {
@@ -349,7 +349,7 @@ fn what_a_login_shell_prints_is_skipped_but_not_for_ever() {
 }
 
 impl Laptop {
-    fn fake_ssh(&self, does: &str) -> Ssh {
+    pub(in crate::app::client) fn fake_ssh(&self, does: &str) -> Ssh {
         let path = self.0.path().join("ssh");
         let version = "[ \"$*\" = -V ] && { echo OpenSSH_10.6p2 >&2; exit; }";
         let dir = self.0.path().display();
@@ -421,7 +421,7 @@ fn a_name_is_never_an_option_or_a_command() {
     let far = clerse_far::Machine::start();
     let base = ssh_with(options(&far, far.at()));
     for name in NO_NAMES.iter().filter(|name| !name.contains('\0')) {
-        let mut ssh = ssh::to_the_bridge(base(), name, None);
+        let mut ssh = ssh::to_run(base(), name, None, ssh::THE_BRIDGE);
         let words: Vec<_> = ssh.get_args().map(ToOwned::to_owned).collect();
         let [.., end_of_options, last, command] = &words[..] else {
             panic!("{words:?}");
@@ -698,7 +698,7 @@ fn an_option_is_given_only_to_an_ssh_that_knows_it() {
         (Some((8, 3)), false, true),
         (None, false, true),
     ] {
-        let ssh = ssh::to_the_bridge(Command::new("ssh"), "far", version);
+        let ssh = ssh::to_run(Command::new("ssh"), "far", version, ssh::THE_BRIDGE);
         let given = |option: &str| ssh.get_args().any(|word| word == option);
         assert!(given("BatchMode=yes") && given("StrictHostKeyChecking=yes"));
         for option in [

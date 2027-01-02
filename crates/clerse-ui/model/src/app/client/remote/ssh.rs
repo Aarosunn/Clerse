@@ -9,7 +9,8 @@ use std::sync::mpsc::{Sender, channel};
 use std::sync::{Arc, Condvar, Mutex, MutexGuard, OnceLock, PoisonError};
 use std::time::Duration;
 
-const THE_BRIDGE: &str = r#"exec "$HOME/.local/lib/clerse/current/clerse-daemon" connect"#;
+pub(in crate::app::client) const THE_BRIDGE: &str =
+    r#"exec "$HOME/.local/lib/clerse/current/clerse-daemon" connect"#;
 const OPTIONS: [&str; 12] = [
     "BatchMode=yes",
     "StrictHostKeyChecking=yes",
@@ -32,14 +33,14 @@ const OPTIONS_SINCE_8_7: [&str; 3] = [
 const MOST_SAID: usize = 16 * 1024;
 const PATIENCE: Duration = Duration::from_secs(1);
 
-pub(super) type Version = (u32, u32);
+pub(in crate::app::client) type Version = (u32, u32);
 
-pub(super) fn version(mut ssh: Command) -> Option<Version> {
+pub(in crate::app::client) fn version(mut ssh: Command) -> Option<Version> {
     let said = ssh.arg("-V").stdin(Stdio::null()).output().ok()?;
     version_in(&String::from_utf8_lossy(&said.stderr))
 }
 
-pub(super) fn version_in(said: &str) -> Option<Version> {
+pub(in crate::app::client) fn version_in(said: &str) -> Option<Version> {
     let number = said.split_once("OpenSSH_")?.1;
     let end = number.find(|c: char| !c.is_ascii_digit() && c != '.');
     let number = &number[..end.unwrap_or(number.len())];
@@ -48,7 +49,12 @@ pub(super) fn version_in(said: &str) -> Option<Version> {
     Some((major.parse().ok()?, minor.parse().ok()?))
 }
 
-pub(super) fn to_the_bridge(mut ssh: Command, name: &str, version: Option<Version>) -> Command {
+pub(in crate::app::client) fn to_run(
+    mut ssh: Command,
+    name: &str,
+    version: Option<Version>,
+    command: &str,
+) -> Command {
     ssh.args(["-T", "-a", "-x", "-e", "none"]);
     let newer: &[&str] = match version >= Some((8, 7)) {
         true => &OPTIONS_SINCE_8_7,
@@ -57,7 +63,7 @@ pub(super) fn to_the_bridge(mut ssh: Command, name: &str, version: Option<Versio
     for option in OPTIONS.iter().chain(newer) {
         ssh.args(["-o", option]);
     }
-    ssh.args(["--", name, THE_BRIDGE]);
+    ssh.args(["--", name, command]);
     ssh.env("SSH_ASKPASS_REQUIRE", "never");
     if version < Some((8, 4)) {
         ssh.env_remove("SSH_ASKPASS").env_remove("DISPLAY");
@@ -65,7 +71,7 @@ pub(super) fn to_the_bridge(mut ssh: Command, name: &str, version: Option<Versio
     ssh
 }
 
-pub(super) struct Running {
+pub(in crate::app::client) struct Running {
     ours: UnixStream,
     session: Pid,
     now: Mutex<Now>,
@@ -82,7 +88,7 @@ struct Now {
 pub(in crate::app::client) struct Line(Arc<Running>);
 
 impl Line {
-    pub(super) fn start(mut ssh: Command) -> io::Result<(Line, UnixStream)> {
+    pub(in crate::app::client) fn start(mut ssh: Command) -> io::Result<(Line, UnixStream)> {
         let (ours, theirs) = UnixStream::pair()?;
         let kept = ours.try_clone()?;
         ssh.stdin(OwnedFd::from(theirs.try_clone()?));
@@ -103,7 +109,7 @@ impl Line {
         Ok((Line(running), ours))
     }
 
-    pub(super) fn running(&self) -> Arc<Running> {
+    pub(in crate::app::client) fn running(&self) -> Arc<Running> {
         self.0.clone()
     }
 
@@ -111,7 +117,7 @@ impl Line {
         self.0.end();
     }
 
-    pub(super) fn end_and_why(&self) -> (Option<i32>, String) {
+    pub(in crate::app::client) fn end_and_why(&self) -> (Option<i32>, String) {
         if !self.0.within(|now| now.ended.is_some()) {
             self.0.end();
         }
@@ -146,7 +152,7 @@ impl Running {
         is(&waited.unwrap_or_else(PoisonError::into_inner).0)
     }
 
-    pub(super) fn end(&self) {
+    pub(in crate::app::client) fn end(&self) {
         let _ = self.ours.shutdown(Shutdown::Write);
         for signal in [Signal::TERM, Signal::KILL] {
             if self.within(|now| now.ended.is_some()) {

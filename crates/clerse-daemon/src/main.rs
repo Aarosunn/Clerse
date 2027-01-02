@@ -1,5 +1,5 @@
 use clerse_daemon::{Config, DB_FILE, GUARD_ARG, RELAY_ARG, eprintln, run};
-use clerse_protocol::BRIDGE_ARG;
+use clerse_protocol::{BRIDGE_ARG, FORCE_ARG, INSTALL_ARG};
 use std::path::PathBuf;
 use std::process::ExitCode;
 
@@ -11,6 +11,10 @@ fn main() -> ExitCode {
     match std::env::args_os().nth(1) {
         Some(arg) if arg == GUARD_ARG => clerse_daemon::guard(),
         Some(arg) if arg == BRIDGE_ARG => clerse_daemon::connect(),
+        #[cfg(target_os = "linux")]
+        Some(arg) if arg == INSTALL_ARG => {
+            clerse_daemon::install(std::env::args_os().nth(2).is_some_and(|a| a == FORCE_ARG))
+        }
         None => {
             clerse_daemon::memory::keep_little();
             daemon()

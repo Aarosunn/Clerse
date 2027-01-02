@@ -1,6 +1,7 @@
 //! The socket to the daemon. Which daemon it goes on with: ADR 0027; one that stands still: ADR
 //! 0036.
 
+pub mod install;
 pub mod remote;
 mod writer;
 
