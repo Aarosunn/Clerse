@@ -1,4 +1,5 @@
 use rustix::net::sockopt::set_socket_linger;
+use std::hash::{BuildHasher, RandomState};
 use std::io::{Read, Write};
 use std::net::{Shutdown, SocketAddr, SocketAddrV4, TcpListener, TcpStream};
 use std::ops::Range;
@@ -23,7 +24,7 @@ pub struct Line {
     road: Arc<Road>,
     door: Option<JoinHandle<()>>,
     seed: u64,
-    chance: Mutex<fastrand::Rng>,
+    chance: Mutex<SplitMix64>,
 }
 
 #[derive(Default)]
@@ -43,6 +44,22 @@ struct Now {
     open: Vec<Weak<TcpStream>>,
 }
 
+struct SplitMix64(u64);
+
+impl SplitMix64 {
+    fn next(&mut self) -> u64 {
+        self.0 = self.0.wrapping_add(0x9E37_79B9_7F4A_7C15);
+        let mixed = (self.0 ^ (self.0 >> 30)).wrapping_mul(0xBF58_476D_1CE4_E5B9);
+        let mixed = (mixed ^ (mixed >> 27)).wrapping_mul(0x94D0_49BB_1331_11EB);
+        mixed ^ (mixed >> 31)
+    }
+
+    fn within(&mut self, range: Range<u64>) -> u64 {
+        assert!(!range.is_empty(), "{range:?} holds no number");
+        range.start + self.next() % (range.end - range.start)
+    }
+}
+
 struct Chunk {
     due: Instant,
     bytes: Vec<u8>,
@@ -52,7 +69,10 @@ impl Line {
     pub fn to(far: SocketAddr) -> Line {
         let given = std::env::var(SEED).ok();
         let given = given.map(|seed| seed.parse().expect("CLERSE_FAR_SEED is a number"));
-        Line::seeded(far, given.unwrap_or_else(|| fastrand::u64(..)))
+        Line::seeded(
+            far,
+            given.unwrap_or_else(|| RandomState::new().hash_one(SEED)),
+        )
     }
 
     pub fn seeded(far: SocketAddr, seed: u64) -> Line {
@@ -78,7 +98,7 @@ impl Line {
             road,
             door: Some(door),
             seed,
-            chance: Mutex::new(fastrand::Rng::with_seed(seed)),
+            chance: Mutex::new(SplitMix64(seed)),
         }
     }
 
@@ -113,7 +133,7 @@ impl Line {
     }
 
     pub fn cut_at_random(&self, way: Way, within: Range<u64>) -> u64 {
-        let bytes = self.chance.lock().unwrap().u64(within);
+        let bytes = self.chance.lock().unwrap().within(within);
         eprintln!("cut after {bytes} bytes {way:?}, {SEED}={}", self.seed);
         self.cut_after(way, bytes);
         bytes
