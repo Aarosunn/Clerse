@@ -56,7 +56,7 @@ pub(crate) fn open(program: &Path, main: &Path) -> io::Result<(Server, UnixListe
     Ok((server, listen(&socket)?))
 }
 
-fn beside(main: &Path) -> PathBuf {
+pub(crate) fn beside(main: &Path) -> PathBuf {
     let mut name = main.file_stem().unwrap_or_default().to_owned();
     name.push("-agents.sock");
     main.with_file_name(name)

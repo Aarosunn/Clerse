@@ -13,7 +13,7 @@ use std::time::{Duration, Instant};
 
 const INSTALLED: &str = ".local/lib/clerse";
 const ANSWER_WAIT: Duration = Duration::from_secs(5);
-const BUILD_LEN: usize = 16;
+pub(crate) const BUILD_LEN: usize = 16;
 const AT_ONCE: usize = 64 * 1024;
 
 type Daemon = (BufReader<UnixStream>, String);
@@ -36,12 +36,15 @@ fn data_folder() -> PathBuf {
     (link.filter(|link| link.is_symlink())).unwrap_or_else(clerse_protocol::data_dir)
 }
 
-fn build() -> Option<String> {
+pub(crate) fn build() -> Option<String> {
     let program = std::env::current_exe().ok()?;
     let folder = program.parent()?.file_name()?.to_str()?;
+    is_build(folder).then(|| folder.to_owned())
+}
+
+pub(crate) fn is_build(name: &str) -> bool {
     let is_digit = |b: u8| matches!(b, b'0'..=b'9' | b'a'..=b'f');
-    let is_build = folder.len() == BUILD_LEN && folder.bytes().all(is_digit);
-    is_build.then(|| folder.to_owned())
+    name.len() == BUILD_LEN && name.bytes().all(is_digit)
 }
 
 fn say(says: BridgeSays) -> io::Result<()> {
@@ -58,7 +61,7 @@ fn say(says: BridgeSays) -> io::Result<()> {
     out.flush()
 }
 
-fn way_in(db: &Path) -> Result<Daemon, No> {
+pub(crate) fn way_in(db: &Path) -> Result<Daemon, No> {
     let until = Instant::now() + ANSWER_WAIT;
     let no_answer = |why| (NoBridge::NoAnswer, why);
     let changes = Changes::new();
@@ -146,7 +149,7 @@ fn left(until: Instant) -> Duration {
 }
 
 #[cfg(target_os = "linux")]
-use changes::Changes;
+pub(crate) use changes::Changes;
 
 #[cfg(target_os = "linux")]
 mod changes {
@@ -155,14 +158,14 @@ mod changes {
     use rustix::fs::inotify::{self, CreateFlags, WatchFlags};
     use std::os::fd::OwnedFd;
 
-    pub(super) struct Changes(Option<OwnedFd>);
+    pub(crate) struct Changes(Option<OwnedFd>);
 
     impl Changes {
-        pub(super) fn new() -> Changes {
+        pub(crate) fn new() -> Changes {
             Changes(inotify::init(CreateFlags::CLOEXEC | CreateFlags::NONBLOCK).ok())
         }
 
-        pub(super) fn watch(&self, path: &Path) {
+        pub(crate) fn watch(&self, path: &Path) {
             let of =
                 WatchFlags::MODIFY | WatchFlags::ATTRIB | WatchFlags::CREATE | WatchFlags::MOVED_TO;
             if let Some(events) = &self.0 {
@@ -171,16 +174,18 @@ mod changes {
         }
 
         pub(super) fn wait(&self, until: Instant) -> bool {
+            self.wait_or(None, until)
+        }
+
+        pub(crate) fn wait_or(&self, other: Option<&OwnedFd>, until: Instant) -> bool {
             let Some(events) = &self.0 else { return false };
             let left = left(until);
             let Ok(limit) = Timespec::try_from(left) else {
                 return false;
             };
-            let changed = !left.is_zero()
-                && matches!(
-                    poll(&mut [PollFd::new(events, PollFlags::IN)], Some(&limit)),
-                    Ok(1)
-                );
+            let all = [Some(events), other].into_iter().flatten();
+            let mut all: Vec<_> = all.map(|fd| PollFd::new(fd, PollFlags::IN)).collect();
+            let changed = !left.is_zero() && matches!(poll(&mut all, Some(&limit)), Ok(1..));
             let mut seen = [0; 4096];
             while changed && rustix::io::read(events, &mut seen).is_ok_and(|n| n > 0) {}
             changed

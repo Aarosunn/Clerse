@@ -31,6 +31,7 @@ The part of Clerse that runs in the background: it keeps the chats and runs the 
 
 Commands:
   connect        pass a window on another machine on to the running one (used over ssh)
+  install        start this version in the place of the one that runs (used over ssh)
 
 Options:
   -h, --help     print this and exit

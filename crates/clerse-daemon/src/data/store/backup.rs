@@ -23,13 +23,13 @@ pub(super) fn before_migration(conn: &Connection, path: &Path, version: usize) -
         })
 }
 
-fn beside(path: &Path, end: &str) -> PathBuf {
+pub(super) fn beside(path: &Path, end: &str) -> PathBuf {
     let mut p = path.to_owned().into_os_string();
     p.push(end);
     p.into()
 }
 
-fn write(conn: &Connection, tmp: &Path) -> Result<(), Box<dyn Error>> {
+pub(super) fn write(conn: &Connection, tmp: &Path) -> Result<(), Box<dyn Error>> {
     match fs::remove_file(tmp) {
         Err(e) if e.kind() != io::ErrorKind::NotFound => return Err(e.into()),
         _ => {}

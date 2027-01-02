@@ -42,7 +42,7 @@ mod settings;
 mod shape;
 mod shells;
 mod terminals;
-mod trial;
+pub(crate) mod trial;
 mod views;
 mod wipe;
 pub(crate) use accounts::{AccountRow, ModelList, ModelsSaid};

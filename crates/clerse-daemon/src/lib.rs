@@ -53,7 +53,7 @@ pub use features::trash::Trash;
 pub use install::install;
 
 /// Not v0.1.0's `clerse.db` (ADR 0027).
-pub const DB_FILE: &str = "canvas.db";
+pub use clerse_protocol::DB_FILE;
 
 pub type FindBin = Arc<dyn Fn() -> Option<PathBuf> + Send + Sync>;
 

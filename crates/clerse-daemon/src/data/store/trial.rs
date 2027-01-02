@@ -1,25 +1,64 @@
-#![cfg(test)]
-use super::Store;
-use super::schema::MIGRATIONS;
-use rusqlite::Connection;
+use super::schema::{MIGRATIONS, migrate_and, refuse_foreign, refuse_newer, schema_version};
+use super::{DbResult, Store, backup, shape};
+use rusqlite::{Connection, OpenFlags};
 use std::error::Error;
-use std::io;
+use std::io::{self, ErrorKind};
 use std::path::{Path, PathBuf};
+use std::time::Duration;
 
-fn run(_path: &Path) -> Result<(), Box<dyn Error>> {
-    Err("not built".into())
+const BUSY_WAIT: Duration = Duration::from_secs(5);
+
+pub(crate) fn run(path: &Path) -> Result<(), Box<dyn Error>> {
+    let tried = on_a_copy(path, MIGRATIONS);
+    let removed = remove(path);
+    tried.and(removed.map_err(Into::into))
 }
 
-fn remove(_path: &Path) -> io::Result<()> {
+pub(crate) fn remove(path: &Path) -> io::Result<()> {
+    for end in ["", "-wal", "-shm", "-journal"] {
+        match std::fs::remove_file(backup::beside(path, &format!(".try{end}"))) {
+            Err(e) if e.kind() != ErrorKind::NotFound => return Err(e),
+            _ => {}
+        }
+    }
     Ok(())
 }
 
-fn schema(_path: &Path) -> Option<i64> {
-    None
+pub(crate) fn schema(path: &Path) -> Option<i64> {
+    schema_version(&only_to_read(path).ok()?).ok()
 }
 
-fn on_a_copy(_path: &Path, _migrations: &[&str]) -> Result<(), Box<dyn Error>> {
-    Err("not built".into())
+pub(crate) fn newest_copy(path: &Path) -> Option<PathBuf> {
+    backup::newest(path, MIGRATIONS.len())
+}
+
+pub(crate) fn was_killed_twice(path: &Path) -> bool {
+    let last_two = "SELECT count(*) = 2 AND count(last_n) = 0
+                    FROM (SELECT last_n FROM event_runs ORDER BY first_n DESC LIMIT 2)";
+    let killed = only_to_read(path).and_then(|db| db.query_row(last_two, [], |r| r.get(0)));
+    killed.unwrap_or(false)
+}
+
+fn only_to_read(path: &Path) -> DbResult<Connection> {
+    let flags = OpenFlags::SQLITE_OPEN_READ_ONLY | OpenFlags::SQLITE_OPEN_NO_MUTEX;
+    let db = Connection::open_with_flags(path, flags)?;
+    db.busy_timeout(BUSY_WAIT)?;
+    Ok(db)
+}
+
+fn on_a_copy(path: &Path, migrations: &[&str]) -> Result<(), Box<dyn Error>> {
+    let copy = backup::beside(path, ".try");
+    backup::write(&only_to_read(path)?, &copy)?;
+    let db = Connection::open(&copy)?;
+    refuse_foreign(&db, path)?;
+    let version = refuse_newer(&db, path, migrations.len())?;
+    if version > 0 && !shape::fits(&db, &migrations[..version])? {
+        return Err("they were made by a development version".into());
+    }
+    migrate_and(&db, migrations, |_| Ok(()))?;
+    drop(db);
+    Store::open_with(&copy, migrations)?;
+    Ok(())
 }
 
 #[cfg(test)]
