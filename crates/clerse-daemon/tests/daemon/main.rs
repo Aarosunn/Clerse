@@ -46,6 +46,7 @@ mod sessions;
 mod shells;
 mod spawned;
 mod startup;
+mod terminals;
 mod turns;
 mod usage;
 mod views;
