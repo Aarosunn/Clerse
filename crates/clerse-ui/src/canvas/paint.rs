@@ -17,6 +17,7 @@ use crate::canvas::scene::{Rect, Scene, Section, SectionId, WinId};
 use crate::chat::note_editor::{KeysOnly, NoteEditor};
 use crate::chat::stream::Lit;
 use crate::chat::window::ThreadWindow;
+use crate::terminal::TerminalCardView;
 
 #[derive(Clone, Copy, Debug, PartialEq)]
 pub struct Camera {
@@ -216,7 +217,7 @@ impl gpui::Element for ZoomScope {
 
 pub struct World<'a> {
     pub scene: &'a Scene,
-    pub windows: &'a HashMap<WinId, Entity<ThreadWindow>>,
+    pub cards: CardViews<'a>,
     pub rects: &'a [(WinId, Rect)],
     pub look: &'a HashMap<WinId, crate::canvas::motion::Look>,
     pub frames: &'a HashMap<SectionId, Rect>,
@@ -283,6 +284,41 @@ fn placed<S: Styled>(s: S, r: Rect) -> S {
     s.absolute().left(u(r.x)).top(u(r.y)).w(u(r.w)).h(u(r.h))
 }
 
+#[derive(Clone)]
+pub enum CardView {
+    Window(Entity<ThreadWindow>),
+    Terminal(Entity<TerminalCardView>),
+}
+
+#[derive(Clone, Copy)]
+pub struct CardViews<'a> {
+    pub windows: &'a HashMap<WinId, Entity<ThreadWindow>>,
+    pub terminals: &'a HashMap<WinId, Entity<TerminalCardView>>,
+}
+
+impl CardViews<'_> {
+    pub fn get(&self, id: WinId) -> Option<CardView> {
+        let window = self.windows.get(&id).cloned().map(CardView::Window);
+        window.or_else(|| self.terminals.get(&id).cloned().map(CardView::Terminal))
+    }
+}
+
+impl CardView {
+    fn whole(&self) -> AnyElement {
+        match self {
+            CardView::Window(e) => window_view(e),
+            CardView::Terminal(e) => window_view(e),
+        }
+    }
+
+    fn drawn(&self, r: Rect, look: crate::canvas::motion::Look) -> AnyElement {
+        match self {
+            CardView::Window(e) => drawn_window(r, look, e),
+            CardView::Terminal(e) => drawn_window(r, look, e),
+        }
+    }
+}
+
 fn window_view<V: gpui::Render>(e: &Entity<V>) -> AnyElement {
     kept_view(e, StyleRefinement::default().size_full())
 }
@@ -330,7 +366,7 @@ fn drawn_window<V: gpui::Render>(
 fn in_hand(
     h: crate::canvas::carrying::InHand,
     zoom: f32,
-    windows: &HashMap<WinId, Entity<ThreadWindow>>,
+    cards: CardViews<'_>,
     views: &mut crate::views::window::Parts,
 ) -> gpui::Div {
     let s = h.pose.scale;
@@ -360,9 +396,9 @@ fn in_hand(
         };
         crate::views::window::element(&v, (v.tile(), 1.), whole, true, views)
     });
-    let view = |e: &Entity<ThreadWindow>, r: Rect| at(sized(r)).child(window_view(e));
+    let view = |e: &CardView, r: Rect| at(sized(r)).child(e.whole());
     let wins: Vec<_> = (h.windows.iter())
-        .filter_map(|(id, r)| Some(view(windows.get(id)?, *r)))
+        .filter_map(|(id, r)| Some(view(&cards.get(*id)?, *r)))
         .chain(h.mini.iter().map(|e| view(e, whole)))
         .collect();
     let inside = div().size_full().relative().children(frame).children(wins);
@@ -393,7 +429,7 @@ pub(crate) fn shown_agent(
 pub fn canvas(world: World, camera: Camera, cx: &App) -> AnyElement {
     let World {
         scene,
-        windows,
+        cards,
         rects,
         look,
         frames,
@@ -416,6 +452,7 @@ pub fn canvas(world: World, camera: Camera, cx: &App) -> AnyElement {
         held_titles,
         beside,
     } = world;
+    let windows = cards.windows;
     let visible = camera.visible(screen);
     let lifted = |id: WinId| (hand.iter()).any(|h| h.windows.iter().any(|(w, _)| *w == id));
     let stays_drawn = |id: WinId, r: Rect| renamed_in == Some(id) || intersects(r, visible);
@@ -620,10 +657,10 @@ pub fn canvas(world: World, camera: Camera, cx: &App) -> AnyElement {
             .filter(|(id, _)| (is_behind(*id), section_of(*id).is_some()) == (behind, tiled))
             .filter(|(id, r)| stays_drawn(*id, *r) && !lifted(*id))
             .filter_map(|(id, r)| {
-                windows.get(id).map(|e| {
+                cards.get(*id).map(|e| {
                     let mut look = look.get(id).copied().unwrap_or_default();
                     look.opacity *= scene.text_shown(section_of(*id), camera.zoom);
-                    drawn_window(*r, look, e)
+                    e.drawn(*r, look)
                 })
             })
             .collect()
@@ -665,7 +702,7 @@ pub fn canvas(world: World, camera: Camera, cx: &App) -> AnyElement {
     let behind = [true, false].map(|tiled| wins(true, tiled));
     let [tiled, loose] = [true, false].map(|tiled| wins(false, tiled));
     let mark = mark.map(|(r, o)| at(r).opacity(o).child(ui::landing_box()));
-    let hand = hand.map(|h| in_hand(h, camera.zoom, windows, &mut views));
+    let hand = hand.map(|h| in_hand(h, camera.zoom, cards, &mut views));
     let world = div()
         .absolute()
         .left(px(camera.pan.x))

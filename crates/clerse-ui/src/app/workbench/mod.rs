@@ -38,6 +38,7 @@ use crate::state::elsewhere::Elsewhere;
 use crate::state::shells::ShellAnswer;
 use crate::state::{GUARD_LOOK_MS, Mode, Model, View};
 pub(crate) use about::{AboutEdit, AboutEnd};
+pub(crate) use terminals::EscapeEndsADrag;
 
 #[cfg(test)]
 thread_local! {
@@ -102,6 +103,7 @@ pub struct Workbench {
     pub camera: Camera,
     pub windows: HashMap<WinId, Entity<ThreadWindow>>,
     pub terminals: HashMap<WinId, Entity<crate::terminal::TerminalCardView>>,
+    pub(crate) shells: terminals::Shells,
     pub input: Entity<NoteEditor>,
     pub(crate) add_open: bool,
     pub(crate) add_leaving: bool,
@@ -457,6 +459,7 @@ impl Workbench {
             },
             windows: HashMap::new(),
             terminals: HashMap::new(),
+            shells: Default::default(),
             input,
             input_win: None,
             renaming: None,
@@ -673,6 +676,7 @@ mod routing;
 mod schedules;
 mod side;
 mod sync;
+mod terminals;
 mod text_box;
 pub(crate) use text_box::Dropped;
 mod unsent;
@@ -749,6 +753,7 @@ impl Render for Workbench {
         self.make_room(window);
         self.view_is(window);
         self.refresh(cx);
+        self.sync_terminals(window, cx);
         if self.live_ref().is_some_and(|l| l.model.keys_to_box) {
             self.follow_model(window, cx);
         }

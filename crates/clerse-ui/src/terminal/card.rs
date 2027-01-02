@@ -16,9 +16,11 @@ use gpui::{
     Window, canvas, div, point, prelude::*, px, size,
 };
 use std::{
+    cell::Cell,
     collections::VecDeque,
     fmt,
     ops::Range,
+    rc::Rc,
     time::{Duration, Instant},
 };
 
@@ -47,6 +49,13 @@ impl fmt::Debug for CardTells {
             Self::Close { anyway } => write!(f, "Close(anyway: {anyway})"),
         }
     }
+}
+
+#[derive(Clone, Copy, Debug, PartialEq)]
+pub enum CardIs {
+    Held(Point<Pixels>),
+    WithKeys,
+    WithoutKeys,
 }
 
 #[derive(Default)]
@@ -78,6 +87,9 @@ pub struct TerminalCardView {
     id: u64,
     name: SharedString,
     size: (f32, f32),
+    fills_its_place: bool,
+    running: bool,
+    escape_ends_a_drag: Rc<Cell<bool>>,
     has_told_its_size: bool,
     pub(super) terminal: CardTerminal,
     pub(super) text: Option<TerminalText>,
@@ -97,6 +109,7 @@ pub struct TerminalCardView {
 }
 
 impl EventEmitter<CardTells> for TerminalCardView {}
+impl EventEmitter<CardIs> for TerminalCardView {}
 
 impl Focusable for TerminalCardView {
     fn focus_handle(&self, _: &App) -> FocusHandle {
@@ -132,6 +145,9 @@ impl TerminalCardView {
             id,
             name: name.into(),
             size,
+            fills_its_place: false,
+            running: false,
+            escape_ends_a_drag: Rc::default(),
             has_told_its_size: false,
             terminal: CardTerminal::open(start, kept.shown, cells_in(size)),
             text: None,
@@ -165,6 +181,25 @@ impl TerminalCardView {
         }
         cx.emit(CardTells::Size(size));
         self.has_told_its_size = true;
+    }
+
+    pub fn stands_in_a_window(mut self, escape_ends_a_drag: Rc<Cell<bool>>) -> Self {
+        self.fills_its_place = true;
+        self.escape_ends_a_drag = escape_ends_a_drag;
+        self
+    }
+
+    pub fn set_name(&mut self, name: &str, cx: &mut Context<Self>) {
+        if self.name != name {
+            self.name = SharedString::from(name.to_string());
+            cx.notify();
+        }
+    }
+
+    pub fn set_running(&mut self, on: bool, cx: &mut Context<Self>) {
+        if std::mem::replace(&mut self.running, on) != on {
+            cx.notify();
+        }
     }
 
     pub fn set_size(&mut self, size: (f32, f32), cx: &mut Context<Self>) {
@@ -314,6 +349,9 @@ impl TerminalCardView {
         let card = cx.weak_entity();
         cx.intercept_keystrokes(move |event, window, cx| {
             let Some(card) = card.upgrade() else { return };
+            if event.keystroke.key == "escape" && card.read(cx).escape_ends_a_drag.get() {
+                return;
+            }
             if card.read(cx).focus.is_focused(window) && !event.keystroke.is_modifier_key() {
                 cx.stop_propagation();
                 card.update(cx, |card, cx| card.key_down(&event.keystroke, cx));
@@ -415,6 +453,7 @@ impl TerminalCardView {
 
     fn keys_came(&mut self, cx: &mut Context<Self>) {
         self.has_keys = true;
+        cx.emit(CardIs::WithKeys);
         let bytes = self.terminal.focus(Focus::Gained);
         self.write(bytes, cx);
         cx.notify();
@@ -422,6 +461,7 @@ impl TerminalCardView {
 
     fn keys_went(&mut self, window: &mut Window, cx: &mut Context<Self>) {
         self.has_keys = false;
+        cx.emit(CardIs::WithoutKeys);
         self.keys_down.clear();
         self.composed.clear();
         let bytes = self.terminal.focus(Focus::Lost);
@@ -441,7 +481,10 @@ impl TerminalCardView {
 
     fn hit(&mut self, hit: TerminalCardHit, window: &mut Window, cx: &mut Context<Self>) {
         match hit {
-            TerminalCardHit::Hold(_) => window.focus(&self.focus, cx),
+            TerminalCardHit::Hold(at) => {
+                window.focus(&self.focus, cx);
+                cx.emit(CardIs::Held(at));
+            }
             TerminalCardHit::Rename => {}
             TerminalCardHit::Close => cx.emit(CardTells::Close { anyway: false }),
             TerminalCardHit::CloseAnyway => self.close_anyway(cx),
@@ -755,6 +798,8 @@ impl Render for TerminalCardView {
             view.update(cx, |card, cx| card.hit(hit, window, cx));
         };
         let card = terminal_card(self.id, self.name.clone(), self.size, screen, hit)
+            .fills(self.fills_its_place)
+            .running(self.running)
             .keys(keys)
             .text_to_send(self.text.clone())
             .scrolled_up(self.terminal.new_lines())
@@ -773,7 +818,12 @@ impl Render for TerminalCardView {
                     window.blur(cx);
                 }
             }))
-            .child(only_the_text_takes_keys.child(card))
+            .when(self.fills_its_place, gpui::Styled::size_full)
+            .child(
+                only_the_text_takes_keys
+                    .when(self.fills_its_place, gpui::Styled::size_full)
+                    .child(card),
+            )
     }
 }
 

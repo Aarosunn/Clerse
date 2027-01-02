@@ -712,7 +712,9 @@ impl Workbench {
         let behind_hub = !self.on_canvas();
         let figures_out =
             Rc::new((self.live_ref()).map_or_default(|l| crate::figures::out(&l.model)));
-        for v in window_views(&self.scene) {
+        let of_shells = |w: &Win| matches!(w.body, Body::LiveTerminal { .. });
+        let drawn_here = window_views(&self.scene).into_iter();
+        for v in drawn_here.filter(|v| !of_shells(v.win)) {
             let id = v.win.id;
             let selected = self.scene.selected == Some(id);
             let full = box_at == Some(id);
