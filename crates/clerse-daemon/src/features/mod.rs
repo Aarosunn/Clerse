@@ -45,6 +45,7 @@ pub(crate) mod shells;
 pub(crate) mod spawned;
 pub(crate) mod transcripts;
 pub(crate) mod trash;
+pub(crate) mod uploads;
 pub(crate) mod usage;
 pub(crate) mod views;
 pub(crate) mod wipe;
