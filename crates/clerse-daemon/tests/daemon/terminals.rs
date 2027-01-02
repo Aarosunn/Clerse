@@ -450,7 +450,8 @@ fn files_with(folder: &Path, words: &[String]) -> Vec<PathBuf> {
     let mut found = vec![];
     for entry in std::fs::read_dir(folder).unwrap() {
         let path = entry.unwrap().path();
-        if path.is_dir() {
+        let holds_the_programs = path.ends_with("bin");
+        if path.is_dir() && !holds_the_programs {
             found.extend(files_with(&path, words));
         } else if path.is_file() {
             let bytes = std::fs::read(&path).unwrap();
@@ -487,6 +488,8 @@ async fn what_is_typed_and_shown_is_written_nowhere() {
     assert_eq!(before_it_ends, [PathBuf::new(); 0]);
     program.stops(&mut window).await;
     assert_eq!(files_with(stage.dir(), &words), [PathBuf::new(); 0]);
+    let of_the_card = files_with(stage.dir(), &[shell]);
+    assert_eq!(of_the_card, [stage.dir().join("data/canvas.db")]);
     let db = Db::open(&stage.dir().join("data/canvas.db"));
     let told = "SELECT count(*) FROM events WHERE kind LIKE 'terminal%'";
     assert_eq!(db.value::<i64>(told, []), 0);
