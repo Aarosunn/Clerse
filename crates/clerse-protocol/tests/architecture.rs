@@ -4,7 +4,7 @@ use std::path::{Path, PathBuf};
 
 const UI: [&str; 4] = ["clerse-ui", "clerse-theme", "clerse-genui", "gpui"];
 const DAEMON: [&str; 1] = ["clerse-daemon"];
-const FOR_TESTS_ONLY: [&str; 0] = [];
+const FOR_TESTS_ONLY: [&str; 1] = ["clerse-far"];
 
 const WHAT_TO_DO: &str = "\
 The daemon knows no UI, and the UI reaches the daemon only through the socket. What both need belongs \
