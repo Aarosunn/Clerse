@@ -260,6 +260,9 @@ impl Model {
     }
 
     fn caught_up(&mut self, coming: Coming) -> Vec<Call> {
+        if coming.unread {
+            return self.reads_all();
+        }
         let mut calls = vec![];
         if coming.common {
             calls.extend(self.common_is_in());

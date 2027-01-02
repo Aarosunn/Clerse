@@ -457,6 +457,7 @@ impl Live {
                 self.model.hear_running(now_ms);
                 self.ask(next);
             }
+            Incoming::Unread => self.model.updates.not_read(),
             Incoming::Stuck(on) => self.model.on_stuck(on),
             Incoming::Closed(why) => {
                 if let Some(mut conn) = self.conn.take() {

@@ -76,6 +76,7 @@ pub(crate) struct Coming {
     pub(crate) open: Option<(ProjectId, bool)>,
     pub(crate) copy: Option<ProjectId>,
     pub(crate) wiped: bool,
+    pub(crate) unread: bool,
 }
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
@@ -342,6 +343,7 @@ impl Updates {
                 .map(|id| (id, is_missed)),
             copy: asked.filter(|id| copy && is_missed && self.copies.contains_key(id)),
             wiped: false,
+            unread: false,
         })
     }
 
@@ -386,6 +388,20 @@ impl Updates {
                 n,
             };
         }
+    }
+
+    pub(crate) fn not_read(&mut self) {
+        let Some(here) = &mut self.here else { return };
+        here.common = None;
+        here.canvas = None;
+        here.copies.clear();
+        if let Some(coming) = &mut here.coming {
+            coming.left = coming.left.saturating_sub(1);
+            coming.unread = true;
+        }
+        self.common = None;
+        self.copies.clear();
+        self.drops_canvas();
     }
 
     pub(crate) fn is_all_in(&mut self) -> Option<Coming> {
