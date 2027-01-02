@@ -324,13 +324,23 @@ pub async fn store_text(
     Err("another window keeps changing a docked card".into())
 }
 
-pub async fn sent_picture(line: &FarLine, machine: &MachineId, id: AttachmentId) -> Fetched {
+#[derive(Debug, Clone, Copy)]
+pub enum PictureOf {
+    Message(AttachmentId),
+    Card(ViewId),
+}
+
+pub async fn picture(line: &FarLine, machine: &MachineId, of: PictureOf) -> Fetched {
+    let (view_id, attachment_id) = match of {
+        PictureOf::Message(id) => (None, Some(id)),
+        PictureOf::Card(id) => (Some(id), None),
+    };
     let mut whole = vec![];
     loop {
         let from = whole.len() as u64;
         let piece = What::Read(Call::PictureRead {
-            view_id: None,
-            attachment_id: Some(id),
+            view_id,
+            attachment_id,
             from,
             most: 0,
         });

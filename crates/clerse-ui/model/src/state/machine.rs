@@ -117,7 +117,7 @@ impl Model {
     pub fn meet(&mut self, met: &Met) {
         let key = MachineKey::Far(met.machine.clone());
         if self.of.key != key {
-            self.far_files.connection_lost();
+            self.far_files.is_another_machine();
         }
         self.of.key = key;
         self.of.can.clone_from(&met.can);

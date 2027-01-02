@@ -185,7 +185,7 @@ impl Finder {
             key: Some(key),
             tells_user: false,
             client: Some(this_app()),
-            lean: false,
+            lean: true,
         });
         let here = asked_at + (unix_ms() - asked_at) / 2;
         let version = match answer {

@@ -2199,6 +2199,7 @@ impl Model {
                 self.node_deleted(node_id);
             }
             Event::ViewUpdated { view } => {
+                let view = self.with_picture(view);
                 if !self.placed_since(&view) {
                     self.upsert_view(view);
                 }

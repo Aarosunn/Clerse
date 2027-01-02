@@ -2,7 +2,7 @@ use std::collections::HashMap;
 use std::rc::Rc;
 use std::sync::Arc;
 
-use clerse_protocol::{AttachmentId, AttachmentKind, AttachmentRef, Call, MachineId};
+use clerse_protocol::{AttachmentId, AttachmentKind, AttachmentRef, Call, MachineId, ViewId};
 use clerse_theme::Icon;
 use clerse_theme::components::{self as ui, PanelText, TextPanel};
 use gpui::prelude::*;
@@ -17,7 +17,7 @@ use super::window::ThreadWindow;
 use crate::app::workbench::{Source, Workbench};
 use crate::state::Fetched;
 use crate::state::far_files::FarLine;
-use crate::viewer::far;
+use crate::viewer::far::{self, PictureOf};
 
 #[derive(Default)]
 pub(crate) struct SentPictures {
@@ -213,6 +213,11 @@ impl Workbench {
         let Source::Live(l) = &mut self.source else {
             return;
         };
+        if let Some(card) = l.model.card_picture_to_read()
+            && let Some(machine) = l.model.far_machine().cloned()
+        {
+            Self::read_card_picture(card, machine, l.model.far_line(), cx);
+        }
         let answers = std::mem::take(&mut l.model.fetched);
         let connected = l.model.connected;
         let ask = self.pictures.update(cx, |p, cx| {
@@ -237,6 +242,29 @@ impl Workbench {
         }
     }
 
+    fn read_card_picture(
+        card: (ViewId, i64),
+        machine: MachineId,
+        line: FarLine,
+        cx: &mut Context<Self>,
+    ) {
+        let (of, id) = (machine.clone(), PictureOf::Card(card.0));
+        let read =
+            (cx.background_executor()).spawn(async move { far::picture(&line, &of, id).await });
+        cx.spawn(async move |t, cx| {
+            let got = read.await;
+            t.update(cx, |t, cx| {
+                if let Some(l) = t.live_mut() {
+                    l.model.card_picture_read(&machine, card, got);
+                    l.dirty = true;
+                }
+                t.refresh(cx);
+            })
+            .ok();
+        })
+        .detach();
+    }
+
     fn read_sent_picture(
         id: AttachmentId,
         machine: MachineId,
@@ -245,7 +273,7 @@ impl Workbench {
     ) {
         let of = machine.clone();
         let read = (cx.background_executor())
-            .spawn(async move { far::sent_picture(&line, &of, id).await });
+            .spawn(async move { far::picture(&line, &of, PictureOf::Message(id)).await });
         cx.spawn(async move |t, cx| {
             let got = read.await;
             t.update(cx, |t, cx| {

@@ -64,7 +64,11 @@ pub fn view_tokens(model: &Model, v: &View) -> u64 {
         return 0;
     }
     if item.kind == ViewKind::Image {
-        return if item.data.is_some() { 400 } else { 0 };
+        return if item.data.is_some() || is_not_read_yet(item) {
+            400
+        } else {
+            0
+        };
     }
     let tokens = |bytes: usize| (bytes as u64).div_ceil(4) + 12;
     if let Some(t) = model.docked_files.counted(v.id) {
@@ -199,6 +203,7 @@ fn is_copy(model: &Model, a: &AttachmentRef, v: &View) -> bool {
             Some(data.trim_end_matches('=').len() * 3 / 4)
         }
         (_, Some(text)) if !text.is_empty() => Some(text.len()),
+        (None, _) => v.item.data_bytes.map(|bytes| bytes as usize),
         _ => None,
     };
     let named = named || v.item.kind == ViewKind::Figure;
@@ -333,6 +338,14 @@ fn item_window_with(
             ),
             None => (WinKind::File, None, Body::Blank { want: Want::File }),
         },
+        ViewKind::Image if is_not_read_yet(tab) => (
+            WinKind::File,
+            None,
+            Body::Terminal {
+                lines: ["Loading\u{2026}".into()].into(),
+                footer: tab.path.clone(),
+            },
+        ),
         ViewKind::Image if tab.data.is_none() => {
             (WinKind::File, None, Body::Blank { want: Want::Image })
         }
@@ -1046,6 +1059,11 @@ pub fn pinned_read(
     (vec![call], Some(v.id))
 }
 
+/// A picture that the daemon of another machine left out (`picture.read`).
+pub(crate) fn is_not_read_yet(item: &ViewItem) -> bool {
+    item.data.is_none() && item.data_bytes.is_some()
+}
+
 fn takes_file(v: &View) -> bool {
     v.item.kind == ViewKind::Image
         || (v.item.kind == ViewKind::File && v.item.text.is_none() && v.item.tool_use_id.is_none())
@@ -1055,6 +1073,9 @@ pub fn card_takes_file(model: &Model, view: ViewId) -> Result<(), String> {
     let v = (model.views.iter())
         .find(|v| v.id == view)
         .ok_or("that View is gone")?;
+    if is_not_read_yet(&v.item) {
+        return Err("the picture of that card is still loading".into());
+    }
     match takes_file(v) {
         true => Ok(()),
         false => Err("that card holds something else".into()),

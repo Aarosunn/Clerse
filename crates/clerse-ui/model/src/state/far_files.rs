@@ -1,19 +1,20 @@
 //! Files and folders of the daemon's machine over its line, one piece under way for all together
 //! (`REMOTE.md` §6, §7).
 
-use std::collections::VecDeque;
+use std::collections::{HashMap, VecDeque};
 use std::sync::Arc;
 use std::time::{Duration, Instant};
 
 use base64::Engine;
 use base64::engine::general_purpose::STANDARD;
-use clerse_protocol::{Call, MachineId, RpcError, UploadId};
+use clerse_protocol::{Call, MachineId, RpcError, UploadId, View, ViewId};
 use futures::channel::mpsc::{UnboundedReceiver, UnboundedSender, unbounded};
 use futures::channel::oneshot;
 use serde::de::DeserializeOwned;
 use serde_json::Value;
 
-use super::Model;
+use super::{Fetched, Model};
+use crate::viewer::is_not_read_yet;
 
 const SMALLEST: u32 = 4 * 1024;
 const FIRST: u32 = 16 * 1024;
@@ -126,6 +127,12 @@ struct Asked {
 }
 
 #[derive(Debug)]
+struct AskedFor {
+    updated_at: i64,
+    is_refused: bool,
+}
+
+#[derive(Debug)]
 pub struct FarFiles {
     line: FarLine,
     pub work: Option<UnboundedReceiver<Job>>,
@@ -133,6 +140,8 @@ pub struct FarFiles {
     asked: Vec<Asked>,
     size: u32,
     looked: [Option<Instant>; 2],
+    card_picture_under_way: Option<ViewId>,
+    card_pictures_asked: HashMap<ViewId, AskedFor>,
 }
 
 impl Default for FarFiles {
@@ -145,6 +154,8 @@ impl Default for FarFiles {
             asked: vec![],
             size: FIRST,
             looked: [None; 2],
+            card_picture_under_way: None,
+            card_pictures_asked: HashMap::new(),
         }
     }
 }
@@ -226,6 +237,11 @@ impl FarFiles {
         self.take(call).is_some()
     }
 
+    pub(super) fn is_another_machine(&mut self) {
+        self.connection_lost();
+        self.card_pictures_asked.clear();
+    }
+
     pub(super) fn connection_lost(&mut self) {
         self.waiting.clear();
         self.asked.clear();
@@ -247,6 +263,69 @@ impl Model {
             return self.far_files.next_piece();
         }
         self.far_files.goes(job).into_iter().collect()
+    }
+
+    /// The next picture of a card to read, one after the other: a file that is opened meanwhile
+    /// waits for one piece, not for all pictures. With it the `updated_at` it is read for.
+    pub fn card_picture_to_read(&mut self) -> Option<(ViewId, i64)> {
+        let far = &self.far_files;
+        if !self.connected || self.far_machine().is_none() || far.card_picture_under_way.is_some() {
+            return None;
+        }
+        let is_to_read = |v: &&View| {
+            let asked = far.card_pictures_asked.get(&v.id);
+            let asked = asked.filter(|asked| asked.updated_at == v.updated_at);
+            v.item.data_bytes.is_some()
+                && asked.is_none_or(|asked| !asked.is_refused && is_not_read_yet(&v.item))
+        };
+        let next = self.views.iter().find(is_to_read)?;
+        let next = (next.id, next.updated_at);
+        self.far_files.card_picture_under_way = Some(next.0);
+        Some(next)
+    }
+
+    pub fn card_picture_read(
+        &mut self,
+        machine: &MachineId,
+        (id, at): (ViewId, i64),
+        got: Fetched,
+    ) {
+        self.far_files.card_picture_under_way = None;
+        let is_of_it = self.far_machine() == Some(machine);
+        let card = self
+            .views
+            .iter_mut()
+            .find(|v| v.id == id && v.updated_at == at);
+        let Some(card) = card.filter(|_| is_of_it && got != Fetched::Lost) else {
+            return;
+        };
+        let asked = AskedFor {
+            updated_at: at,
+            is_refused: !matches!(got, Fetched::Data(_)),
+        };
+        self.far_files.card_pictures_asked.insert(id, asked);
+        match got {
+            Fetched::Data(data) => {
+                card.item.data = Some(data);
+                self.views_rev += 1;
+            }
+            _ => {
+                let why = format!("the picture of {} cannot be read", card.item.title);
+                self.notice(why);
+            }
+        }
+    }
+
+    /// The card as the daemon told it, with the picture we have of it until the new one is read.
+    pub(super) fn with_picture(&self, mut told: View) -> View {
+        if is_not_read_yet(&told.item)
+            && let Some(held) = self.views.iter().find(|v| v.id == told.id)
+            && held.item.data_bytes == told.item.data_bytes
+            && held.item.media_type == told.item.media_type
+        {
+            told.item.data.clone_from(&held.item.data);
+        }
+        told
     }
 
     pub fn is_of_far_files(&self, call: &Call) -> bool {

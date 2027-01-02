@@ -33,6 +33,7 @@ struct Server {
     saves: usize,
     lose_after_save: bool,
     forget_uploads: usize,
+    picture: Vec<u8>,
     changes: Vec<&'static str>,
 }
 
@@ -74,6 +75,16 @@ impl Server {
                 Ok(
                     json!({"path": path, "bytes": bytes.len(), "from": from, "data": part, "mark": now}),
                 )
+            }
+            Call::PictureRead {
+                view_id: Some(7),
+                from,
+                most,
+                ..
+            } => {
+                let rest = &self.picture[*from as usize..];
+                let part = STANDARD.encode(&rest[..rest.len().min(*most as usize)]);
+                Ok(json!({"bytes": self.picture.len(), "from": from, "data": part}))
             }
             Call::UploadBegin { upload, bytes } => {
                 let new = || (*bytes as usize, vec![]);
@@ -235,4 +246,51 @@ fn a_card_of_another_machine_gets_no_path_of_this_one_and_no_large_picture() {
     assert!(super::super::picked_item(&picture, false).is_ok());
     let why = super::super::picked_item(&picture, true).unwrap_err();
     assert!(why.starts_with("large.png is over 256 KB"), "{why}");
+}
+
+fn picture_card(updated_at: i64) -> View {
+    let mut card: View = serde_json::from_value(json!({
+        "id": 7, "project_id": 1, "node_id": null, "linked_id": null, "state": "open",
+        "item": {"kind": "image", "title": "a.png"}, "created_at": 0, "updated_at": updated_at
+    }))
+    .unwrap();
+    card.item.media_type = Some("image/png".into());
+    card.item.data_bytes = Some(100_000);
+    card
+}
+
+#[test]
+fn the_picture_of_a_card_is_read_once_for_each_change_and_stays_while_it_is() {
+    let (mut m, line) = far_model();
+    let list = Call::ViewList { project_id: 1 };
+    let mut server = Server::default();
+    for (at, byte) in [(1, 1), (2, 2)] {
+        let before = data_of_first(&m);
+        m.on_response(&list, Ok(json!([picture_card(at)])));
+        assert_eq!(
+            data_of_first(&m),
+            before,
+            "shown until the new one is there"
+        );
+        let card = m.card_picture_to_read().unwrap();
+        assert_eq!((card, m.card_picture_to_read()), ((7, at), None));
+        server.picture = vec![byte; 100_000];
+        let of = machine();
+        let read = picture(&line, &of, PictureOf::Card(7));
+        let got = run(&mut m, &mut server, read.boxed());
+        m.card_picture_read(&machine(), card, got);
+        assert!(data_of_first(&m) == Some(STANDARD.encode(&server.picture)));
+        assert_eq!(m.card_picture_to_read(), None);
+    }
+    m.on_response(&list, Ok(json!([])));
+    m.on_response(&list, Ok(json!([picture_card(2)])));
+    let again = m.card_picture_to_read();
+    assert_eq!(again, Some((7, 2)), "the canvas was left and opened again");
+    m.card_picture_read(&machine(), (7, 2), Fetched::Refused);
+    assert_eq!(m.card_picture_to_read(), None, "not for ever");
+    assert_eq!(data_of_first(&m), None);
+}
+
+fn data_of_first(m: &Model) -> Option<String> {
+    m.views.first().and_then(|v| v.item.data.clone())
 }
