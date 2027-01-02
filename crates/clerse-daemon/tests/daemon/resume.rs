@@ -177,7 +177,8 @@ async fn a_client_that_was_away_gets_each_changed_thing_once_as_it_is_now() {
     assert_eq!(told.first(), wanted.first(), "whole lists come first");
     assert_eq!(told.last(), wanted.last(), "what is gone comes last");
     assert_eq!(told[1..3], wanted[1..3], "then the messages");
-    (told.sort(), all.sort());
+    told.sort();
+    all.sort();
     assert_eq!(told, all);
     assert!(came.lines.contains("changed again") && came.lines.contains("Plans"));
     for event in &came.missed {
@@ -406,7 +407,7 @@ async fn an_answered_request_is_pending_nowhere_after_coming_back() {
         .await;
     let asked = c.control_request().await;
     let waits = back(&mut env.client().await, since(project, &here)).await;
-    assert_eq!(waits.answer.permissions, [asked.clone()]);
+    assert_eq!(waits.answer.permissions, std::slice::from_ref(&asked));
 
     let yes = json!({"request_id": asked.request_id, "decision": "allow"});
     c.ask("permission.respond", yes).await;

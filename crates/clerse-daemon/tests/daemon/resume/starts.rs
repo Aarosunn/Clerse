@@ -91,7 +91,8 @@ async fn what_a_start_alters_is_told() {
         format!("canvas_chats_updated {project}"),
         format!("folder_answered {project}"),
     ];
-    (told.sort(), wanted.sort());
+    told.sort();
+    wanted.sort();
     assert_eq!(told, wanted);
     for as_it_is_now in [
         "daemon_restarted",
