@@ -167,7 +167,7 @@ impl<'a> Desk<'a> {
         }
     }
 
-    fn until(&mut self, what: &str, is: impl Fn(&mut Desk) -> bool) {
+    fn until(&mut self, what: &str, is: impl Fn(&mut Desk<'a>) -> bool) {
         self.goes_on();
         while !is(self) {
             let said = self.heard.recv_timeout(LIMIT);
@@ -298,7 +298,7 @@ fn a_picture_dropped_for_a_server_arrives_whole_and_in_pieces(cx: &mut TestAppCo
         parent_id: None,
         message_id: None,
         options: Default::default(),
-        repos: vec![],
+        repos: None,
     });
     let chat: NodeId = serde_json::from_value(chat["id"].clone()).unwrap();
     let picture = noise();
@@ -564,7 +564,7 @@ fn a_refused_upload_is_said_and_gives_the_message_back(cx: &mut TestAppContext) 
     let (text, files) = wb.read_with(cx, |t, cx| {
         let input = t.input.read(cx);
         (
-            input.content.to_string(),
+            input.text().to_string(),
             t.live_ref().unwrap().model.attachments.len(),
         )
     });
@@ -600,7 +600,7 @@ fn a_message_whose_upload_is_forgotten_goes_again_once_with_its_upload(cx: &mut 
     }
     assert_eq!(uploads[0], uploads[1], "under the same id");
     assert_eq!(goes(&wb, cx), [], "not for ever");
-    let text = wb.read_with(cx, |t, cx| t.input.read(cx).content.to_string());
+    let text = wb.read_with(cx, |t, cx| t.input.read(cx).text().to_string());
     assert_eq!(text, "look");
 }
 
