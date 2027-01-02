@@ -12,7 +12,7 @@
 9. No laptop is connected and an agent asks for permission: it is denied after 60 s as today, and the agent goes on. A question waits.
 10. A server's canvas has no terminals until their missing part is built, which is done now, in v0.2.7. Not yet: the phone, one waiting list for all machines, moving a chat; whether chats of laptop and server may share a canvas stays open.
 
-Design of 2027-01-02, approved by the owner that day. The decision is ADR 0052. Built of it: the daemon's half of `numbers` (§3), `once` (§4) and `files` (§6 pictures, §7), and the connection (§1 and, of §2, `machine`, `client`, `now`), by the setting `CLERSE_MACHINE` only (`DEVELOPING.md`), and the store of the copy here (§5, `state/copy.rs` in `clerse-model`), which nothing uses yet. **[C]** marks a choice by Claude; the owner decided: `ssh` carries it, Tailscale at most as a network below (Clerse neither needs nor installs it), Clerse installs and updates its daemon there, small now on a base that stays.
+Design of 2027-01-02, approved by the owner that day. The decision is ADR 0052. Built of it: `once` (§4), the daemon's half of `numbers` (§3) and `files` (§6 pictures, §7), and the connection (§1 and, of §2, `machine`, `client`, `now`), by the setting `CLERSE_MACHINE` only (`DEVELOPING.md`), and the store of the copy here (§5, `state/copy.rs` in `clerse-model`), which nothing uses yet. **[C]** marks a choice by Claude; the owner decided: `ssh` carries it, Tailscale at most as a network below (Clerse neither needs nor installs it), Clerse installs and updates its daemon there, small now on a base that stays.
 
 Where code of today is named, paths are short: `app/`, `state/`, `viewer/`, `chat/` and `hub/` lie in `crates/clerse-ui/src` and `crates/clerse-ui/model/src`, `communication/`, `execution/`, `features/`, `data/`, `lib.rs`, `lock.rs`, `program.rs` and `main.rs` in `crates/clerse-daemon/src`, `key.rs`, `paths.rs`, `events.rs`, `messages.rs` and `records.rs` in `crates/clerse-protocol/src`.
 
@@ -244,7 +244,7 @@ Rows of things that are gone are dropped after 30 days **[C]**, and the floor go
 | | After a loss |
 |---|---|
 | What has the user's words or sets a value: sends, side questions, descriptions, saved prompts, messages for later, cards and notes, `file.save`, the layout, and all that `sets` names (`state/lost.rs`: names, collections, closed, docked, the timeout, the model) | again, until there is an answer. Of several unsent values for one thing only the newest |
-| `permission.respond` | again only if the `permissions` of `events.resume` still have that `request_id` with the same node, tool call and input. Else never: the card goes, and own words go where ADR 0036 puts them |
+| `permission.respond` | again only if the `permissions` of `events.resume` still have that `request_id` with the same node, tool call and input, and the user has not answered it anew or begun to. Else never: the card goes, and own words go where ADR 0036 puts them |
 | `turn.cancel` | with `drop`. If it is `dropped` and the reply the user saw still runs, a new Stop goes out; another reply is never stopped |
 | Every other click that `Model::once` names (`state/lost.rs`): delete, `/clear`, `/wipe`, mode, allow rules, the answer about a folder, undo, … | with `drop`: so it is known for sure whether it happened. If not, the status line says "That did not arrive." (ADR 0036: a click is meant for its moment) |
 | Keys for a terminal | never |
