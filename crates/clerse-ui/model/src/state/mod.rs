@@ -1085,6 +1085,7 @@ mod chats;
 pub use chats::ADD_VIEWS_WINDOW;
 pub mod coming;
 mod copies;
+pub mod copy;
 pub mod copy_cards;
 pub(crate) use copies::Worker;
 mod daemon;

@@ -9,9 +9,9 @@ use crate::state::{IdMap, IdSet};
 use std::collections::{BTreeSet, HashMap, HashSet};
 
 use clerse_protocol::{
-    AgentStatus, Author, Driver, EndReason, FIRST_ACCOUNT, FileChange, FilePatch, Node, NodeId,
-    NodeStatus, PermissionOutcome, PermissionRequest, PlanTask, ProjectId, Role, RuleSource,
-    SectionLayout, SectionTile, TaskStatus, ToolCall, ToolKind, ToolStop,
+    AgentStatus, Author, Card, Driver, EndReason, FIRST_ACCOUNT, FileChange, FilePatch, Node,
+    NodeId, NodeStatus, PermissionOutcome, PermissionRequest, PlanTask, ProjectId, Role,
+    RuleSource, SectionLayout, SectionTile, TaskStatus, ToolCall, ToolKind, ToolStop,
 };
 use serde_json::Value;
 
@@ -586,7 +586,7 @@ fn derive_scene(model: &Model, ui: &UiState, now_ms: i64, scope: &Scope) -> Deri
         }
         let mut open_branches: Vec<NodeId> = branches.iter().map(|&ti| threads[ti].head).collect();
         open_branches.sort_unstable();
-        let ids: Vec<clerse_protocol::ViewId> = tiled.iter().map(|&i| views[i].0.id).collect();
+        let ids = tiled.iter().map(|&i| Card::View(views[i].0.id)).collect();
         let open = Open {
             branches: open_branches,
             agents: (open_sides.iter())
@@ -594,7 +594,9 @@ fn derive_scene(model: &Model, ui: &UiState, now_ms: i64, scope: &Scope) -> Deri
                 .map(|(_, (k, _))| k.tile())
                 .collect(),
             views: ids,
-            resting: resting.remove(root).unwrap_or_default(),
+            resting: (resting.remove(root).unwrap_or_default().into_iter())
+                .map(Card::View)
+                .collect(),
         };
         let home = (ui.homes.get(root).copied())
             .unwrap_or_else(|| Home::new(ui.new_chat_size(), !open.views.is_empty()));
@@ -659,17 +661,23 @@ fn derive_scene(model: &Model, ui: &UiState, now_ms: i64, scope: &Scope) -> Deri
             d.scene.views_lit = true;
         }
         let max = (ui.card_max).and_then(|m| {
-            let (id, _) = solved.cards.iter().find(|(_, c)| c.rect(m).is_some())?;
+            let (id, _) = solved
+                .cards
+                .iter()
+                .find(|(_, c)| c.rect(Card::View(m)).is_some())?;
             let frame = views_wins.iter().find(|w| w.id == *id)?.frame;
             Some((m, *id, viewer::panel::room(frame)))
         });
         for &i in &tiled {
             let v = views[i].0.id;
-            let home = solved.cards.iter().find(|(_, c)| c.rect(v).is_some());
+            let home = solved
+                .cards
+                .iter()
+                .find(|(_, c)| c.rect(Card::View(v)).is_some());
             view_rect[i] = match (max, home) {
                 (Some((m, _, room)), _) if m == v => Some(room),
                 (Some((_, w, _)), Some((id, _))) if w == *id => None,
-                (_, home) => home.and_then(|(_, c)| c.rect(v)),
+                (_, home) => home.and_then(|(_, c)| c.rect(Card::View(v))),
             }
             .map(|r| (r, Some(id)));
         }
@@ -747,7 +755,7 @@ fn derive_scene(model: &Model, ui: &UiState, now_ms: i64, scope: &Scope) -> Deri
     {
         let holds = |id| {
             let w = views_window::find(&drawn.layout, id);
-            w.is_some_and(|w| w.cards.iter().any(|c| own.contains(c)))
+            w.is_some_and(|w| (w.cards.iter().filter_map(|c| c.view())).any(|v| own.contains(&v)))
         };
         for tab in s.views.iter_mut().flat_map(|v| &mut v.tabs) {
             tab.own = holds(tab.id);
@@ -950,7 +958,7 @@ fn cards_stored(
 ) -> HashMap<clerse_protocol::ViewId, NodeId> {
     (saved.iter().flat_map(|l| &l.sections))
         .flat_map(|s| s.windows.iter().map(move |w| (s.root, w)))
-        .flat_map(|(root, w)| w.cards.iter().map(move |c| (*c, root)))
+        .flat_map(|(root, w)| (w.cards.iter()).filter_map(move |c| Some((c.view()?, root))))
         .collect()
 }
 
@@ -958,7 +966,7 @@ pub(crate) fn kept_in(
     saved: Option<&clerse_protocol::CanvasLayout>,
     view: clerse_protocol::ViewId,
 ) -> Option<NodeId> {
-    let has = |s: &&SectionLayout| views_window::of_card(s, view).is_some();
+    let has = |s: &&SectionLayout| views_window::of_card(s, Card::View(view)).is_some();
     saved?.sections.iter().find(has).map(|s| s.root)
 }
 

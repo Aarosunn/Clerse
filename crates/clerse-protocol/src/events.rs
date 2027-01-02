@@ -5,8 +5,8 @@ use crate::records::{
     AccountId, Agent, AgentId, AllowRule, Aside, AsideId, CanvasChats, ChatInbox,
     ChatRemoteControl, ChatRepos, Collection, Compaction, EndReason, FilePatch, FolderAnswered,
     Node, NodeId, PermissionMode, PermissionOutcome, PermissionRequest, PlanTask, Project,
-    ProjectCopies, ProjectId, SavedPrompt, Schedule, Shell, SlashCommand, ToolCall, ToolKind,
-    ToolStop, View, ViewId, WipeId,
+    ProjectCopies, ProjectId, SavedPrompt, Schedule, Shell, SlashCommand, Terminal, TerminalId,
+    ToolCall, ToolKind, ToolStop, View, ViewId, WipeId,
 };
 use serde::{Deserialize, Serialize};
 use serde_json::Value;
@@ -258,6 +258,13 @@ pub enum Event {
     },
     ShellUpdated {
         shell: Shell,
+    },
+    TerminalUpdated {
+        terminal: Terminal,
+    },
+    TerminalClosed {
+        project_id: ProjectId,
+        terminal_id: TerminalId,
     },
     Error {
         node_id: Option<NodeId>,

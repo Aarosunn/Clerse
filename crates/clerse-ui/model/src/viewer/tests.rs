@@ -86,6 +86,15 @@ fn ids_round_trip_and_never_meet_node_ids() {
 }
 
 #[test]
+fn view_3_and_terminal_3_are_two_windows_on_the_canvas() {
+    let [view, terminal] = [Card::View(3), Card::Terminal { terminal: 3 }].map(card_win);
+    assert_eq!(view, view_win(3));
+    assert_ne!(view, terminal);
+    assert_eq!(view_of_win(terminal), None);
+    assert_ne!(terminal, crate::canvas::views_window::window_id(0, 3));
+}
+
+#[test]
 fn a_tool_click_makes_a_card_and_a_second_click_on_an_open_one_does_nothing() {
     let mut m = model();
     let calls = open_tool(&m, 2, 0);
@@ -224,6 +233,42 @@ fn the_views_list_shows_the_views_made_in_the_window_in_any_state() {
         collection(&m, &windows(), &[], 99).is_empty(),
         "another window"
     );
+}
+
+#[test]
+fn the_views_list_names_a_window_only_beside_another_of_views() {
+    use crate::canvas::section::{Home, Open};
+    let mut m = model();
+    let item = item_for_tool(&m.nodes[1], 0).unwrap();
+    m.apply(Event::ViewUpdated {
+        view: view(5, ViewState::Open, item),
+    });
+    let home = Home::new((600., 500.), true);
+    let place = |second: Card| {
+        let mut layout = home.layout(1, (0., 0.));
+        layout.windows = [(1, Card::View(5)), (2, second)]
+            .map(|(id, card)| clerse_protocol::ViewsWindow {
+                id,
+                cards: vec![card],
+                ..Default::default()
+            })
+            .to_vec();
+        let section = Drawn {
+            id: crate::canvas::layout::MAIN,
+            layout,
+            home,
+            open: Open {
+                views: vec![Card::View(5), second],
+                ..Default::default()
+            },
+            views: vec![],
+            flows: false,
+            way: None,
+        };
+        collection(&m, &windows(), &[section], 1)[0].place.clone()
+    };
+    assert_eq!(place(Card::View(6)).as_deref(), Some("Views"));
+    assert_eq!(place(Card::Terminal { terminal: 5 }), None);
 }
 
 #[test]

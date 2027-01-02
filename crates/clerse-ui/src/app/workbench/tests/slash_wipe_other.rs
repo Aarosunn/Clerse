@@ -1407,7 +1407,7 @@ fn moves_40(wb: &Entity<Workbench>, cx: View, daemon: &mut Daemon) -> Vec<Sectio
     let mut with_card = section_40(wb, cx);
     with_card.windows = vec![ViewsWindow {
         id: 1,
-        cards: vec![5],
+        cards: vec![clerse_protocol::Card::View(5)],
         ..Default::default()
     }];
     daemon.saves_40(wb, cx, with_card, None);

@@ -2,7 +2,7 @@ use super::*;
 use crate::canvas::fit::{FitZoom, SectionFit};
 use crate::canvas::views_window::{Symbol, ViewsWin};
 use crate::viewer::view_win;
-use clerse_protocol::{SectionLayout, ViewState};
+use clerse_protocol::{Card, SectionLayout, ViewState};
 
 fn open_stacked(cx: &mut TestAppContext) -> (Entity<Workbench>, &mut VisualTestContext) {
     let (wb, cx) = open_with_views(cx);
@@ -14,7 +14,7 @@ fn open_stacked(cx: &mut TestAppContext) -> (Entity<Workbench>, &mut VisualTestC
         s.windows = [(1, 1), (2, 2)]
             .map(|(id, card)| clerse_protocol::ViewsWindow {
                 id,
-                cards: vec![card],
+                cards: vec![Card::View(card)],
                 used: id as u64,
                 ..Default::default()
             })
@@ -158,7 +158,7 @@ fn undoing_a_new_window_closes_the_cards_it_got_since(cx: &mut TestAppContext) {
     view_answer(&wb, cx, a_view(2, item));
     assert_eq!(
         layout(&wb, cx).windows[1].cards,
-        [2],
+        [Card::View(2)],
         "the window used last"
     );
     sent(&wb, cx);
@@ -189,7 +189,7 @@ fn a_press_on_a_tab_makes_it_the_window_used_last(cx: &mut TestAppContext) {
     click_on(cx, "views-tab-1");
     let item = tool_item(&wb, cx, 1);
     view_answer(&wb, cx, a_view(3, item));
-    assert_eq!(layout(&wb, cx).windows[0].cards, [1, 3]);
+    assert_eq!(layout(&wb, cx).windows[0].cards, [1, 3].map(Card::View));
 }
 
 #[gpui::test]
@@ -692,7 +692,10 @@ fn a_card_held_over_a_hidden_tab_opens_it(cx: &mut TestAppContext) {
     assert_eq!(said(&wb, cx).0.as_deref(), Some("move View ls"));
     cx.simulate_keystrokes("escape u");
     let s = layout(&wb, cx);
-    assert_eq!((s.stacks[0].shown, &s.windows[1].cards[..]), (2, &[2][..]));
+    assert_eq!(
+        (s.stacks[0].shown, &s.windows[1].cards[..]),
+        (2, &[Card::View(2)][..])
+    );
 }
 
 #[gpui::test]
