@@ -930,6 +930,48 @@ fn a_reader_that_hangs_costs_little_and_holds_nobody_up() {
 }
 
 #[test]
+fn a_call_is_answered_after_one_piece_of_a_full_shell_at_most() {
+    const PRINTED: u64 = 6000;
+    const ONE_PIECE: u64 = 4096;
+    let (data, mut daemon) = started();
+    let go = data.home.path().join("go");
+    let printed = data.home.path().join("printed");
+    std::fs::write(&printed, "").unwrap();
+    let made = Command::new("mkfifo").arg(&go).status().unwrap();
+    assert!(made.success());
+    let print = format!("head -c {PRINTED} /dev/zero; echo >>printed");
+    let script = format!("echo started; while read go <go; do {print}; done");
+    let shell = daemon.opens(data.runs_script(1, &script)).shell;
+    let mut reader = Reader::of(1);
+    reader.until(&mut daemon, "started\r\n");
+    let mut other = data.connects();
+    other.says_hello();
+    let keeper = data.keeper();
+    for round in 1..=20 {
+        let before = reader.at;
+        wait_until("its rest", || stat(keeper).unwrap().state == "S");
+        send(keeper, Signal::STOP);
+        wait_until("its stop", || stat(keeper).unwrap().state == "T");
+        std::fs::write(&go, "\n").unwrap();
+        wait_until("all that is printed", || {
+            std::fs::metadata(&printed).unwrap().len() == round
+        });
+        let call = other.sends(Daemon::read(&shell, u64::MAX, false));
+        send(keeper, Signal::CONT);
+        let answer = other.answer(call).unwrap();
+        let shown: TerminalShown = serde_json::from_value(answer).unwrap();
+        let taken_in = shown.end - before;
+        assert!(
+            taken_in <= ONE_PIECE,
+            "{taken_in} bytes of the full shell came before the answer"
+        );
+        while reader.at < before + PRINTED {
+            reader.goes_on(&mut daemon);
+        }
+    }
+}
+
+#[test]
 fn closing_asks_first_while_something_runs() {
     let (_data, mut daemon, mut reader) = with_a_shell();
     let shell = reader.shell.clone();
