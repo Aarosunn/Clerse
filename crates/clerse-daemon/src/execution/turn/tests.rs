@@ -2363,3 +2363,41 @@ done
     assert!(said.contains(&failed), "{said:?}");
     assert!(!said.concat().contains("Quittenbaum"), "{said:?}");
 }
+
+#[tokio::test]
+async fn an_antigravity_that_fails_without_a_reason_is_logged() {
+    use std::os::unix::fs::PermissionsExt;
+    let silent = "Antigravity failed and did not say why";
+    for (message, shown, is_silent) in [("", silent, true), ("Quittenbaum", "Quittenbaum", false)] {
+        let (dir, _app, mut turn) = new_turn();
+        let bin = dir.path().join("agy");
+        let agy = r#"#!/bin/sh
+while read -r line; do
+    id=$(echo "$line" | grep -oE '"id":[0-9]+' | head -n 1)
+    case "$line" in
+        *'"initialize"'*)
+            says='"result":{"protocolVersion":1,"agentInfo":{"version":"1.6.0"},"agentCapabilities":{}}' ;;
+        *'"session/prompt"'*)
+            says='"error":{"code":-32603,"message":"MESSAGE"}' ;;
+        *)
+            says='"result":{"sessionId":"s","configOptions":[{"id":"mode","category":"mode","currentValue":"auto"}]}' ;;
+    esac
+    echo "{$id,$says}"
+done
+"#;
+        std::fs::write(&bin, agy.replace("MESSAGE", message)).unwrap();
+        std::fs::set_permissions(&bin, std::fs::Permissions::from_mode(0o755)).unwrap();
+        turn.setup.cli.bin = bin;
+        turn.setup.cli.driver = Driver::Antigravity;
+        crate::log::take_said();
+        turn.run_once(None, &Origin::New, &prompt()).await;
+        assert_eq!(turn.node.content.error.as_deref(), Some(shown));
+        let said = crate::log::take_said();
+        let id = turn.node.id;
+        let failed = format!("clerse-daemon: turn for node {id} failed: CliError");
+        assert!(said.contains(&failed), "{said:?}");
+        let why = format!("clerse-daemon: warn: {silent}");
+        assert_eq!(said.contains(&why), is_silent, "{said:?}");
+        assert!(!said.concat().contains("Quittenbaum"), "{said:?}");
+    }
+}

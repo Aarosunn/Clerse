@@ -1594,6 +1594,26 @@ async fn a_message_that_codex_did_not_confirm_is_logged() {
 }
 
 #[tokio::test]
+async fn a_codex_that_fails_without_a_reason_is_logged() {
+    let silent = "Codex failed and did not say why";
+    let warned = ["clerse-daemon: warn: Codex failed and did not say why"];
+    for (error, shown, said) in [
+        (Value::Null, silent, &warned[..]),
+        (json!({ "message": "" }), silent, &warned),
+        (json!({ "message": "Quittenbaum" }), "Quittenbaum", &[]),
+    ] {
+        let mut chat = chat(Limits::default()).await;
+        chat.runs("x").await;
+        let mut end = turn("x", "failed");
+        end["turn"]["error"] = error;
+        crate::log::take_said();
+        chat.codex.tells("turn/completed", "t", end).await;
+        assert_eq!(failed_because(&chat.ends().await), shown);
+        assert_eq!(crate::log::take_said(), said);
+    }
+}
+
+#[tokio::test]
 async fn changed_rights_are_logged_without_what_codex_sent() {
     let mut settings = settings_of(Access::Auto);
     settings["cwd"] = json!("/Quittenbaum");
