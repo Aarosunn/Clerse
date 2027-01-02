@@ -73,7 +73,7 @@ impl Held {
             size,
         };
         let opened = spawn_blocking(move || clerse_shells::open_with_args(&start, &open.args));
-        let opened = opened.await.unwrap_or_else(|e| Err(io::Error::other(e)));
+        let opened = opened.await.unwrap_or_else(|_| Err(io::Error::other("a fault in the keeper")));
         let (shell, output) = opened.map_err(|e| bad_request(format!("{named}: {e}")))?;
         let held = Self {
             shell,

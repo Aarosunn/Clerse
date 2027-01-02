@@ -15,7 +15,7 @@ pub(super) struct Starter(PipeWriter);
 
 pub(super) fn drop_what_was_inherited() -> io::Result<()> {
     let (first, last) = (libc::STDERR_FILENO + 1, libc::c_uint::MAX);
-    // SAFETY: called first in `main`: nothing here owns a descriptor yet, and no handler is set.
+    // SAFETY: `main` has opened nothing yet, so nobody here owns one of these; no handler is set.
     unsafe {
         if libc::syscall(libc::SYS_close_range, first, last, 0) != 0
             || libc::signal(libc::SIGCHLD, libc::SIG_DFL) == libc::SIG_ERR

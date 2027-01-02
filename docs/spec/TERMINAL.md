@@ -30,18 +30,18 @@ The engine runs only in the app. So keeper and daemon build without Zig, and a f
 
 ## The keeper
 
-**Who starts it.** The daemon, with the first terminal that is opened. The program lies beside the daemon's own **[C]**: a name and a file of its own, so `pkill -x clerse-daemon`, which Clerse itself tells the user to run, does not end the shells. A start goes like this **[C]**:
+**Who starts it.** The daemon, with the first terminal that is opened: `clerse-shells <data folder>`. The program lies beside the daemon's own **[C]**: a name and a file of its own, so `pkill -x clerse-daemon`, which Clerse itself tells the user to run, does not end the shells. A start goes like this **[C]**:
 1. It looks whether its parent holds the data folder (see "Who may come in"). If not, it ends with a sentence.
 2. It takes the lock `shells.lock` in the data folder, for as long as it lives. The lock file is never removed.
-3. With the lock it removes a leftover `shells.sock`, listens there (0600), then leaves its parent: a second process in a session of its own (`setsid`), with `/` as its folder and no output anywhere. The first process ends.
+3. With the lock it removes a leftover `shells.sock`, listens there (0600), then leaves its parent: a second process in a session of its own (`setsid`), with `/` as its folder, no output anywhere, and no descriptor it was started with. The first process ends once the second one says that it is ready.
 
-When the command returns, the keeper answers. So the keeper hangs on no process of ours: not on the daemon, the app, or the terminal Clerse was started from.
+When the command returns, the keeper answers. 0: a keeper runs, this one or one before it. 1: none was started, and one sentence on stderr says why. 2: wrong arguments. So the keeper hangs on no process of ours: not on the daemon, the app, or the terminal Clerse was started from.
 
 **One for each data folder.** Whoever cannot get the lock waits up to 10 s until the first one answers, and leaves. The daemon then uses that one. Lock and socket lie in the data folder and not in the runtime folder **[C]**: the system may empty that one at logout while the shells live on, and then nobody could reach them. A path too long for a socket (107 bytes on Linux) is refused with a sentence.
 
 **Dead or only silent.** Only the lock proves that no keeper lives: the daemon can take it for a moment. A keeper that does not answer, a time limit, or a file that cannot be read prove nothing: then the daemon starts none, ends none, and says that it cannot reach the terminals. Nobody but the holder of the lock removes the socket. The keeper leaves it behind when it ends, and the next one replaces it. These are the lessons of Orca, whose shells once ran on behind a socket that another process had removed.
 
-**When it ends.** 60 s after it last held a shell, living or ended **[C]**: so an update of Clerse reaches it as soon as no terminal is open, and closing one to open another starts nothing anew. Also one hour after the last living shell ended, if no daemon was there in that time **[C]**. It never ends a shell on its own account.
+**When it ends.** 60 s after it last held a shell, living or ended **[C]**: so an update of Clerse reaches it as soon as no terminal is open, and closing one to open another starts nothing anew. Also one hour after the last living shell ended, if no daemon was there in that time **[C]**. It never ends a shell on its own account. When it ends while the daemon is connected, a call it had not read yet gets no answer and did nothing. Two arguments for tests shorten the times, `--empty-ms` and `--alone-ms`.
 
 ## Who may come in
 
@@ -60,7 +60,7 @@ When the command returns, the keeper answers. So the keeper hangs on no process 
 - **Which:** the login shell the system has for the user, else `$SHELL`, else `/bin/sh` **[C]**. It starts as other terminals of the system start it: interactive on Linux, as a login shell on macOS **[C]**. On Linux the login has read the profile already.
 - **Its environment** is the daemon's at the time of the opening, not the keeper's, which may be weeks old **[C]**. Every `CLERSE_*` goes, or `clerse` typed there would go to a test's data folder. `TERM` is `xterm-256color`, `COLORTERM` `truecolor`, `TERM_PROGRAM` `clerse` **[C]**: other machines know that name, and `ssh` works.
 - **Login variables stay.** The rule in `CLAUDE.md` that removes `ANTHROPIC_API_KEY` and its like is for the CLIs that Clerse drives, so that they use the user's login. Here Clerse drives nothing. It is the user's own shell, with what the user set for it.
-- **"Something runs in it"** means: another program than the shell has the foreground, or one is stopped with Ctrl+Z **[C]**. A command put in the background with `&` does not count, because helpers of a prompt can run there all the time, and then each closing would ask (not tried). The keeper looks 200 ms after the last byte in or out **[C]**, so a quiet terminal costs nothing.
+- **"Something runs in it"** means: another program than the shell has the foreground, or one is stopped with Ctrl+Z **[C]**. A command put in the background with `&` does not count, because helpers of a prompt can run there all the time, and then each closing would ask (not tried). The keeper looks 200 ms after the last byte in or out **[C]**, so a quiet terminal costs nothing. Where bytes never pause that long it looks once a second **[C]**. If it cannot tell, something runs: better one question too many.
 - **Closing** sends SIGHUP to all in the shell's session, and SIGKILL after 3 s **[C]**. What moved to a session of its own goes on, as in any terminal.
 - **`exit` closes the card** (as drawn), also while no window is open. If the shell ended before anything was typed in it, the card stays with what it showed and the reason **[C]**: else a broken shell setting would only be a card that vanishes. What the engine answers to a program's question is not typed: such a `write` says `answer` **[C]**, or a prompt that asks where the cursor is would count as the user.
 
@@ -76,7 +76,7 @@ The keeper holds the last 2 MB that each shell showed, as raw bytes. Each byte h
 
 **Questions.** Programs ask the terminal things, such as where the cursor is, and the engine answers. Only one window may answer: the one that typed or set the size last **[C]**. Bytes that were already there when a window opened are never answered, or old answers would stand at the prompt as if typed. With no window open nobody answers.
 
-**A slow window** stops nothing. Output is not sent to windows; they ask for it, from a number on **[C]**. The keeper holds only what was asked for, one answer for each shell and connection. So no queue grows for one that is slow or hangs, and the shell never waits for a window. One that is more than 2 MB behind gets a larger number than it asked for: it then begins anew with `start`.
+**A slow window** stops nothing. Output is not sent to windows; they ask for it, from a number on **[C]**. The keeper makes an answer only when the connection is free to take it, so there is one for each connection **[C]**, and a state that changed twice meanwhile is told once. So no queue grows for one that is slow or hangs, and the shell never waits for a window. One that is more than 2 MB behind gets a larger number than it asked for: it then begins anew with `start`.
 
 **Two windows** on one terminal show the same. The size set last holds for both, and each draws at that size **[C]**.
 
@@ -86,7 +86,7 @@ The keeper holds the last 2 MB that each shell showed, as raw bytes. Each byte h
 |---|---|
 | Terminals at once | 32 in one data folder **[C]**. One more is refused: "32 terminals are open, the most Clerse can hold. Close one first." |
 | Kept output | 2 MB each, so 64 MB for all **[C]**. When it is full, a terminal's own oldest bytes go. None ever takes room from another, and no shell is ended for room |
-| Typed and not yet read by the program | 1 MB each **[C]**. A longer paste goes in pieces, each after the answer to the one before; nothing is dropped |
+| Typed and not yet read by the program | 1 MB each **[C]**. A longer paste goes in pieces, each after the answer to the one before; nothing is dropped. What goes over it is refused with `busy`, and nothing of it is typed |
 | One answer with output | 256 KB **[C]** |
 
 2 MB are about 25,000 lines of 80 letters.
@@ -176,6 +176,7 @@ Neither goes into the event log **[C]**: what counts is in the table, and `busy`
 - `ended` is there once the shell has ended, with `code` or `signal`, or neither if the system told none. `typed`: the user typed in it, that is, a `write` without `answer` was taken. After a start of the daemon only the keeper knows that, and "The shell" above goes by it. `list` holds ended shells until they are closed.
 - `close` gives `null` when the shell is gone, and makes the keeper forget an ended one. `busy`: something runs in it and `anyway` is not set. `not_found`: it knows no such shell, so it is closed already.
 - Who may not come in gets `not_allowed` as the answer to its first call, and the connection ends. So the daemon can tell a no from silence.
+- What was asked is done also when its connection ends: a `write`, `open`, `close` or `resize` goes on, or a command could be typed half **[C]**. Only a `read` that waits ends with it.
 - With a keeper of another number the daemon uses only these three, and learns from `list` what has ended.
 
 ## Agents
@@ -210,10 +211,10 @@ Nothing is readable by itself, because somebody may type a password. An agent ne
 
 | Part | State |
 |---|---|
-| One shell in a terminal of its own, as a library (`crates/clerse-shells`) | built, on Linux; nothing uses it yet |
-| The last bytes with their numbers and sizes (`Kept` in `crates/clerse-shells`) | built; nothing uses it yet |
-| What held before the cut: the small reader, `start`, the cut outside sequences (`Kept::start` in `crates/clerse-shells`) | built; nothing uses it yet |
-| The program `clerse-shells`: lock, socket, who may come in, limits, versions, its end, no core dump | designed, not ordered |
+| One shell in a terminal of its own, as a library (`crates/clerse-shells`) | built, on Linux; the keeper uses it |
+| The last bytes with their numbers and sizes (`Kept` in `crates/clerse-shells`) | built; the keeper uses it |
+| What held before the cut: the small reader, `start`, the cut outside sequences (`Kept::start` in `crates/clerse-shells`) | built; the keeper uses it |
+| The program `clerse-shells`: lock, socket, who may come in, all its calls, limits, its end, no core dump (`src/keeper.rs` in `crates/clerse-shells`) | built, on Linux; nothing starts it yet. On other systems it only says that it is not there yet |
 | The table `terminals` (a migration) | designed, not ordered |
 | The formats of all calls, between app and daemon and between daemon and keeper (`records/terminals.rs`, `messages.rs` and `keeper.rs` in `clerse-protocol`) | built; the daemon refuses each call |
 | What is behind these calls, the two events, and the daemon's side of the keeper | designed, not built |
