@@ -509,6 +509,7 @@ fn is_refused(mut connection: Daemon) {
 #[test]
 fn nobody_comes_in_while_the_lock_of_the_data_folder_is_free() {
     let (mut data, mut daemon) = started();
+    daemon.says_hello();
     data.lock = None;
     is_refused(data.connects());
     daemon.says_hello();
@@ -568,7 +569,8 @@ fn a_process_below_the_holder_is_refused() {
 fn a_shell_lives_on_between_two_connections_without_a_gap_or_a_double() {
     const LINES: usize = 20_000;
     let (data, mut first, mut reader) = with_a_shell();
-    let script = format!("i=0; while [ $i -lt {LINES} ]; do i=$((i+1)); echo $i; done; echo over");
+    let script =
+        format!("echo; i=0; while [ $i -lt {LINES} ]; do i=$((i+1)); echo $i; done; echo over");
     first.types(&reader.shell, &format!("{script}\n"));
     reader.until(&mut first, "\n100\r\n");
     first.sends(Daemon::read(&reader.shell, reader.at, true));
@@ -749,10 +751,10 @@ fn after_a_kill_the_next_start_replaces_the_socket() {
     let (data, daemon, _reader) = with_a_shell();
     let first = data.keeper();
     kill(first);
-    wait_until("the end of the first keeper", || !lives(first));
+    let nobody_listens = || UnixStream::connect(data.socket()).is_err();
+    wait_until("the end of the first keeper", nobody_listens);
     drop(daemon);
     assert!(data.socket().exists());
-    assert!(UnixStream::connect(data.socket()).is_err());
     data.starts();
     assert_ne!(data.keeper(), first);
     assert_eq!(data.connects().list(), []);
@@ -1006,6 +1008,8 @@ fn a_folder_with_a_long_path_is_refused() {
     let data = Data::held();
     let long = data.folder.path().join("a".repeat(100));
     std::fs::create_dir(&long).unwrap();
+    std::os::unix::fs::symlink(data.file("canvas.db"), long.join("canvas.db")).unwrap();
+    std::fs::write(data.file("canvas.db"), "").unwrap();
     let refused = Command::new(PROGRAM).arg(&long).output().unwrap();
     refuses(&refused, "107");
     let missing = Command::new(PROGRAM).output().unwrap();

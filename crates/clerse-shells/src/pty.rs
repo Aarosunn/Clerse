@@ -30,9 +30,10 @@ impl Pty {
         Ok(Self { main, shell_side })
     }
 
-    pub(crate) fn spawn(&self, start: &Start) -> io::Result<Child> {
+    pub(crate) fn spawn(&self, start: &Start, args: &[String]) -> io::Result<Child> {
         let mut command = Command::new(&start.program);
         command
+            .args(args)
             .current_dir(&start.folder)
             .env_clear()
             .envs(start.env.iter().map(|(name, value)| (name, value)))

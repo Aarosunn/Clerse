@@ -110,8 +110,12 @@ impl Drop for Unreaped {
 }
 
 pub fn open(start: &Start) -> io::Result<(Shell, Output)> {
+    open_with_args(start, &[])
+}
+
+pub fn open_with_args(start: &Start, args: &[String]) -> io::Result<(Shell, Output)> {
     let pty = Pty::open(start.size)?;
-    let leader = Unreaped(pty.spawn(start)?);
+    let leader = Unreaped(pty.spawn(start, args)?);
     let terminal = Arc::new(Terminal {
         main: pty::watch(pty.main)?,
         _shell_side_held_open: pty.shell_side,
