@@ -1,4 +1,5 @@
 use crate::harness::{Db, Env, perm_of, wire_code};
+use crate::rough::Daemon;
 use crate::spawned::until;
 use clerse_daemon::{Config, start};
 use clerse_protocol::{EndReason, ErrorCode, Event, NodeStatus, PermissionOutcome};
@@ -837,4 +838,56 @@ async fn a_panic_logs_its_place_and_no_words() {
         let traced = said.contains("startup::crash");
         assert_eq!(traced, backtrace == "1", "{said}");
     }
+}
+
+#[cfg(target_os = "linux")]
+pub(crate) fn may_be_dumped(pid: u32) -> bool {
+    use std::os::unix::fs::MetadataExt;
+    let owner = |pid: &str| {
+        let environ = std::fs::metadata(format!("/proc/{pid}/environ"));
+        environ.unwrap().uid()
+    };
+    owner(&pid.to_string()) == owner("self")
+}
+
+#[cfg(target_os = "linux")]
+fn first_opens_the_socket_itself(cli: &Path, dir: &Path) {
+    let script = std::fs::read_to_string(cli).unwrap();
+    let opens = format!(
+        r#"#!/bin/sh
+d='{}'
+if mkfifo "$d/open"; then
+  key=$(cat "$d/run/clerse.sock.key")
+  CLERSE_AGENT_SOCKET=$d/run/clerse.sock \
+    CLERSE_AGENT_KEY='{{"id": 1, "method": "daemon.version", "params": {{"key": "'$key'"}}}}' \
+    '{}' agent-tools <"$d/open" | head -n 1 3>"$d/open" >"$d/answer"
+fi
+"#,
+        dir.display(),
+        env!("CARGO_BIN_EXE_clerse-daemon")
+    );
+    std::fs::write(cli, script.replacen("#!/bin/sh\n", &opens, 1)).unwrap();
+}
+
+#[cfg(target_os = "linux")]
+#[tokio::test]
+async fn a_crash_of_the_daemon_leaves_no_memory_on_the_disk_and_its_clis_stay_normal() {
+    let env = Env::new("deny").await;
+    first_opens_the_socket_itself(&env.dir.path().join("claude.sh"), env.dir.path());
+    let daemon = Daemon::new(env).await;
+    assert!(!may_be_dumped(daemon.child.id().unwrap()));
+
+    let mut window = daemon.env.client().await;
+    let (_, root) = window.setup(&daemon.env.proj()).await;
+    window.start(root, "write").await.unwrap();
+    window.control_request().await;
+    let log = daemon.env.log();
+    let cli = log
+        .lines()
+        .filter_map(|l| l.strip_prefix("pid "))
+        .next_back();
+    assert!(may_be_dumped(cli.unwrap().parse().unwrap()));
+
+    let answer = std::fs::read_to_string(daemon.env.dir.path().join("answer")).unwrap();
+    assert!(answer.contains("started by an agent"), "{answer}");
 }

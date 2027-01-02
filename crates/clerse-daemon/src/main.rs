@@ -10,8 +10,12 @@ fn main() -> ExitCode {
     }
     match std::env::args_os().nth(1) {
         Some(arg) if arg == GUARD_ARG => clerse_daemon::guard(),
-        Some(arg) if arg == BRIDGE_ARG => clerse_daemon::connect(),
+        Some(arg) if arg == BRIDGE_ARG => {
+            clerse_daemon::memory::stay_off_the_disk();
+            clerse_daemon::connect()
+        }
         None => {
+            clerse_daemon::memory::stay_off_the_disk();
             clerse_daemon::memory::keep_little();
             daemon()
         }

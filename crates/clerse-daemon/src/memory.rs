@@ -5,11 +5,20 @@
 //! loads again what runs next.
 
 use crate::App;
+#[cfg(target_os = "linux")]
+use rustix::process::{DumpableBehavior, set_dumpable_behavior};
 use std::sync::Arc;
 use std::time::Duration;
 
 const AFTER: Duration = Duration::from_secs(1);
 const QUIET: Duration = Duration::from_secs(30);
+
+pub fn stay_off_the_disk() {
+    #[cfg(target_os = "linux")]
+    if let Err(e) = set_dumpable_behavior(DumpableBehavior::NotDumpable) {
+        eprintln!("clerse-daemon: a crash may write its memory to the disk: {e}");
+    }
+}
 
 pub fn keep_little() {
     #[cfg(all(target_os = "linux", target_env = "gnu"))]
