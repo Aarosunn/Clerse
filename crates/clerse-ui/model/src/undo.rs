@@ -3,12 +3,13 @@
 //! amendment on the client's steps. Pure: the model sends what `undo` / `redo` hand back.
 
 use clerse_protocol::{
-    AsideId, Call, CanvasLayout, Card, CollectionId, NodeId, ProjectId, SectionLayout, ViewId,
-    ViewItem,
+    AsideId, Call, CanvasLayout, Card, CardKind, CollectionId, NodeId, ProjectId, SectionLayout,
+    ViewId, ViewItem, ViewsWindow,
 };
 use std::collections::{HashMap, HashSet, VecDeque};
 use std::sync::Arc;
 
+use crate::canvas::views_window;
 use crate::state::erase::Parts;
 use crate::state::wipe::{label_of_wipes, renumber_section};
 use crate::viewer::item_call;
@@ -264,8 +265,21 @@ fn merge_section(n: &SectionLayout, f: &SectionLayout, t: &SectionLayout) -> Sec
     let mut out = if from == to { n.clone() } else { t.clone() };
     if from != to {
         let known = |id| [f, t].iter().any(|s| s.windows.iter().any(|w| w.id == id));
-        out.windows
-            .extend(n.windows.iter().filter(|w| !known(w.id)).cloned());
+        let kind = |s: &SectionLayout, id| s.windows.iter().find(|w| w.id == id)?.kind();
+        let other_kind = |w: &ViewsWindow| {
+            let ours = kind(t, w.id).or(kind(f, w.id)).unwrap_or(CardKind::View);
+            known(w.id) && w.kind().is_some_and(|k| k != ours)
+        };
+        let free = [n, f, t].map(views_window::next_id);
+        let mut free = free.into_iter().max().unwrap_or(1)..;
+        for w in &n.windows {
+            let id = match other_kind(w) {
+                true => free.next(),
+                false => (!known(w.id)).then_some(w.id),
+            };
+            out.windows
+                .extend(id.map(|id| ViewsWindow { id, ..w.clone() }));
+        }
         let cards = |s: &SectionLayout| -> Vec<Card> {
             s.windows.iter().flat_map(|w| w.cards.clone()).collect()
         };
@@ -273,7 +287,7 @@ fn merge_section(n: &SectionLayout, f: &SectionLayout, t: &SectionLayout) -> Sec
         for w in &mut out.windows {
             if !known(w.id) {
                 w.cards.retain(|c| !placed.contains(c));
-            } else if let Some(o) = n.windows.iter().find(|o| o.id == w.id) {
+            } else if let Some(o) = (n.windows.iter()).find(|o| o.id == w.id && !other_kind(o)) {
                 w.name = name(n, w.id);
                 let used =
                     |s: &SectionLayout| (s.windows.iter().find(|o| o.id == w.id)).map(|o| o.used);

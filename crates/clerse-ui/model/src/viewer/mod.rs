@@ -2,8 +2,8 @@ use crate::state::IdMap;
 use std::collections::HashMap;
 
 use clerse_protocol::{
-    AttachmentRef, Call, Card, FilePatch, Node, NodeId, NodeStatus, PatchCut, ToolCall, ToolOutput,
-    View, ViewId, ViewItem, ViewKind, ViewState,
+    AttachmentRef, Call, Card, CardKind, FilePatch, Node, NodeId, NodeStatus, PatchCut, ToolCall,
+    ToolOutput, View, ViewId, ViewItem, ViewKind, ViewState,
 };
 
 mod bodies;
@@ -699,7 +699,9 @@ pub fn collection(
         .map(|v| {
             let at = window(v).filter(|_| v.state != ViewState::Closed && v.place.is_none());
             let several = |s: &Drawn| {
-                let living = |w: &&clerse_protocol::ViewsWindow| views_window::live(w, &s.open);
+                let living = |w: &&clerse_protocol::ViewsWindow| {
+                    views_window::live(w, &s.open) && views_window::kind(w) == CardKind::View
+                };
                 s.layout.windows.iter().filter(living).count() > 1
             };
             let window = || (at.filter(|(s, _)| several(s))).map(|(_, w)| views_window::name(w));

@@ -50,12 +50,31 @@ pub fn target(d: &Drawn, now: &Solved, held: Held, row: Row, at: (f32, f32)) -> 
     }
 }
 
+/// A terminal never lands in a window, tab or symbol of Views, nor a View in one of terminals.
+pub fn fits(s: &SectionLayout, held: Held, on: ViewsWindowId) -> bool {
+    let kind = |w| windows::find(s, w).map(windows::kind);
+    match held {
+        Held::Card(c) => kind(on) == Some(c.kind()),
+        Held::Tab(w) | Held::Tile(SectionTile::Views(w)) => kind(on) == kind(w),
+        Held::Tile(_) => false,
+    }
+}
+
 pub fn preview(
     d: &Drawn,
     held: Held,
     target: Target,
     row: Row,
 ) -> Option<(SectionLayout, Option<Rect>)> {
+    let into = match target {
+        Target::Stack(w) | Target::CardBeside(w, ..) | Target::Window(w) | Target::Symbol(w) => {
+            Some(w)
+        }
+        Target::Beside(..) | Target::NewWindow | Target::Row(_) => None,
+    };
+    if into.is_some_and(|w| !fits(&d.layout, held, w)) {
+        return None;
+    }
     let mut s = d.layout.clone();
     let mut open = d.open.clone();
     match (held, target) {
@@ -173,7 +192,7 @@ fn tile_target(d: &Drawn, now: &Solved, t: SectionTile, at: (f32, f32)) -> Optio
         && let Some(on) = stack_under(now, at)
         && on != w
     {
-        return Some(Target::Stack(on));
+        return fits(&d.layout, Held::Tile(t), on).then_some(Target::Stack(on));
     }
     let new = !section::has(&d.layout, t);
     let near = new && !now.all().any(|(_, r)| r.contains(at)) && near(now.frame, at);
@@ -212,7 +231,8 @@ fn tab_target(
         return row_index(tabs, w, at.0).map(Target::Row);
     }
     if let Some(on) = stack_under(now, at) {
-        return (on != top).then_some(Target::Stack(on));
+        let may = on != top && fits(&d.layout, Held::Tab(w), on);
+        return may.then_some(Target::Stack(on));
     }
     drop_side(now.all(), at, false).map(beside)
 }
@@ -271,8 +291,9 @@ fn symbol(d: &Drawn, id: ViewsWindowId) -> Option<Rect> {
 fn card_target(d: &Drawn, now: &Solved, v: Card, at: (f32, f32)) -> Option<Target> {
     let tiled = d.open.views.contains(&v);
     let own = |id| tiled && windows::find(&d.layout, id).is_some_and(|w| w.cards.contains(&v));
+    let may = |id| fits(&d.layout, Held::Card(v), id);
     if let Some((id, _)) = symbol_rects(d).find(|(id, r)| r.contains(at) && !own(*id)) {
-        return Some(Target::Symbol(id));
+        return may(id).then_some(Target::Symbol(id));
     }
     let over = now
         .cards
@@ -280,8 +301,12 @@ fn card_target(d: &Drawn, now: &Solved, v: Card, at: (f32, f32)) -> Option<Targe
         .find(|(id, _)| (now.tile(SectionTile::Views(*id))).is_some_and(|r| r.contains(at)));
     let Some((id, cards)) = over else {
         let here = now.frame.contains(at) || v == NEW_CARD && near(now.frame, at);
-        return (now.cards.is_empty() && here).then_some(Target::NewWindow);
+        let none_of_its_kind = !now.cards.iter().any(|(id, _)| may(*id));
+        return (none_of_its_kind && here).then_some(Target::NewWindow);
     };
+    if !may(*id) {
+        return None;
+    }
     let own = cards.rect(v).is_some();
     let others = || cards.cards.iter().copied().filter(|(k, _)| *k != v);
     if others().next().is_none() {

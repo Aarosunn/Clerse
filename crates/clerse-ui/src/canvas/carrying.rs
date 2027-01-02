@@ -220,7 +220,8 @@ impl Carrying {
         let now = (self.solved.entry(chat)).or_insert_with(|| section::solve(&d.layout));
         if matches!(self.held, Held::Card(_)) && d.frame().contains(p) {
             let places = tabs.borrow();
-            let row = places.iter().filter(|(k, _)| k.0 == chat);
+            let may = |w| landing::fits(&d.layout, self.held, w);
+            let row = (places.iter()).filter(|(k, _)| k.0 == chat && may(k.1));
             if let Some(tab) = landing::hidden_tab(d, now, row.map(|(k, t)| (k.1, t.rect)), p) {
                 self.tab = Some((chat, tab));
                 return Asked::Home;
