@@ -4,7 +4,7 @@ use crate::features::missed;
 use crate::in_time::in_place;
 use crate::{App, EVENTS_KEPT, NO_PROJECT};
 use clerse_protocol::{Event, EventMsg, ProjectId};
-use std::collections::{HashSet, VecDeque};
+use std::collections::VecDeque;
 use std::sync::Arc;
 use tokio::io::AsyncWriteExt;
 use tokio::net::unix::OwnedWriteHalf;
@@ -14,25 +14,53 @@ const TEXT_KEPT_UP_TO: usize = if cfg!(test) { 16 } else { 256 };
 
 enum Waits {
     Event(ProjectId, Arc<EventMsg>),
-    AsItIsThen(ProjectId, Thing, u64),
+    AsItIsThen(LeftOut),
+}
+
+struct LeftOut {
+    project: ProjectId,
+    thing: Thing,
+    n: u64,
+    last: u64,
 }
 
 impl Waits {
     fn number(&self) -> Option<u64> {
         match self {
             Self::Event(_, event) => event.n,
-            Self::AsItIsThen(.., n) => Some(*n),
+            Self::AsItIsThen(left_out) => Some(left_out.n),
         }
+    }
+
+    fn told(self, app: &App, to: Option<ProjectId>) -> Result<Option<Arc<EventMsg>>, Missed> {
+        match self {
+            Self::Event(project, event) => Ok(forwards(to, project, &event.event).then_some(event)),
+            Self::AsItIsThen(LeftOut {
+                project, thing, n, ..
+            }) => match project == NO_PROJECT || to == Some(project) {
+                true => in_place(|| whole(app, thing, n)),
+                false => Ok(None),
+            },
+        }
+    }
+
+    fn is_deletion(&self) -> bool {
+        matches!(
+            self,
+            Self::Event(_, event) if matches!(
+                event.event,
+                Event::NodeDeleted { .. } | Event::AsideDeleted { .. } | Event::ChatWiped { .. }
+            )
+        )
     }
 }
 
 #[derive(Default)]
 pub(super) struct Slow {
     waits: VecDeque<Waits>,
-    comes_whole: HashSet<Thing>,
 }
 
-pub(super) struct TooMuch(pub u64);
+pub(super) struct Missed(pub u64);
 
 fn adds_text_to(event: &Event) -> Option<Thing> {
     match event {
@@ -55,52 +83,59 @@ fn is_all_of(event: &Event) -> Option<Thing> {
 }
 
 impl Slow {
-    fn take_in(&mut self, project: ProjectId, event: Arc<EventMsg>) -> Result<(), TooMuch> {
+    fn comes_whole(&mut self, thing: Thing) -> Option<&mut LeftOut> {
+        let since_a_deletion = (self.waits.iter_mut().rev()).take_while(|w| !w.is_deletion());
+        since_a_deletion
+            .filter_map(|waits| match waits {
+                Waits::AsItIsThen(left_out) => Some(left_out),
+                Waits::Event(..) => None,
+            })
+            .find(|left_out| left_out.thing == thing)
+    }
+
+    fn take_in(&mut self, project: ProjectId, event: Arc<EventMsg>) -> Result<(), Missed> {
         let text_of = adds_text_to(&event.event);
         let about = text_of.or_else(|| is_all_of(&event.event));
-        if about.is_some_and(|thing| self.comes_whole.contains(&thing)) {
+        if let Some(left_out) = about.and_then(|thing| self.comes_whole(thing)) {
+            left_out.last = event.n.unwrap_or(left_out.last);
             return Ok(());
         }
         let waits = match (text_of, event.n) {
             (Some(thing), Some(n)) if self.waits.len() >= TEXT_KEPT_UP_TO => {
-                self.comes_whole.insert(thing);
-                Waits::AsItIsThen(project, thing, n)
+                Waits::AsItIsThen(LeftOut {
+                    project,
+                    thing,
+                    n,
+                    last: n,
+                })
             }
             _ => Waits::Event(project, event),
         };
-        if let Waits::Event(_, event) = &waits
-            && matches!(
-                event.event,
-                Event::NodeDeleted { .. } | Event::AsideDeleted { .. } | Event::ChatWiped { .. }
-            )
-        {
-            self.comes_whole.clear();
-        }
         self.waits.push_back(waits);
         match self.waits.len().checked_sub(EVENTS_KEPT) {
-            Some(n @ 1..) => Err(TooMuch(n as u64)),
+            Some(n @ 1..) => Err(Missed(n as u64)),
             _ => Ok(()),
         }
     }
 
-    fn take_in_all(&mut self, rx: &mut Events) -> Result<(), TooMuch> {
+    fn take_in_all(&mut self, rx: &mut Events) -> Result<(), Missed> {
         loop {
             match rx.try_recv() {
                 Ok((project, event)) => self.take_in(project, event)?,
-                Err(TryRecvError::Lagged(n)) => return Err(TooMuch(n)),
+                Err(TryRecvError::Lagged(n)) => return Err(Missed(n)),
                 Err(TryRecvError::Empty | TryRecvError::Closed) => return Ok(()),
             }
         }
     }
 
-    async fn take_in_until_too_much(&mut self, rx: Option<&mut Events>) -> TooMuch {
+    async fn take_in_until_too_much(&mut self, rx: Option<&mut Events>) -> Missed {
         let Some(rx) = rx else {
             return std::future::pending().await;
         };
         loop {
             let taken = match rx.recv().await {
                 Ok((project, event)) => self.take_in(project, event),
-                Err(RecvError::Lagged(n)) => return TooMuch(n),
+                Err(RecvError::Lagged(n)) => return Missed(n),
                 Err(RecvError::Closed) => return std::future::pending().await,
             };
             if let Err(too_much) = taken {
@@ -109,25 +144,21 @@ impl Slow {
         }
     }
 
-    fn first(&mut self, app: &App, to: Option<ProjectId>) -> Option<Arc<EventMsg>> {
+    fn first(&mut self, app: &App, to: Option<ProjectId>) -> Result<Option<Arc<EventMsg>>, Missed> {
         while let Some(first) = self.waits.pop_front() {
-            match first {
-                Waits::Event(project, event) if forwards(to, project, &event.event) => {
-                    return Some(event);
-                }
-                Waits::Event(..) => {}
-                Waits::AsItIsThen(project, thing, n) => {
-                    self.comes_whole.remove(&thing);
-                    if project == NO_PROJECT || to == Some(project) {
-                        let now = in_place(|| whole(app, thing, n));
-                        if now.is_some() {
-                            return now;
-                        }
-                    }
-                }
+            let told = first.told(app, to)?;
+            if told.is_some() {
+                return Ok(told);
             }
         }
-        None
+        Ok(None)
+    }
+
+    fn comes_at_its_last(&mut self, left_out: LeftOut) {
+        let n = left_out.last;
+        let behind = self.waits.iter().position(|w| w.number() > Some(n));
+        let waits = Waits::AsItIsThen(LeftOut { n, ..left_out });
+        self.waits.insert(behind.unwrap_or(self.waits.len()), waits);
     }
 
     pub(super) fn before(
@@ -136,15 +167,21 @@ impl Slow {
         app: &App,
         at: u64,
         to: Option<ProjectId>,
-    ) -> Result<Vec<Arc<EventMsg>>, TooMuch> {
+    ) -> Result<Vec<Arc<EventMsg>>, Missed> {
         if let Some(rx) = rx {
             self.take_in_all(rx)?;
         }
-        let is_before = |waits: &Waits| waits.number().is_none_or(|n| n <= at);
-        let later = self.waits.iter().position(|waits| !is_before(waits));
+        let later = self.waits.iter().position(|w| w.number() > Some(at));
         let later = self.waits.split_off(later.unwrap_or(self.waits.len()));
-        let before = std::iter::from_fn(|| self.first(app, to)).collect();
-        self.waits = later;
+        let mut before = vec![];
+        for waits in std::mem::replace(&mut self.waits, later) {
+            match waits {
+                Waits::AsItIsThen(left_out) if left_out.last > at => {
+                    self.comes_at_its_last(left_out);
+                }
+                _ => before.extend(waits.told(app, to)?),
+            }
+        }
         Ok(before)
     }
 
@@ -159,18 +196,20 @@ impl Slow {
                 Some(rx) => self.take_in_all(rx),
                 None => Ok(()),
             };
-            if let Err(TooMuch(n)) = taken {
+            if let Err(Missed(n)) = taken {
                 return Next::Missed(n);
             }
-            if let Some(event) = self.first(app, to) {
-                return Next::Event(event);
+            match self.first(app, to) {
+                Ok(Some(event)) => return Next::Event(event),
+                Ok(None) => {}
+                Err(Missed(n)) => return Next::Missed(n),
             }
             let Some(rx) = rx else {
                 return std::future::pending().await;
             };
             match rx.recv().await {
                 Ok((project, event)) => {
-                    if let Err(TooMuch(n)) = self.take_in(project, event) {
+                    if let Err(Missed(n)) = self.take_in(project, event) {
                         return Next::Missed(n);
                     }
                 }
@@ -181,7 +220,7 @@ impl Slow {
     }
 
     pub(super) async fn while_nobody_reads(&mut self, rx: &mut Option<Events>) -> Next {
-        let TooMuch(n) = self.take_in_until_too_much(rx.as_mut()).await;
+        let Missed(n) = self.take_in_until_too_much(rx.as_mut()).await;
         Next::Missed(n)
     }
 
@@ -190,7 +229,7 @@ impl Slow {
         wr: &mut OwnedWriteHalf,
         rx: Option<&mut Events>,
         out: &str,
-    ) -> Result<bool, TooMuch> {
+    ) -> Result<bool, Missed> {
         tokio::select! {
             biased;
             written = wr.write_all(out.as_bytes()) => Ok(written.is_ok()),
@@ -199,13 +238,13 @@ impl Slow {
     }
 }
 
-fn whole(app: &App, thing: Thing, n: u64) -> Option<Arc<EventMsg>> {
-    let now = missed::as_it_is(app, thing).unwrap_or_else(|e| {
+fn whole(app: &App, thing: Thing, n: u64) -> Result<Option<Arc<EventMsg>>, Missed> {
+    let now = missed::as_it_is(app, thing).map_err(|e| {
         let why = e.message;
         eprintln!("clerse-daemon: {thing:?} is not told whole: {why}");
-        vec![]
-    });
-    let now = now.into_iter().next()?;
-    let stands = is_all_of(&now.event).is_some();
-    stands.then(|| Arc::new(EventMsg { n: Some(n), ..now }))
+        Missed(1)
+    })?;
+    let now = now.into_iter().next();
+    let now = now.filter(|now| is_all_of(&now.event).is_some());
+    Ok(now.map(|now| Arc::new(EventMsg { n: Some(n), ..now })))
 }

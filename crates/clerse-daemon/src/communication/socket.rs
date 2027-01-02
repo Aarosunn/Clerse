@@ -1,5 +1,5 @@
 use super::door;
-use super::slow::{Slow, TooMuch};
+use super::slow::{Missed, Slow};
 use crate::control::permissions;
 use crate::data::store::{CANVAS_LAYOUT, Kind, MAX_SECTIONS, Thing, now_ms, still_at};
 use crate::errors::{bad_request, internal, not_found};
@@ -149,7 +149,7 @@ async fn serve_open(
                         let slow = slow.get_or_insert_default();
                         let before = match slow.before(rx.as_mut(), &app, at, to) {
                             Ok(before) => before,
-                            Err(TooMuch(n)) => {
+                            Err(Missed(n)) => {
                                 say_missed(n);
                                 break;
                             }
@@ -197,7 +197,7 @@ async fn serve_open(
         let written = match &mut slow {
             Some(slow) => match slow.write(&mut wr, rx.as_mut(), &out).await {
                 Ok(written) => written,
-                Err(TooMuch(n)) => {
+                Err(Missed(n)) => {
                     say_missed(n);
                     false
                 }
