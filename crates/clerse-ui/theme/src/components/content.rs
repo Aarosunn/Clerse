@@ -874,11 +874,11 @@ pub fn tool_row_warned(
         );
     match subline {
         Some(said) => div().flex().flex_col().child(row).child(
-            div()
-                .pl(u(19.))
-                .pt(u(2.))
-                .pb(u(4.))
-                .child(super::text(size, TOOL_SAID).child(s(said))),
+            div().pl(u(19.)).pt(u(2.)).pb(u(4.)).child(
+                super::text(size, TOOL_SAID)
+                    .whitespace_normal()
+                    .child(s(said)),
+            ),
         ),
         None => row,
     }
