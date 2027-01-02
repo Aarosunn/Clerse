@@ -509,6 +509,160 @@ fn going_to_a_message_behind_a_counter_flips_to_it(cx: &mut TestAppContext) {
     assert_eq!(selected, Some(6));
 }
 
+fn says(wb: &Entity<Workbench>, cx: &mut VisualTestContext, event: Event) {
+    incoming(wb, cx, Incoming::msg(ServerMsg::event(event)));
+    draw(cx);
+}
+
+fn card_of(id: i64, chat: NodeId) -> clerse_protocol::View {
+    let item = clerse_protocol::ViewItem {
+        kind: ViewKind::Note,
+        title: "a note".into(),
+        node_id: None,
+        tool_use_id: None,
+        path: None,
+        text: Some("a line".into()),
+        media_type: None,
+        data: None,
+        versions: vec![],
+    };
+    let mut card = a_view(id, item);
+    card.node_id = Some(chat);
+    card
+}
+
+fn drop_a_card_of_chat_20(wb: &Entity<Workbench>, cx: &mut VisualTestContext) {
+    use super::sections::{screen, settle};
+    view_answer(wb, cx, card_of(8, 20));
+    let [card, lands_on] = [8, 9].map(crate::viewer::view_win);
+    let (stands, on) = (rect_of(wb, cx, card), rect_of(wb, cx, lands_on));
+    wb.update(cx, |t, _| {
+        t.glide = None;
+        t.camera_auto = false;
+        t.camera.zoom = 0.4;
+        t.camera.pan = point(600., 100. - stands.y * 0.4);
+    });
+    draw(cx);
+    let from = super::windows::head_of(cx, card).center();
+    let to = screen(wb, cx, (on.x + on.w / 2., on.y + on.h * 0.9));
+    let (m, left) = (Modifiers::default(), Some(MouseButton::Left));
+    cx.simulate_mouse_move(from, None, m);
+    cx.simulate_mouse_down(from, MouseButton::Left, m);
+    cx.simulate_mouse_move(to, left, m);
+    settle(wb, cx);
+    cx.simulate_mouse_up(to, MouseButton::Left, m);
+    settle(wb, cx);
+}
+
+type Back = fn(&Entity<Workbench>, &mut VisualTestContext);
+const BACK: [(&str, Back); 6] = [
+    ("its number", |_, cx| click_on(cx, "rail-chat-1")),
+    ("its number on the map", |_, cx| {
+        click_on(cx, "minimap-open");
+        click_on(cx, "map-chat-1");
+    }),
+    ("the chat list", |_, cx| {
+        click_on(cx, "crumb-thread");
+        click_on(cx, "switcher-row-0");
+    }),
+    ("the key of the chat before", |_, cx| {
+        cx.simulate_keystrokes("escape [");
+    }),
+    ("a press on its card", |wb, cx| {
+        let card = crate::viewer::view_win(9);
+        wb.update_in(cx, |t, w, cx| t.win_event(WinEvent::Select(card), w, cx));
+    }),
+    ("a card dropped into it", drop_a_card_of_chat_20),
+];
+
+fn open_beside_chat_20(
+    cx: &mut TestAppContext,
+    on_branch: bool,
+) -> (Entity<Workbench>, &mut VisualTestContext) {
+    let (wb, cx) = open_versions(cx);
+    let first = said(20, None, Role::User, "the other chat");
+    says(&wb, cx, Event::NodeCreated { node: first });
+    super::plus::stand(&wb, cx, &[(1, 0), (20, 1)]);
+    view_answer(&wb, cx, card_of(9, 2));
+    docked(&wb, cx, true);
+    if on_branch {
+        docked_in_place(&wb, cx);
+        for node in [
+            said(21, Some(4), Role::User, "And the tests"),
+            said(22, Some(21), Role::Assistant, "They pass"),
+        ] {
+            says(&wb, cx, Event::NodeCreated { node });
+        }
+    }
+    (wb, cx)
+}
+
+fn goes_away_and_back(
+    cx: &mut TestAppContext,
+    on_branch: bool,
+    back: Back,
+) -> (NodeId, String, Option<NodeId>) {
+    let (wb, cx) = open_beside_chat_20(cx, on_branch);
+    let shown = box_branch(&wb, cx, 1);
+    assert_eq!(shown, if on_branch { "try-a-table" } else { "main" });
+    click_on(cx, "rail-chat-2");
+    let window = |cx: &mut VisualTestContext| {
+        draw(cx);
+        wb.read_with(cx, |t, _| {
+            t.live_ref().unwrap().selected_section().expect("in a chat")
+        })
+    };
+    assert_eq!(window(cx), 20, "it went away");
+    back(&wb, cx);
+    let chat = window(cx);
+    sent(&wb, cx);
+    let shown = box_branch(&wb, cx, 1);
+    wb.update_in(cx, |t, w, cx| t.on_submit("go".into(), w, cx));
+    let sent_to = sent(&wb, cx).iter().find_map(|c| match c {
+        Call::TurnSend { node_id, .. } => Some(*node_id),
+        _ => None,
+    });
+    (chat, shown, sent_to)
+}
+
+#[gpui::test]
+fn a_chat_gone_back_to_still_shows_its_docked_branch_and_writes_to_it(cx: &mut TestAppContext) {
+    let there = BACK.map(|(way, back)| (way, goes_away_and_back(cx, true, back)));
+    assert_eq!(
+        there,
+        BACK.map(|(way, _)| (way, (1, "try-a-table".to_string(), Some(6))))
+    );
+}
+
+#[gpui::test]
+fn a_chat_gone_back_to_stays_on_its_own_line_when_a_docked_branch_is_newer(
+    cx: &mut TestAppContext,
+) {
+    let there = BACK.map(|(way, back)| (way, goes_away_and_back(cx, false, back)));
+    assert_eq!(
+        there,
+        BACK.map(|(way, _)| (way, (1, "main".to_string(), Some(4))))
+    );
+}
+
+#[gpui::test]
+fn the_line_that_names_the_branch_stands_only_over_the_box_of_its_chat(cx: &mut TestAppContext) {
+    let (wb, cx) = open_beside_chat_20(cx, true);
+    let line = |cx: &mut VisualTestContext, chat: WinId| {
+        draw(cx);
+        wb.read_with(cx, |t, cx| {
+            let said = t.windows[&chat].read(cx).status.clone();
+            said.map(|(line, _)| line)
+        })
+    };
+    let says = "the branch \u{201c}Try a table keyed by tool\u{201d}: what you type goes to it";
+    assert_eq!(line(cx, 1).as_deref(), Some(says));
+    click_on(cx, "rail-chat-2");
+    assert_eq!(line(cx, 20), None, "chat 20 has no such branch");
+    click_on(cx, "rail-chat-1");
+    assert_eq!(line(cx, 1).as_deref(), Some(says));
+}
+
 #[gpui::test]
 fn minimise_is_refused_while_it_answers_and_without_its_message(cx: &mut TestAppContext) {
     let (wb, cx) = open_versions(cx);
