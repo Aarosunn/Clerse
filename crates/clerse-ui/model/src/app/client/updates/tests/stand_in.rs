@@ -253,6 +253,11 @@ impl StandIn {
         self.line.as_ref().map_or(0, |l| l.open.len())
     }
 
+    pub(super) fn last_goes_first(&mut self) {
+        let open = &mut self.line.as_mut().unwrap().open;
+        open.rotate_right(1);
+    }
+
     pub(super) fn answers_one(&mut self) {
         let line = self.line.as_mut().expect("a line to read from");
         let mut text = String::new();

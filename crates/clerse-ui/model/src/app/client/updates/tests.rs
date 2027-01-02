@@ -390,6 +390,52 @@ fn the_hub_reads_only_what_changed_on_the_other_canvases() {
 }
 
 #[test]
+fn a_name_another_window_gave_on_a_closed_canvas_stays() {
+    let mut app = a_canvas(true);
+    app.opens(2);
+    app.settles();
+    opens_the_hub(&mut app);
+    let named = json!({"id": 1, "method": "chat.update",
+        "params": {"node_id": 10, "title": "Mine", "by": "owner"}});
+    let named: Request = serde_json::from_value(named).unwrap();
+    app.live.send_all(vec![named.call]);
+    app.is_cut();
+    let mut node = app.daemon.kept.nodes[&10].clone();
+    node.content.title = Some("Theirs".into());
+    node.content.title_by = Some(clerse_protocol::Author::Owner);
+    app.daemon.node(node);
+    comes_back(&mut app);
+    let asked = opens_the_hub(&mut app);
+    let names = |c: &Call| matches!(c, Call::ChatUpdate { .. });
+    assert!(!asked.iter().any(names), "{asked:?}");
+    let named = app.live.model.menu_nodes[&1].iter().find(|n| n.id == 10);
+    assert_eq!(named.unwrap().content.title.as_deref(), Some("Theirs"));
+}
+
+#[test]
+fn an_event_that_overtakes_a_list_comes_again_at_the_next_line() {
+    let mut daemon = StandIn::new(true);
+    daemon.says(1, 10, None, "first");
+    daemon.says(1, 11, Some(10), "answer");
+    let mut app = App::on(daemon);
+    let nodes = Call::NodeList { project_id: 1 };
+    while app.daemon.asked.last() != Some(&nodes) {
+        while app.daemon.waits_to_go_out() > 0 {
+            app.takes_one();
+        }
+        app.daemon.answers_one();
+    }
+    app.daemon.says(1, 11, Some(10), "changed");
+    app.daemon.last_goes_first();
+    app.settles();
+    assert_eq!(app.text(11), Some("answer"), "the list was made before it");
+    app.is_cut();
+    comes_back(&mut app);
+    assert_eq!(app.text(11), Some("changed"));
+    is_as_if_opened_now(app).unwrap();
+}
+
+#[test]
 fn large_lists_are_asked_one_after_the_other() {
     let mut app = a_canvas(true);
     app.is_cut();
