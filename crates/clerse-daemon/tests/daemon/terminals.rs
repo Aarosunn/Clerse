@@ -435,6 +435,17 @@ async fn the_shell_has_the_environment_of_the_daemon_without_the_variables_of_cl
     program.stops(&mut window).await;
 }
 
+#[cfg(target_os = "linux")]
+#[tokio::test]
+async fn the_daemon_leaves_no_core_dump() {
+    use std::os::unix::fs::MetadataExt;
+    let (stage, program) = as_installed().await;
+    let pid = program.0.id().unwrap();
+    let owner = std::fs::metadata(format!("/proc/{pid}/io")).unwrap().uid();
+    assert_eq!(owner, 0, "the system gives its files to root");
+    program.stops(&mut stage.window().await).await;
+}
+
 fn files_with(folder: &Path, words: &[String]) -> Vec<PathBuf> {
     let mut found = vec![];
     for entry in std::fs::read_dir(folder).unwrap() {

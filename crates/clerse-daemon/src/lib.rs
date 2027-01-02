@@ -61,6 +61,8 @@ pub struct Config {
     pub agent_tools: Option<PathBuf>,
 }
 
+const KEEPER: &str = "clerse-shells";
+
 pub(crate) const NO_PROJECT: ProjectId = 0;
 
 pub(crate) const EVENTS_KEPT: usize = if cfg!(test) { 64 } else { 4096 };
@@ -92,6 +94,7 @@ pub(crate) struct App {
     stopping: AtomicBool,
     pub(crate) live: execution::pool::Pool,
     pub(crate) shells: features::shells::Shells,
+    pub(crate) terminals: Arc<features::terminals::Terminals>,
     pub(crate) agents_running: Arc<AtomicU32>,
     pub(crate) quiet: features::quiet::Quiet,
     pub(crate) remotes: features::remote::Remotes,
@@ -701,6 +704,7 @@ impl App {
             stopping: AtomicBool::new(false),
             live: Default::default(),
             shells: Default::default(),
+            terminals: Default::default(),
             agents_running: Default::default(),
             quiet: Default::default(),
             remotes: Default::default(),
@@ -797,6 +801,9 @@ pub async fn start(config: Config) -> io::Result<Handle> {
     let window_key = clerse_protocol::make_key(&key_file).map_err(|e| lock::named(&key_file, e))?;
     let store = open_store(&config)?;
     (store.remember_label(&drivers::claude::LABEL)).map_err(io::Error::other)?;
+    let beside_ours = |ours: &PathBuf| ours.with_file_name(KEEPER);
+    let keeper = config.agent_tools.as_ref().map(beside_ours);
+    let terminals = features::terminals::Terminals::new(std::path::absolute(&data_dir)?, keeper);
     let agents = config.agent_tools.and_then(|program| {
         communication::agent_socket::open(&program, &config.socket)
             .inspect_err(|e| eprintln!("clerse-daemon: chats cannot start agents: {e}"))
@@ -814,6 +821,7 @@ pub async fn start(config: Config) -> io::Result<Handle> {
         find_agy: config.find_agy,
         transcripts_dir: config.transcripts_dir,
         trash: config.trash,
+        terminals,
         data_dir,
         clerse_home: config.clerse_home,
         ..App::idle(store)
@@ -827,6 +835,7 @@ pub async fn start(config: Config) -> io::Result<Handle> {
     app.spawn(execution::reply::keep_on_disk(app.clone()));
     app.spawn(execution::inbox::run(app.clone()));
     app.spawn(features::quiet::run(app.clone()));
+    app.spawn(features::terminals::watch(app.clone()));
     app.spawn(features::schedules::run(app.clone(), data::store::now_ms));
     app.worked.notify_one();
     drivers::codex::remove_old_files(&app);
@@ -895,6 +904,7 @@ fn open_store(config: &Config) -> io::Result<data::store::Store> {
     (store.end_agents(None, AgentStatus::Stopped, now)).map_err(failed)?;
     features::shells::settle(&store, now).map_err(failed)?;
     store.remove_quiet_notes().map_err(failed)?;
+    store.remove_closed_terminals().map_err(failed)?;
     store.pause_waiting_inboxes().map_err(failed)?;
     store.miss_all_due(now).map_err(failed)?;
     let ended = store.fail_streaming_asides().map_err(failed)?;

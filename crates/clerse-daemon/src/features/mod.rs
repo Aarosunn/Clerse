@@ -43,6 +43,7 @@ pub(crate) mod session_name;
 pub(crate) mod session_open;
 pub(crate) mod shells;
 pub(crate) mod spawned;
+pub(crate) mod terminals;
 pub(crate) mod transcripts;
 pub(crate) mod trash;
 pub(crate) mod usage;

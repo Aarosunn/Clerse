@@ -13,6 +13,9 @@ fn main() -> ExitCode {
         Some(arg) if arg == GUARD_ARG => clerse_daemon::guard(),
         None => {
             clerse_daemon::memory::keep_little();
+            if let Err(e) = no_core_dump() {
+                eprintln!("clerse-daemon: a crash report may hold what terminals show: {e}");
+            }
             daemon()
         }
         Some(arg) => answer(&arg.to_string_lossy()),
@@ -42,6 +45,20 @@ fn answer(arg: &str) -> ExitCode {
     };
     let _ = std::io::stdout().write_all(text.as_bytes());
     ExitCode::SUCCESS
+}
+
+#[cfg(target_os = "linux")]
+fn no_core_dump() -> std::io::Result<()> {
+    // SAFETY: the call takes two numbers and touches no memory of ours.
+    match unsafe { libc::prctl(libc::PR_SET_DUMPABLE, 0) } {
+        0 => Ok(()),
+        _ => Err(std::io::Error::last_os_error()),
+    }
+}
+
+#[cfg(not(target_os = "linux"))]
+fn no_core_dump() -> std::io::Result<()> {
+    Ok(())
 }
 
 #[tokio::main(worker_threads = 2)]

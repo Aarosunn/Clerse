@@ -12,7 +12,7 @@ use crate::features::repos::Look;
 use crate::features::{
     accounts, actions, agents, canvas_chats, chat, clear, collections, commands, context, copies,
     describe, files, inbox, links, mode, projects, remote, reports, repos, saved_prompts,
-    schedules, session_files, session_line, session_open, shells, usage, wipe,
+    schedules, session_files, session_line, session_open, shells, terminals, usage, wipe,
 };
 use crate::in_time::in_place;
 use crate::{App, EVENTS_KEPT, NO_PROJECT, execution, lock};
@@ -212,8 +212,6 @@ fn say_missed(n: u64) {
     eprintln!("clerse-daemon: a client that reads too slowly missed {n} events: disconnected");
 }
 
-const NOT_YET: &str = "This daemon cannot do that yet.";
-
 const MAX_LINE: usize = 32 * 1024 * 1024;
 
 pub(super) enum Line {
@@ -258,6 +256,7 @@ struct Sub {
     canvases_seen: HashMap<ProjectId, u64>,
     views_seen: crate::features::views::Seen,
     looks: canvas_chats::Looks,
+    terminals: Option<Arc<terminals::Window>>,
     stop: bool,
     started: Vec<Started>,
 }
@@ -923,12 +922,115 @@ fn answer(
             let restore = async move { chat::restore_branch(&app_c, node_id).await };
             answer_or_spawn(app, id, late, restore, to_value)
         }
+        Call::TerminalList { project_id } => {
+            let window = its_window(app, sub);
+            spawn_async_response(app, id, late, async move {
+                (terminals::list(&app_c, &window, project_id).await).and_then(to_value)
+            });
+            None
+        }
+        Call::TerminalOpen {
+            project_id,
+            node_id,
+            cols,
+            rows,
+        } => {
+            let (window, size) = (its_window(app, sub), terminals::Size { cols, rows });
+            spawn_async_response(app, id, late, async move {
+                let opened = terminals::open(&app_c, &window, project_id, node_id, size);
+                opened.await.and_then(to_value)
+            });
+            None
+        }
+        Call::TerminalStart {
+            terminal_id,
+            cols,
+            rows,
+        } => {
+            let (window, size) = (its_window(app, sub), terminals::Size { cols, rows });
+            spawn_async_response(app, id, late, async move {
+                (terminals::start(&app_c, &window, terminal_id, size).await).and_then(to_value)
+            });
+            None
+        }
+        Call::TerminalRename { terminal_id, name } => {
+            let window = its_window(app, sub);
+            spawn_async_response(app, id, late, async move {
+                (terminals::rename(&app_c, &window, terminal_id, &name).await).and_then(to_value)
+            });
+            None
+        }
+        Call::TerminalClose {
+            terminal_id,
+            anyway,
+        } => {
+            let window = its_window(app, sub);
+            spawn_async_response(app, id, late, async move {
+                (terminals::close(&app_c, &window, terminal_id, anyway).await).and_then(to_value)
+            });
+            None
+        }
+        Call::TerminalRead {
+            shell,
+            from,
+            wait,
+            most,
+            skip,
+        } => {
+            let wanted = terminals::Wanted {
+                shell,
+                from,
+                wait,
+                most,
+                skip,
+            };
+            let asked = terminals::read(app, &its_window(app, sub), wanted);
+            when_done(app, id, late, asked)
+        }
+        Call::TerminalWrite {
+            shell,
+            data,
+            answer,
+        } => {
+            let asked = terminals::write(app, &its_window(app, sub), shell, data, answer);
+            when_done(app, id, late, asked)
+        }
+        Call::TerminalResize { shell, cols, rows } => {
+            let size = terminals::Size { cols, rows };
+            let asked = terminals::resize(app, &its_window(app, sub), shell, size);
+            when_done(app, id, late, asked)
+        }
         call => Some(Response {
             id,
             outcome: outcome(dispatch(app, id, call, sub)),
         }),
     };
     resp.map(|r| encode(&r))
+}
+
+fn its_window(app: &App, sub: &mut Sub) -> Arc<terminals::Window> {
+    let window = sub
+        .terminals
+        .get_or_insert_with(|| terminals::Window::new(app));
+    window.clone()
+}
+
+fn when_done<T: serde::Serialize + Send + 'static>(
+    app: &Arc<App>,
+    id: u64,
+    late: &mpsc::UnboundedSender<Late>,
+    asked: Result<impl Future<Output = Result<T, RpcError>> + Send + 'static, RpcError>,
+) -> Option<Response> {
+    match asked {
+        Ok(done) => {
+            spawn_async_response(app, id, late, async move { done.await.and_then(to_value) });
+            None
+        }
+        Err(e) => Some(Response {
+            id,
+            outcome: Outcome::Error(e),
+        }),
+    }
 }
 
 fn repos_changed(
@@ -1852,14 +1954,6 @@ fn dispatch(app: &Arc<App>, id: u64, call: Call, sub: &mut Sub) -> Result<Value,
             sub.started.push(Started::Telling(shell_id));
             to_value(shell)
         }
-        Call::TerminalList { .. }
-        | Call::TerminalOpen { .. }
-        | Call::TerminalStart { .. }
-        | Call::TerminalRename { .. }
-        | Call::TerminalClose { .. }
-        | Call::TerminalRead { .. }
-        | Call::TerminalWrite { .. }
-        | Call::TerminalResize { .. } => Err(bad_request(NOT_YET)),
         Call::NodeList { .. }
         | Call::ChatDescribe { .. }
         | Call::ProjectFiles { .. }
@@ -1877,7 +1971,15 @@ fn dispatch(app: &Arc<App>, id: u64, call: Call, sub: &mut Sub) -> Result<Value,
         | Call::ShellStop { .. }
         | Call::NodeDelete { .. }
         | Call::NodeRestore { .. }
-        | Call::TurnRestore { .. } => {
+        | Call::TurnRestore { .. }
+        | Call::TerminalList { .. }
+        | Call::TerminalOpen { .. }
+        | Call::TerminalStart { .. }
+        | Call::TerminalRename { .. }
+        | Call::TerminalClose { .. }
+        | Call::TerminalRead { .. }
+        | Call::TerminalWrite { .. }
+        | Call::TerminalResize { .. } => {
             unreachable!("handled in answer")
         }
     }
