@@ -72,6 +72,7 @@ pub(crate) struct App {
     pub perms: control::permissions::Permissions,
     pub events: broadcast::Sender<(ProjectId, Arc<EventMsg>)>,
     numbers: Mutex<data::store::Numbers>,
+    pub(crate) at_work: communication::socket::AtWork,
     workspace_changes: Mutex<()>,
     account_changes: Mutex<()>,
     commands_changes: Mutex<()>,
@@ -249,6 +250,11 @@ impl App {
             eprintln!("clerse-daemon: an event goes out without a number: {e}");
             None
         })
+    }
+
+    pub(crate) fn next_number(&self) -> Result<u64, clerse_protocol::RpcError> {
+        let next = self.numbers().next(&self.store).map_err(errors::internal)?;
+        next.ok_or_else(|| errors::internal("the daemon ends"))
     }
 
     pub(crate) fn stands_at(&self) -> clerse_protocol::Place {
@@ -696,6 +702,7 @@ impl App {
         Self {
             store,
             numbers: Mutex::new(numbers),
+            at_work: Default::default(),
             _data_lock: None,
             started_at: data::store::now_ms(),
             program: None,
