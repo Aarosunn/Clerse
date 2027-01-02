@@ -1,4 +1,5 @@
 use super::*;
+use std::collections::HashSet;
 
 #[derive(Serialize, Deserialize, Debug, Clone, PartialEq)]
 pub struct View {
@@ -89,20 +90,43 @@ pub struct CanvasLayout {
     /// One per chat whose section was arranged or moved; a chat without one gets the default.
     #[serde(skip_serializing_if = "Vec::is_empty")]
     pub sections: Vec<SectionLayout>,
+    #[serde(skip_serializing_if = "Vec::is_empty")]
+    pub free: Vec<FreeWindow>,
+    #[serde(skip_serializing_if = "Vec::is_empty")]
+    pub free_cards: Vec<FreeCard>,
+}
+
+#[derive(Serialize, Deserialize, Debug, Clone, PartialEq)]
+pub struct FreeWindow {
+    pub id: ViewsWindowId,
+    pub place: ViewPlace,
+    #[serde(default)]
+    pub minimised: bool,
+    pub shown: ViewsWindowId,
+    pub tabs: Vec<ViewsWindow>,
+}
+
+#[derive(Serialize, Deserialize, Debug, Clone, Copy, PartialEq)]
+pub struct FreeCard {
+    pub terminal: TerminalId,
+    pub place: ViewPlace,
 }
 
 impl CanvasLayout {
-    /// Each View has its card in one section: of several that list it, the sections of chats
-    /// `first` keep it, else the first one does.
+    /// A card listed twice stays in the sections of chats `first`, else free, else in the first section.
     pub fn one_place(&mut self, first: &[NodeId]) {
-        let mut order: Vec<&mut SectionLayout> = self.sections.iter_mut().collect();
-        order.sort_by_key(|s| !first.contains(&s.root));
-        let mut taken = std::collections::HashSet::new();
-        for s in order {
-            for w in &mut s.windows {
-                w.cards.retain(|c| !taken.contains(c));
-            }
-            taken.extend(s.windows.iter().flat_map(|w| w.cards.iter().copied()));
+        let (first, others): (Vec<_>, Vec<_>) =
+            (self.sections.iter_mut()).partition(|s| first.contains(&s.root));
+        let mut taken = HashSet::new();
+        for s in first {
+            leave_out(&mut s.windows, &mut taken);
+        }
+        for w in &mut self.free {
+            leave_out(&mut w.tabs, &mut taken);
+        }
+        (self.free_cards).retain(|c| taken.insert(c.card()));
+        for s in others {
+            leave_out(&mut s.windows, &mut taken);
         }
     }
 
@@ -111,6 +135,8 @@ impl CanvasLayout {
             camera: _,
             selected,
             sections,
+            free: _,
+            free_cards: _,
         } = self;
         if let Some(id) = selected {
             swap_id(id, a, b);
@@ -121,12 +147,27 @@ impl CanvasLayout {
     }
 }
 
+fn leave_out(windows: &mut [ViewsWindow], taken: &mut HashSet<Card>) {
+    for w in windows.iter_mut() {
+        w.cards.retain(|c| !taken.contains(c));
+    }
+    taken.extend(windows.iter().flat_map(|w| w.cards.iter().copied()));
+}
+
 fn swap_id(id: &mut NodeId, a: NodeId, b: NodeId) {
     *id = match *id {
         id if id == a => b,
         id if id == b => a,
         id => id,
     };
+}
+
+impl FreeCard {
+    pub fn card(self) -> Card {
+        Card::Terminal {
+            terminal: self.terminal,
+        }
+    }
 }
 
 /// The box that tiles one chat with its windows (ADR 0028), in canvas units: the left column with the
@@ -220,7 +261,7 @@ pub struct TileWidth {
     pub w: f64,
 }
 
-/// It shows while it has an open View or was opened empty.
+/// It shows while it has an open card or was opened empty. It holds Views or terminals, never both.
 #[derive(Serialize, Deserialize, Debug, Clone, PartialEq, Default)]
 #[serde(default)]
 pub struct ViewsWindow {
@@ -235,11 +276,58 @@ pub struct ViewsWindow {
     /// The higher, the later it was used: a new View goes to the window used last.
     pub used: u64,
     #[serde(skip_serializing_if = "Vec::is_empty")]
-    pub cards: Vec<ViewId>,
+    pub cards: Vec<Card>,
     #[serde(skip_serializing_if = "Option::is_none")]
-    pub tree: Option<TileTree<ViewId>>,
+    pub tree: Option<TileTree<Card>>,
     #[serde(skip_serializing_if = "Vec::is_empty")]
-    pub away: Vec<AwayTile<ViewId>>,
+    pub away: Vec<AwayTile<Card>>,
+}
+
+impl ViewsWindow {
+    fn names(&self) -> impl Iterator<Item = Card> + '_ {
+        let tiled = self.tree.iter().flat_map(TileTree::leaves);
+        let left = (self.away.iter()).flat_map(|a| a.beside.iter().chain([&a.tile]));
+        self.cards.iter().chain(tiled).chain(left).copied()
+    }
+
+    pub fn kind(&self) -> Option<CardKind> {
+        let waits = self.empty.then_some(CardKind::View);
+        self.names().next().map(Card::kind).or(waits)
+    }
+
+    pub fn is_mixed(&self) -> bool {
+        self.names().any(|c| Some(c.kind()) != self.kind())
+    }
+}
+
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Hash)]
+pub enum CardKind {
+    View,
+    Terminal,
+}
+
+/// View 3 and terminal 3 are two things: compare and key cards, never their numbers.
+#[derive(Serialize, Deserialize, Debug, Clone, Copy, PartialEq, Eq, Hash, PartialOrd, Ord)]
+#[serde(untagged)]
+pub enum Card {
+    View(ViewId),
+    Terminal { terminal: TerminalId },
+}
+
+impl Card {
+    pub fn kind(self) -> CardKind {
+        match self {
+            Card::View(_) => CardKind::View,
+            Card::Terminal { .. } => CardKind::Terminal,
+        }
+    }
+
+    pub fn view(self) -> Option<ViewId> {
+        match self {
+            Card::View(id) => Some(id),
+            Card::Terminal { .. } => None,
+        }
+    }
 }
 
 #[derive(Serialize, Deserialize, Debug, Clone, PartialEq)]
@@ -366,3 +454,6 @@ pub enum ViewState {
     #[serde(other)]
     Unknown,
 }
+
+#[cfg(test)]
+mod tests;

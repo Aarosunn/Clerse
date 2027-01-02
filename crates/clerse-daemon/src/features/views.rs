@@ -77,7 +77,7 @@ fn drop_oldest_versions(t: &mut ViewItem) {
     t.versions.drain(..dropped);
 }
 
-fn check_place(p: ViewPlace) -> Result<(), RpcError> {
+pub(crate) fn check_place(p: ViewPlace) -> Result<(), RpcError> {
     if [p.x, p.y, p.w, p.h].iter().all(|v| v.is_finite()) && p.w > 0. && p.h > 0. {
         Ok(())
     } else {

@@ -629,3 +629,32 @@ fn what_clerse_wrote_is_not_drawn_as_your_words() {
     let d = run(&model(first.into()), &UiState::default());
     assert_eq!(win(&d, 1).title, "prompt 3");
 }
+
+#[test]
+fn a_terminal_window_is_stored_and_not_drawn() {
+    let mut m = model(chain());
+    let chat = win(&run(&m, &UiState::default()), 1).rect;
+    let home = section::Home::new((chat.w, chat.h), false);
+    let mut saved = home.layout(1, (40., 50.));
+    let mut draw = |windows: serde_json::Value| {
+        let windows = serde_json::from_value(windows);
+        assert!(windows.is_ok(), "{windows:?}");
+        saved.windows = windows.unwrap();
+        m.layout = Some(clerse_protocol::CanvasLayout {
+            sections: vec![saved.clone()],
+            ..Default::default()
+        });
+        run(&m, &UiState::default())
+    };
+    let plain = draw(serde_json::json!([]));
+    let d = draw(
+        serde_json::json!([{"id": 1, "cards": [{"terminal": 1}, {"terminal": 3}]},
+        {"id": 2, "minimised": true, "cards": [{"terminal": 4}]}]),
+    );
+    assert_eq!(d.scene, plain.scene);
+    let cards = |d: &Derived| -> Vec<usize> {
+        let windows = d.sections[0].layout.windows.iter();
+        windows.map(|w| w.cards.len()).collect()
+    };
+    assert_eq!(cards(&d), [2, 1]);
+}
