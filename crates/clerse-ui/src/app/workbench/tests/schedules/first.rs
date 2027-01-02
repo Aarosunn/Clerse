@@ -1,4 +1,5 @@
 use super::*;
+use clerse_theme::components::LaterHit;
 
 fn an_empty_canvas(cx: &mut TestAppContext) -> (Entity<Workbench>, Cx<'_>) {
     let (wb, cx) = a_chat(cx);
@@ -160,6 +161,8 @@ fn an_empty_chat_shows_when_its_message_goes_or_why_not(cx: &mut TestAppContext)
     stands_under_the_box(&wb, cx, "Goes tomorrow at 9:00 AM");
 }
 
+const NO_FOLDER: &str = "Folders can't be attached. Type @ to pick a file.";
+
 const MOVED: &str = "api is not there any more. Put it back or remove it.";
 
 fn its_folder_is_moved(wb: &Entity<Workbench>, cx: Cx) {
@@ -205,19 +208,56 @@ fn a_moved_folder_hides_no_answer_of_the_clock_and_is_told_again_after_it(cx: &m
     }
 }
 
+fn drops_a_folder(t: &mut Workbench, w: &mut Window, cx: &mut Context<Workbench>) {
+    t.attach_paths(&[std::env::temp_dir()], false, w, cx);
+}
+
 #[gpui::test]
 fn the_clock_answers_right_after_a_refused_drop(cx: &mut TestAppContext) {
     let (wb, cx) = a_new_chat(cx);
-    let folder = tempfile::tempdir().unwrap();
-    let paths = [folder.path().to_path_buf()];
-    wb.update_in(cx, |t, w, cx| t.attach_paths(&paths, false, w, cx));
-    assert!(said(&wb, cx).starts_with("Folders can't"));
+    wb.update_in(cx, drops_a_folder);
+    assert_eq!(said(&wb, cx), NO_FOLDER);
     press(cx, "later-clock");
     stands_under_the_box(&wb, cx, "Write the message first");
     cx.executor()
         .advance_clock(std::time::Duration::from_secs(6));
-    assert!(said(&wb, cx).starts_with("Folders can't"), "told whole");
-    cx.executor()
-        .advance_clock(std::time::Duration::from_secs(6));
-    assert!(!is_there(cx, "composer-status"));
+    assert!(!is_there(cx, "composer-status"), "it has been read");
+}
+
+#[gpui::test]
+fn a_drop_refused_after_the_clocks_answer_is_told_at_once(cx: &mut TestAppContext) {
+    let (wb, cx) = a_new_chat(cx);
+    typed(&wb, cx, WORDS);
+    wb.update_in(cx, |t, w, cx| {
+        drops_a_folder(t, w, cx);
+        t.later_hit(1, LaterHit::Clock, w, cx);
+        let status = t.live_ref().unwrap().model.status.clone();
+        assert_eq!(status, "Only text can wait, not a file", "it is still read");
+    });
+    stands_under_the_box(&wb, cx, NO_FOLDER);
+}
+
+#[gpui::test]
+fn a_clock_click_that_changes_the_chat_ends_no_refusal(cx: &mut TestAppContext) {
+    for read_before in [true, false] {
+        let (wb, cx) = a_chat(cx);
+        on_model(&wb, cx, |m| {
+            let other = [node(3, None, Role::User), node(4, Some(3), Role::Assistant)];
+            m.nodes.extend(other);
+        });
+        super::super::side::settle(&wb, cx);
+        wb.update_in(cx, |t, w, cx| t.type_in(1, w, cx));
+        draw(cx);
+        wb.update_in(cx, drops_a_folder);
+        if read_before {
+            assert_eq!(said(&wb, cx), NO_FOLDER);
+            wb.update_in(cx, |t, w, cx| t.later_hit(3, LaterHit::Clock, w, cx));
+            assert_eq!(said(&wb, cx), "Write the message first");
+        } else {
+            wb.update_in(cx, |t, w, cx| t.type_in(3, w, cx));
+            assert_eq!(said(&wb, cx), "");
+        }
+        wb.update_in(cx, |t, w, cx| t.later_hit(1, LaterHit::Clock, w, cx));
+        assert_eq!(said(&wb, cx), NO_FOLDER, "{read_before}");
+    }
 }
