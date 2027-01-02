@@ -2861,7 +2861,7 @@ fn terminal_bytes_are_never_named() {
         rows: 24,
     };
     let output = TerminalOutput {
-        shown: shown.clone(),
+        shown,
         answers: true,
     };
     let result = Outcome::Result(serde_json::to_value(&output).unwrap());
