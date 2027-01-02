@@ -2,6 +2,7 @@ use super::*;
 use crate::app::client::{Conn, Incoming};
 use crate::app::machines::tests::NO_NAMES;
 use crate::app::unsent::{self, Keeper};
+use crate::chat::live::Live;
 use crate::state::MachineKey;
 use crate::state::no_daemon::FarState;
 use crate::state::unsent::{Made, Unsent, What};
@@ -205,6 +206,38 @@ fn over_ssh_a_chat_is_read_and_a_message_gets_its_reply() {
     }
     let kept = fs::read_to_string(laptop.list()).unwrap();
     assert!(!kept.contains("clerse-key"), "the key is in the list");
+}
+
+fn goes_on_with(live: &mut Live, w: Window) -> Vec<Call> {
+    live.outbox.clear();
+    live.connected(w.conn);
+    while live.conn.as_ref().unwrap().unanswered().count() > 0 {
+        let said = w.heard.recv_timeout(LIMIT).expect("the daemon answers");
+        live.on_incoming(said);
+    }
+    std::mem::take(&mut live.outbox)
+}
+
+#[test]
+fn an_app_that_comes_back_over_ssh_asks_only_for_what_it_missed() {
+    let far = far("allow");
+    let laptop = Laptop::with(&["Server"]);
+    let mut finder = laptop.to("Server", &far);
+    let mut other = Window::of(laptop.to("Server", &far).find());
+    let (project, first) = other.new_chat();
+    let mut live = Live::new("/w");
+    let lists = Call::NodeList {
+        project_id: project,
+    };
+    assert!(goes_on_with(&mut live, Window::of(finder.find())).contains(&lists));
+    assert!(live.model.nodes.iter().any(|n| n.id == first));
+
+    live.on_incoming(Incoming::Closed("cut".into()));
+    let mut other = Window::of(laptop.to("Server", &far).find());
+    let missed = other.ask("branch.create", json!({"project_id": project}));
+    let asked = goes_on_with(&mut live, Window::of(finder.find()));
+    assert!(!asked.contains(&lists), "{asked:?}");
+    assert!(live.model.nodes.iter().any(|n| json!(n.id) == missed["id"]));
 }
 
 const NOT_KNOWN: &str = "This laptop does not know Server yet. Run `ssh far` once in a terminal \
