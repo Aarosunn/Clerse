@@ -5,6 +5,7 @@ use crate::data::store::Step;
 use crate::drivers::claude::truncate;
 use crate::errors::{bad_request, internal, not_found};
 use crate::features::attachments::{MAX_TEXT_BYTES, check_image_data};
+use crate::features::pictures;
 use clerse_protocol::{
     AttachmentInput, AttachmentKind, ErrorCode, Event, LeftOutView, MAX_FIGURE_VERSIONS, Node,
     NodeId, NodeStatus, ProjectId, Role, RpcError, TaskStatus, View, ViewId, ViewItem, ViewKind,
@@ -149,6 +150,7 @@ pub(crate) fn create(
     for n in node_id.iter().chain(linked_id.iter()) {
         check_node(app, project_id, *n)?;
     }
+    pictures::keep(&mut item, None)?;
     check_item(&item)?;
     if let Some(n) = item.node_id {
         check_node(app, project_id, n)?;
@@ -228,6 +230,7 @@ pub(crate) fn update(
         v.state = s;
     }
     if let Some(mut t) = patch.item {
+        pictures::keep(&mut t, Some(&v.item))?;
         check_item(&t)?;
         if (t.kind == ViewKind::Figure) != (v.item.kind == ViewKind::Figure) {
             return Err(bad_request(
@@ -274,6 +277,14 @@ pub(crate) fn list(
         seen.insert(v.id, written.get(&v.id).copied().unwrap_or(0));
     }
     Ok(views)
+}
+
+pub(crate) fn get(app: &App, id: ViewId, seen: &mut Seen) -> Result<View, RpcError> {
+    let written = app.view_changes();
+    let view = app.store.get_view(id).map_err(internal)?;
+    let view = view.ok_or_else(|| not_found(format!("no view {id}")))?;
+    seen.insert(id, written.get(&id).copied().unwrap_or(0));
+    Ok(view)
 }
 
 pub(crate) fn delete(app: &App, id: ViewId) -> Result<(), RpcError> {

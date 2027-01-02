@@ -1766,7 +1766,7 @@ mod tests {
         let project = store.add_project(PROJECT, "p").unwrap().id;
         let app = std::sync::Arc::new(App {
             transcripts_dir: root,
-            ..App::idle(store)
+            ..App::idle_for_test(store)
         });
 
         let one_thread_for_files = tokio::runtime::Builder::new_current_thread()

@@ -1,4 +1,4 @@
-use super::{DbResult, Store, enum_str};
+use super::{DbResult, Store, done_on, enum_str};
 use clerse_protocol::{AllowRule, AllowRuleId, Driver, ProjectId, ToolKind};
 use rusqlite::{OptionalExtension, params};
 use serde_json::Value;
@@ -54,15 +54,19 @@ impl Store {
     }
 
     pub(crate) fn delete_allow_rule(&self, id: AllowRuleId, at: i64) -> DbResult<bool> {
-        let n = self.db().execute(
-            "UPDATE allow_rules SET deleted_at = ?2 WHERE id = ?1 AND deleted_at IS NULL",
-            params![id, at],
-        )?;
-        Ok(n == 1)
+        self.in_one(|db| {
+            let gone =
+                "UPDATE allow_rules SET deleted_at = ?2 WHERE id = ?1 AND deleted_at IS NULL";
+            let is_gone = db.execute(gone, params![id, at])? == 1;
+            if is_gone {
+                done_on(db, &["allow_rule.delete"], &[])?;
+            }
+            Ok(is_gone)
+        })
     }
 
     pub(crate) fn restore_allow_rule(&self, id: AllowRuleId) -> DbResult<Option<bool>> {
-        let db = self.db();
+        let mut db = self.db();
         let known: Option<i64> = db
             .query_row("SELECT id FROM allow_rules WHERE id = ?1", [id], |r| {
                 r.get(0)
@@ -71,7 +75,8 @@ impl Store {
         if known.is_none() {
             return Ok(None);
         }
-        let n = db.execute(
+        let tx = db.transaction()?;
+        let n = tx.execute(
             "UPDATE allow_rules SET deleted_at = NULL
              WHERE id = ?1 AND deleted_at IS NOT NULL AND NOT EXISTS (
                  SELECT 1 FROM allow_rules l
@@ -80,6 +85,8 @@ impl Store {
                    AND l.deleted_at IS NULL)",
             [id],
         )?;
+        done_on(&tx, &["allow_rule.restore"], &[])?;
+        tx.commit()?;
         Ok(Some(n == 1))
     }
 }

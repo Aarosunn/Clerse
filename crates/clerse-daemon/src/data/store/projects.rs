@@ -1,4 +1,4 @@
-use super::{DbResult, Outcome, Refusal, Store, collections, enum_str, now_ms};
+use super::{DbResult, Outcome, Refusal, Store, collections, done_on, enum_str, now_ms};
 use clerse_protocol::{CollectionId, ItemState, Project, ProjectId, ProjectPatch, RulesGo};
 use rusqlite::{Connection, OptionalExtension, Row, params};
 use serde::de::DeserializeOwned;
@@ -64,6 +64,9 @@ impl Store {
         let mut db = self.db();
         let tx = db.transaction()?;
         let done = change(&tx, &patch, rules_go, home)?;
+        if done.is_ok() {
+            done_on(&tx, &["project.update"], &[])?;
+        }
         tx.commit()?;
         Ok(done)
     }
@@ -81,13 +84,15 @@ impl Store {
                 Err(refused) => return Ok(Err(refused)),
             }
         }
+        done_on(&tx, &["project.update_many"], &[])?;
         tx.commit()?;
         Ok(Ok(done))
     }
 
     pub(crate) fn restore_project(&self, id: ProjectId) -> DbResult<Option<(Project, bool)>> {
-        let db = self.db();
-        let changed = db.execute(
+        let mut db = self.db();
+        let tx = db.transaction()?;
+        let changed = tx.execute(
             "UPDATE projects SET state = ?2, restored_at = ?3 WHERE id = ?1 AND state = ?4",
             params![
                 id,
@@ -96,7 +101,11 @@ impl Store {
                 enum_str(&ItemState::Archived)
             ],
         )? > 0;
-        let p = project_on(&db, id).optional()?;
+        let p = project_on(&tx, id).optional()?;
+        if p.is_some() {
+            done_on(&tx, &["project.add"], &[id])?;
+        }
+        tx.commit()?;
         Ok(p.map(|p| (p, changed)))
     }
 }

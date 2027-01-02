@@ -1,18 +1,21 @@
 use super::door;
 use crate::control::permissions;
-use crate::data::store::{CANVAS_LAYOUT, MAX_SECTIONS, now_ms};
+use crate::data::store::{CANVAS_LAYOUT, MAX_SECTIONS, now_ms, still_at};
 use crate::errors::{bad_request, internal, not_found};
 use crate::execution::pool::Pool;
 use crate::execution::start;
 use crate::execution::start::{MAX_AGENTS_IN_ALL, MAX_AGENTS_IN_CHAT, MAX_TURNS};
+use crate::features::attachments::from_uploads;
 use crate::features::canvas::Middle;
 use crate::features::chat::BranchAt;
 use crate::features::folder::{self, Folder};
 use crate::features::repos::Look;
+use crate::features::uploads::{Connected, Owner};
 use crate::features::{
     accounts, actions, agents, canvas_chats, chat, clear, collections, commands, context, copies,
-    describe, files, inbox, links, mode, projects, remote, reports, repos, saved_prompts,
-    schedules, session_files, session_line, session_open, shells, usage, wipe,
+    describe, far, files, inbox, links, mode, pictures, projects, remote, reports, repos,
+    saved_prompts, schedules, session_files, session_line, session_open, shells, terminals, usage,
+    wipe,
 };
 use crate::in_time::in_place;
 use crate::{App, EVENTS_KEPT, NO_PROJECT, execution, lock};
@@ -20,7 +23,7 @@ use clerse_protocol::Can;
 use clerse_protocol::{
     AwayTile, Call, CanvasLayout, ChatRepos, DaemonVersion, ErrorCode, Event, EventMsg, Node,
     NodeId, Outcome, PROTOCOL, ProjectId, Request, Response, RpcError, SectionLayout, SectionTile,
-    ShellId, TileTree, encode, is_like_a_terminals, terminal_method,
+    ShellId, TileTree, View, encode, is_like_a_terminals, terminal_method,
 };
 use jiff::Timestamp;
 use jiff::tz::{Offset, TimeZone};
@@ -35,6 +38,10 @@ use tokio::io::{AsyncBufReadExt, AsyncWriteExt, BufReader};
 use tokio::net::unix::{OwnedReadHalf, OwnedWriteHalf};
 use tokio::net::{UnixListener, UnixStream};
 use tokio::sync::{broadcast, mpsc, oneshot};
+
+mod once;
+pub(crate) use once::AtWork;
+use once::{Ask, Claim, carry_out, take_up, taken_up};
 
 pub(crate) async fn claim(path: &Path) -> io::Result<File> {
     if let Some(dir) = path.parent() {
@@ -121,7 +128,13 @@ async fn serve_open(
     let mut buf = Vec::new();
     let mut rx = Some(app.events.subscribe());
     let (late_tx, mut late_rx) = mpsc::unbounded_channel::<Late>();
-    let mut calls = Calls::new(app.clone(), late_tx);
+    let sub = Sub::opened(&app, first);
+    let _connected = Connected {
+        app: app.clone(),
+        owner: sub.owner.clone(),
+    };
+    let is_lean = sub.is_lean;
+    let mut calls = Calls::new(app.clone(), late_tx, sub);
     calls.take(first);
     let mut end = None;
     loop {
@@ -134,7 +147,7 @@ async fn serve_open(
                 Err(_) => break,
             },
             ev = next_event(&mut rx, project), if idle => match ev {
-                Next::Event(ev) => encode(&*ev),
+                Next::Event(ev) => event_line(&ev, is_lean),
                 Next::Missed(n) => {
                     say_missed(n);
                     break;
@@ -258,8 +271,55 @@ struct Sub {
     canvases_seen: HashMap<ProjectId, u64>,
     views_seen: crate::features::views::Seen,
     looks: canvas_chats::Looks,
+    terminals: Option<Arc<terminals::Window>>,
+    owner: Owner,
+    is_lean: bool,
     stop: bool,
     started: Vec<Started>,
+}
+
+impl Sub {
+    fn opened(app: &App, first: &str) -> Self {
+        let (client, is_lean) = match serde_json::from_str::<Request>(first).map(|r| r.call) {
+            Ok(Call::DaemonVersion { client, lean, .. }) => (client, lean),
+            _ => (None, false),
+        };
+        Self {
+            owner: app.uploads.owner(client),
+            is_lean,
+            ..Self::default()
+        }
+    }
+
+    fn another(&mut self, app: &App) -> Self {
+        Self {
+            terminals: Some(its_window(app, self)),
+            owner: self.owner.clone(),
+            is_lean: self.is_lean,
+            ..Self::default()
+        }
+    }
+
+    fn shown(&self, view: View) -> View {
+        match self.is_lean {
+            true => pictures::left_out(view),
+            false => view,
+        }
+    }
+}
+
+fn event_line(event: &EventMsg, is_lean: bool) -> String {
+    match &event.event {
+        Event::ViewUpdated { view } if is_lean && view.item.data.is_some() => {
+            let view = pictures::left_out(view.clone());
+            encode(&EventMsg {
+                from_agent: event.from_agent,
+                n: event.n,
+                event: Event::ViewUpdated { view },
+            })
+        }
+        _ => encode(event),
+    }
 }
 
 enum Started {
@@ -268,12 +328,12 @@ enum Started {
     Inbox(NodeId),
 }
 
-type Stopped = Arc<OnceLock<Result<(), RpcError>>>;
+type Stopped = Arc<OnceLock<(Claim, Result<(), RpcError>)>>;
 
 enum Job {
-    Call(Box<Request>),
+    Call(Box<Ask>),
     StopStarted {
-        id: u64,
+        ask: Arc<Ask>,
         node_id: Option<NodeId>,
         stopped: Stopped,
     },
@@ -282,8 +342,8 @@ enum Job {
 }
 
 enum Ahead {
-    Call(Box<Request>),
-    Stop(Option<NodeId>, Stopped),
+    Call(Box<Ask>),
+    Stop(Arc<Ask>, Option<NodeId>, Stopped),
 }
 
 struct Waiting {
@@ -293,7 +353,7 @@ struct Waiting {
 
 fn is_harmless(job: &Job) -> bool {
     match job {
-        Job::Call(request) => changes_no_answer(&request.call),
+        Job::Call(ask) => changes_no_answer(&ask.request.call),
         Job::StopStarted { .. } => false,
         Job::Late(_) | Job::Refuse(_) => true,
     }
@@ -432,7 +492,7 @@ fn changes_no_answer(call: &Call) -> bool {
     }
 }
 
-const CAN: &[Can] = &[];
+const CAN: &[Can] = &[Can::Once, Can::Files];
 
 fn can_do(request: &Request) -> bool {
     request.needs().iter().all(|need| CAN.contains(need))
@@ -459,12 +519,12 @@ struct Calls {
 const MAX_WAITING: usize = 1024;
 
 impl Calls {
-    fn new(app: Arc<App>, late: mpsc::UnboundedSender<Late>) -> Self {
+    fn new(app: Arc<App>, late: mpsc::UnboundedSender<Late>, sub: Sub) -> Self {
         Self {
             app,
             late,
             line: VecDeque::new(),
-            sub: Some(Sub::default()),
+            sub: Some(sub),
             doing: None,
             is_harmless: true,
             ahead: VecDeque::new(),
@@ -497,7 +557,7 @@ impl Calls {
                 again: false,
                 outcome: Outcome::Error(cannot_yet()),
             }),
-            Ok(request) => match self.go_ahead(Box::new(request)) {
+            Ok(request) => match self.go_ahead(Box::new(Ask::new(request, line))) {
                 Some(job) => job,
                 None => return,
             },
@@ -506,28 +566,29 @@ impl Calls {
         self.line.push_back(Waiting { job, size });
     }
 
-    fn go_ahead(&mut self, request: Box<Request>) -> Option<Job> {
-        match &request.call {
+    fn go_ahead(&mut self, ask: Box<Ask>) -> Option<Job> {
+        match &ask.request.call {
             Call::TurnCancel { node_id } if !self.can_go_ahead() => {
                 let (node_id, stopped) = (*node_id, Stopped::default());
-                self.ahead.push_back(Ahead::Stop(node_id, stopped.clone()));
+                let ask = Arc::new(*ask);
+                (self.ahead).push_back(Ahead::Stop(ask.clone(), node_id, stopped.clone()));
                 self.begin_ahead();
                 Some(Job::StopStarted {
-                    id: request.id,
+                    ask,
                     node_id,
                     stopped,
                 })
             }
-            Call::PermissionRespond { .. } if !self.can_go_ahead() => Some(Job::Call(request)),
+            Call::PermissionRespond { .. } if !self.can_go_ahead() => Some(Job::Call(ask)),
             Call::TurnCancel { .. }
             | Call::AsideCancel { .. }
             | Call::ShellStop { .. }
             | Call::PermissionRespond { .. } => {
-                self.ahead.push_back(Ahead::Call(request));
+                self.ahead.push_back(Ahead::Call(ask));
                 self.begin_ahead();
                 None
             }
-            _ => Some(Job::Call(request)),
+            _ => Some(Job::Call(ask)),
         }
     }
 
@@ -543,10 +604,18 @@ impl Calls {
             return;
         };
         let (app, late) = (self.app.clone(), self.late.clone());
-        self.doing_ahead = Some(begin(&self.app, async {}, move || match next {
-            Ahead::Call(request) => answer(&app, *request, &mut Sub::default(), &late),
-            Ahead::Stop(node_id, stopped) => {
-                let _ = stopped.set(stop(&app, node_id));
+        self.doing_ahead = Some(begin(&self.app, async {}, move |()| match next {
+            Ahead::Call(ask) => {
+                let claim = take_up(&app, &ask);
+                carry_out(&app, *ask, claim, &mut Sub::default(), &late)
+            }
+            Ahead::Stop(ask, node_id, stopped) => {
+                let claim = take_up(&app, &ask);
+                let done = match claim {
+                    Claim::AsEver | Claim::Mine(_) => stop(&app, node_id),
+                    Claim::AtWork(_) | Claim::Said(_) => Ok(()),
+                };
+                let _ = stopped.set((claim, done));
                 None
             }
         }));
@@ -567,7 +636,7 @@ impl Calls {
         }
         let (app, late) = (self.app.clone(), self.late.clone());
         let clears = match &job {
-            Job::Call(request) => match request.call {
+            Job::Call(ask) => match ask.request.call {
                 Call::ChatClear { node_id } => Some(node_id),
                 _ => None,
             },
@@ -575,28 +644,46 @@ impl Calls {
         };
         let app_c = self.app.clone();
         let before = async move {
-            if let Some(node_id) = clears {
+            let claim = match &job {
+                Job::Call(ask) => taken_up(&app_c, ask).await,
+                _ => Claim::AsEver,
+            };
+            if let (Some(node_id), Claim::AsEver | Claim::Mine(_)) = (clears, &claim) {
                 clear::switch_remote_off(&app_c, node_id).await;
             }
+            (job, claim)
         };
-        self.doing = Some(begin(&self.app, before, move || {
+        self.doing = Some(begin(&self.app, before, move |(job, claim)| {
             let out = match job {
-                Job::Call(request) => answer(&app, *request, &mut sub, &late),
+                Job::Call(ask) => carry_out(&app, *ask, claim, &mut sub, &late),
                 Job::StopStarted {
-                    id,
+                    ask,
                     node_id,
                     stopped,
                 } => {
-                    let at_once = stopped.get().expect("it went ahead").clone();
+                    let stopped = Arc::into_inner(stopped).and_then(OnceLock::into_inner);
+                    let (claim, at_once) = stopped.expect("it went ahead");
+                    let ask = Arc::into_inner(ask).expect("it went ahead");
+                    let working = match claim {
+                        Claim::Mine(working) => Some(working),
+                        Claim::AsEver => None,
+                        claim => {
+                            return (sub, carry_out(&app, ask, claim, &mut Sub::default(), &late));
+                        }
+                    };
                     let since = stop_started(&app, node_id, &sub.started);
                     let outcome = outcome(at_once.and(since).map(|()| Value::Null));
-                    Some(encode(&Response {
-                        id,
+                    let said = Response {
+                        id: ask.request.id,
                         again: false,
                         outcome,
+                    };
+                    Some(encode(&match working {
+                        Some(working) => working.over(said),
+                        None => said,
                     }))
                 }
-                Job::Late(late) => late(),
+                Job::Late(late) => late().map(|said| encode(&said)),
                 Job::Refuse(no) => Some(encode(&no)),
             };
             (sub, out)
@@ -627,15 +714,15 @@ impl Calls {
     }
 }
 
-fn begin<T: Send + 'static>(
+fn begin<B: Send + 'static, T: Send + 'static>(
     app: &App,
-    before: impl Future<Output = ()> + Send + 'static,
-    work: impl FnOnce() -> T + Send + 'static,
+    before: impl Future<Output = B> + Send + 'static,
+    work: impl FnOnce(B) -> T + Send + 'static,
 ) -> oneshot::Receiver<T> {
     let (done, result) = oneshot::channel();
     app.spawn(async move {
-        before.await;
-        let _ = done.send(in_place(work));
+        let before = before.await;
+        let _ = done.send(in_place(|| work(before)));
     });
     result
 }
@@ -688,7 +775,7 @@ async fn missed(rx: Option<&Events>) -> u64 {
     }
 }
 
-type Late = Box<dyn FnOnce() -> Option<String> + Send>;
+type Late = Box<dyn FnOnce() -> Option<Response> + Send>;
 
 fn spawn_async_response<F>(app: &Arc<App>, id: u64, resp_tx: &mpsc::UnboundedSender<Late>, fut: F)
 where
@@ -706,6 +793,7 @@ fn spawn_late<T: Send + 'static>(
 ) {
     let mut answer = Answer::to(id, resp_tx);
     let app_c = app.clone();
+    let fut = still_at(fut);
     app.spawn(async move {
         let res = fut.await;
         answer.send(move || res.and_then(|v| now(&app_c, v)));
@@ -755,13 +843,23 @@ fn outcome(r: Result<Value, RpcError>) -> Outcome {
 
 struct Answer {
     id: u64,
+    again: bool,
     tx: Option<mpsc::UnboundedSender<Late>>,
 }
 
 impl Answer {
     fn to(id: u64, tx: &mpsc::UnboundedSender<Late>) -> Self {
         let tx = Some(tx.clone());
-        Self { id, tx }
+        Self {
+            id,
+            again: false,
+            tx,
+        }
+    }
+
+    fn again(mut self, again: bool) -> Self {
+        self.again = again;
+        self
     }
 
     fn send(&mut self, res: impl FnOnce() -> Result<Value, RpcError> + Send + 'static) {
@@ -773,14 +871,11 @@ impl Answer {
         res: impl FnOnce(&dyn Fn() -> Answer) -> Option<Result<Value, RpcError>> + Send + 'static,
     ) {
         let Some(tx) = self.tx.take() else { return };
-        let (id, later) = (self.id, tx.clone());
+        let (id, again, later) = (self.id, self.again, tx.clone());
         let _ = tx.send(Box::new(move || {
-            let outcome = outcome(res(&|| Answer::to(id, &later))?);
-            Some(encode(&Response {
-                id,
-                again: false,
-                outcome,
-            }))
+            let next = || Answer::to(id, &later).again(again);
+            let outcome = outcome(res(&next)?);
+            Some(Response { id, again, outcome })
         }));
     }
 }
@@ -819,17 +914,28 @@ fn answer(
     sub: &mut Sub,
     late: &mpsc::UnboundedSender<Late>,
 ) -> Option<String> {
-    let Request { id, call, .. } = request;
-    let app_c = app.clone();
-    let resp = match call {
-        Call::NodeList { project_id } => match node_list(app, id, project_id) {
-            Ok(line) => return Some(line),
-            Err(e) => Some(Response {
+    if let Call::NodeList { project_id } = request.call {
+        let id = request.id;
+        return Some(node_list(app, id, project_id).unwrap_or_else(|e| {
+            encode(&Response {
                 id,
                 again: false,
                 outcome: Outcome::Error(e),
-            }),
-        },
+            })
+        }));
+    }
+    respond(app, request, sub, late).map(|said| encode(&said))
+}
+
+fn respond(
+    app: &Arc<App>,
+    request: Request,
+    sub: &mut Sub,
+    late: &mpsc::UnboundedSender<Late>,
+) -> Option<Response> {
+    let Request { id, call, .. } = request;
+    let app_c = app.clone();
+    match call {
         Call::ChatDescribe { node_id } => {
             spawn_async_response(app, id, late, async move {
                 describe::describe(&app_c, node_id).await.and_then(to_value)
@@ -849,6 +955,27 @@ fn answer(
             });
             None
         }
+        call @ (Call::PictureRead { .. }
+        | Call::DirList { .. }
+        | Call::FileRead { .. }
+        | Call::FileSave { .. }
+        | Call::UploadBegin { .. }
+        | Call::UploadPiece { .. }
+        | Call::UploadDrop { .. }) => match app.far.place() {
+            Ok(place) => {
+                let done = far::carry_out(app_c, sub.owner.clone(), call);
+                spawn_async_response(app, id, late, async move {
+                    let _place = place;
+                    done.await
+                });
+                None
+            }
+            Err(e) => Some(Response {
+                id,
+                again: false,
+                outcome: Outcome::Error(e),
+            }),
+        },
         Call::CopyList { project_id } => {
             spawn_async_response(app, id, late, async move {
                 copies::list(&app_c, project_id).await.and_then(to_value)
@@ -963,13 +1090,116 @@ fn answer(
             let restore = async move { chat::restore_branch(&app_c, node_id).await };
             answer_or_spawn(app, id, late, restore, to_value)
         }
+        Call::TerminalList { project_id } => {
+            let window = its_window(app, sub);
+            spawn_async_response(app, id, late, async move {
+                (terminals::list(&app_c, &window, project_id).await).and_then(to_value)
+            });
+            None
+        }
+        Call::TerminalOpen {
+            project_id,
+            node_id,
+            cols,
+            rows,
+        } => {
+            let (window, size) = (its_window(app, sub), terminals::Size { cols, rows });
+            spawn_async_response(app, id, late, async move {
+                let opened = terminals::open(&app_c, &window, project_id, node_id, size);
+                opened.await.and_then(to_value)
+            });
+            None
+        }
+        Call::TerminalStart {
+            terminal_id,
+            cols,
+            rows,
+        } => {
+            let (window, size) = (its_window(app, sub), terminals::Size { cols, rows });
+            spawn_async_response(app, id, late, async move {
+                (terminals::start(&app_c, &window, terminal_id, size).await).and_then(to_value)
+            });
+            None
+        }
+        Call::TerminalRename { terminal_id, name } => {
+            let window = its_window(app, sub);
+            spawn_async_response(app, id, late, async move {
+                (terminals::rename(&app_c, &window, terminal_id, &name).await).and_then(to_value)
+            });
+            None
+        }
+        Call::TerminalClose {
+            terminal_id,
+            anyway,
+        } => {
+            let window = its_window(app, sub);
+            spawn_async_response(app, id, late, async move {
+                (terminals::close(&app_c, &window, terminal_id, anyway).await).and_then(to_value)
+            });
+            None
+        }
+        Call::TerminalRead {
+            shell,
+            from,
+            wait,
+            most,
+            skip,
+        } => {
+            let wanted = terminals::Wanted {
+                shell,
+                from,
+                wait,
+                most,
+                skip,
+            };
+            let asked = terminals::read(app, &its_window(app, sub), wanted);
+            when_done(app, id, late, asked)
+        }
+        Call::TerminalWrite {
+            shell,
+            data,
+            answer,
+        } => {
+            let asked = terminals::write(app, &its_window(app, sub), shell, data, answer);
+            when_done(app, id, late, asked)
+        }
+        Call::TerminalResize { shell, cols, rows } => {
+            let size = terminals::Size { cols, rows };
+            let asked = terminals::resize(app, &its_window(app, sub), shell, size);
+            when_done(app, id, late, asked)
+        }
         call => Some(Response {
             id,
             again: false,
             outcome: outcome(dispatch(app, id, call, sub)),
         }),
-    };
-    resp.map(|r| encode(&r))
+    }
+}
+
+fn its_window(app: &App, sub: &mut Sub) -> Arc<terminals::Window> {
+    let window = sub
+        .terminals
+        .get_or_insert_with(|| terminals::Window::new(app));
+    window.clone()
+}
+
+fn when_done<T: serde::Serialize + Send + 'static>(
+    app: &Arc<App>,
+    id: u64,
+    late: &mpsc::UnboundedSender<Late>,
+    asked: Result<impl Future<Output = Result<T, RpcError>> + Send + 'static, RpcError>,
+) -> Option<Response> {
+    match asked {
+        Ok(done) => {
+            spawn_async_response(app, id, late, async move { done.await.and_then(to_value) });
+            None
+        }
+        Err(e) => Some(Response {
+            id,
+            again: false,
+            outcome: Outcome::Error(e),
+        }),
+    }
 }
 
 fn repos_changed(
@@ -1447,10 +1677,12 @@ fn dispatch(app: &Arc<App>, id: u64, call: Call, sub: &mut Sub) -> Result<Value,
             node_id,
             prompt,
             options,
-            attachments,
+            mut attachments,
             goes_on,
         } => {
+            let used = from_uploads(&app.uploads, &sub.owner, &mut attachments)?;
             let turn = start::start_turn(app, node_id, prompt, options, attachments, id, goes_on)?;
+            app.uploads.remove(&sub.owner, used);
             sub.started.push(Started::Reply(turn.assistant_node.id));
             to_value(turn)
         }
@@ -1484,11 +1716,9 @@ fn dispatch(app: &Arc<App>, id: u64, call: Call, sub: &mut Sub) -> Result<Value,
         }
         Call::ViewList { project_id } => {
             project_exists(project_id)?;
-            to_value(crate::features::views::list(
-                app,
-                project_id,
-                &mut sub.views_seen,
-            )?)
+            let views = crate::features::views::list(app, project_id, &mut sub.views_seen)?;
+            let views = views.into_iter().map(|view| sub.shown(view));
+            to_value(views.collect::<Vec<_>>())
         }
         Call::ViewCreate {
             project_id,
@@ -1496,15 +1726,18 @@ fn dispatch(app: &Arc<App>, id: u64, call: Call, sub: &mut Sub) -> Result<Value,
             linked_id,
             state,
             item,
-        } => to_value(crate::features::views::create(
-            app,
-            project_id,
-            node_id,
-            linked_id,
-            state,
-            item,
-            &mut sub.views_seen,
-        )?),
+        } => {
+            let view = crate::features::views::create(
+                app,
+                project_id,
+                node_id,
+                linked_id,
+                state,
+                item,
+                &mut sub.views_seen,
+            )?;
+            to_value(sub.shown(view))
+        }
         Call::ViewUpdate {
             view_id,
             state,
@@ -1514,28 +1747,26 @@ fn dispatch(app: &Arc<App>, id: u64, call: Call, sub: &mut Sub) -> Result<Value,
             place,
             tile,
             seen: _,
-        } => to_value(crate::features::views::update(
-            app,
-            view_id,
-            crate::features::views::Patch {
+        } => {
+            let patch = crate::features::views::Patch {
                 state,
                 item,
                 linked_id,
                 unlink,
                 place,
                 tile,
-            },
-            &mut sub.views_seen,
-        )?),
+            };
+            let view = crate::features::views::update(app, view_id, patch, &mut sub.views_seen)?;
+            to_value(sub.shown(view))
+        }
         Call::ViewDelete { view_id } => {
             crate::features::views::delete(app, view_id)?;
             Ok(Value::Null)
         }
-        Call::ViewRestore { view_id } => to_value(crate::features::views::restore(
-            app,
-            view_id,
-            &mut sub.views_seen,
-        )?),
+        Call::ViewRestore { view_id } => {
+            let view = crate::features::views::restore(app, view_id, &mut sub.views_seen)?;
+            to_value(sub.shown(view))
+        }
         Call::AttachmentGet { id } => match store.get_attachment(id).map_err(internal)? {
             Some(a) => to_value(a),
             None => Err(not_found(format!("no attachment {id}"))),
@@ -1568,20 +1799,25 @@ fn dispatch(app: &Arc<App>, id: u64, call: Call, sub: &mut Sub) -> Result<Value,
         Call::InboxSave {
             node_id,
             text,
-            attachments,
-        } => to_value(saved_prompts::save(app, node_id, &text, attachments)?),
+            mut attachments,
+        } => {
+            let used = from_uploads(&app.uploads, &sub.owner, &mut attachments)?;
+            let saved = saved_prompts::save(app, node_id, &text, attachments)?;
+            app.uploads.remove(&sub.owner, used);
+            to_value(saved)
+        }
         Call::InboxUpdate {
             saved_prompt_id,
             version,
             text,
-            attachments,
-        } => to_value(saved_prompts::update(
-            app,
-            saved_prompt_id,
-            version,
-            text,
-            attachments,
-        )?),
+            mut attachments,
+        } => {
+            let files = attachments.as_deref_mut().unwrap_or_default();
+            let used = from_uploads(&app.uploads, &sub.owner, files)?;
+            let saved = saved_prompts::update(app, saved_prompt_id, version, text, attachments)?;
+            app.uploads.remove(&sub.owner, used);
+            to_value(saved)
+        }
         Call::InboxMove {
             saved_prompt_id,
             to,
@@ -1607,9 +1843,11 @@ fn dispatch(app: &Arc<App>, id: u64, call: Call, sub: &mut Sub) -> Result<Value,
             node_id,
             text,
             options,
-            attachments,
+            mut attachments,
         } => {
+            let used = from_uploads(&app.uploads, &sub.owner, &mut attachments)?;
             let posted = inbox::post(app, node_id, &text, &options, attachments)?;
+            app.uploads.remove(&sub.owner, used);
             sub.started.push(Started::Inbox(posted.node_id));
             to_value(posted)
         }
@@ -1740,6 +1978,11 @@ fn dispatch(app: &Arc<App>, id: u64, call: Call, sub: &mut Sub) -> Result<Value,
                 return Err(bad_request(
                     "old_words_gone cannot be set: Clerse sets it once the old words are gone",
                 ));
+            }
+            if crate::data::store::is_of_the_requests(&key) {
+                return Err(bad_request(format!(
+                    "{key} cannot be set: Clerse keeps it itself"
+                )));
             }
             if scope == "global" && key == "model" {
                 match &value {
@@ -1872,9 +2115,9 @@ fn dispatch(app: &Arc<App>, id: u64, call: Call, sub: &mut Sub) -> Result<Value,
             pid: std::process::id(),
             can: CAN.to_vec(),
             machine: None,
-            at: None,
+            at: Some(app.stands_at()),
             now: None,
-            lean: false,
+            lean: sub.is_lean,
         }),
         Call::DaemonStop { force } => {
             app.accept_stop(force)?;
@@ -1904,7 +2147,10 @@ fn dispatch(app: &Arc<App>, id: u64, call: Call, sub: &mut Sub) -> Result<Value,
             sub.started.push(Started::Telling(shell_id));
             to_value(shell)
         }
-        Call::EventsResume { .. }
+        Call::EventsResume { .. } => Err(cannot_yet()),
+        Call::NodeList { .. }
+        | Call::ChatDescribe { .. }
+        | Call::ProjectFiles { .. }
         | Call::PictureRead { .. }
         | Call::DirList { .. }
         | Call::FileRead { .. }
@@ -1912,17 +2158,6 @@ fn dispatch(app: &Arc<App>, id: u64, call: Call, sub: &mut Sub) -> Result<Value,
         | Call::UploadBegin { .. }
         | Call::UploadPiece { .. }
         | Call::UploadDrop { .. }
-        | Call::TerminalList { .. }
-        | Call::TerminalOpen { .. }
-        | Call::TerminalStart { .. }
-        | Call::TerminalRename { .. }
-        | Call::TerminalClose { .. }
-        | Call::TerminalRead { .. }
-        | Call::TerminalWrite { .. }
-        | Call::TerminalResize { .. } => Err(cannot_yet()),
-        Call::NodeList { .. }
-        | Call::ChatDescribe { .. }
-        | Call::ProjectFiles { .. }
         | Call::CopyList { .. }
         | Call::CopyDiff { .. }
         | Call::CopyMerge { .. }
@@ -1937,7 +2172,15 @@ fn dispatch(app: &Arc<App>, id: u64, call: Call, sub: &mut Sub) -> Result<Value,
         | Call::ShellStop { .. }
         | Call::NodeDelete { .. }
         | Call::NodeRestore { .. }
-        | Call::TurnRestore { .. } => {
+        | Call::TurnRestore { .. }
+        | Call::TerminalList { .. }
+        | Call::TerminalOpen { .. }
+        | Call::TerminalStart { .. }
+        | Call::TerminalRename { .. }
+        | Call::TerminalClose { .. }
+        | Call::TerminalRead { .. }
+        | Call::TerminalWrite { .. }
+        | Call::TerminalResize { .. } => {
             unreachable!("handled in answer")
         }
     }
