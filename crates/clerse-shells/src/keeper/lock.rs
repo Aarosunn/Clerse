@@ -8,15 +8,21 @@ use std::os::unix::ffi::OsStrExt;
 use std::os::unix::fs::{MetadataExt, OpenOptionsExt};
 use std::os::unix::net::{UnixListener, UnixStream};
 use std::path::{Path, PathBuf};
-use std::thread::sleep;
+use std::sync::mpsc::{Sender, channel};
+use std::thread::Builder;
 use std::time::{Duration, Instant};
 
 pub(super) const SOCKET: &str = "shells.sock";
 const LOCK: &str = "shells.lock";
-const FIRST_ONE_WAIT: Duration = Duration::from_secs(10);
-const AGAIN: Duration = Duration::from_millis(20);
+const START_LOCK: &str = "shells.start.lock";
+pub(super) const FIRST_ONE_WAIT: Duration = Duration::from_secs(10);
 const LONGEST_SOCKET_PATH: usize = 107;
 const ONLY_THE_USER: Mode = Mode::from_raw_mode(0o177);
+
+enum Heard {
+    Locked(io::Result<File>),
+    Answer,
+}
 
 pub(super) fn socket(folder: &Path) -> io::Result<PathBuf> {
     let socket = folder.join(SOCKET);
@@ -29,32 +35,72 @@ pub(super) fn socket(folder: &Path) -> io::Result<PathBuf> {
     Ok(socket)
 }
 
-pub(super) fn take(folder: &Path, socket: &Path) -> io::Result<Option<File>> {
+pub(super) fn one_start_at_a_time(folder: &Path, until: Instant) -> io::Result<File> {
+    let path = folder.join(START_LOCK);
+    let lock = open(&path)?;
+    if is_free(&lock, &path)? {
+        return Ok(lock);
+    }
+    let (tells, heard) = channel();
+    once_locked(lock, tells)?;
+    match heard.recv_timeout(until.saturating_duration_since(Instant::now())) {
+        Ok(Heard::Locked(lock)) => lock.map_err(|e| cannot_use(&path, &e)),
+        Ok(Heard::Answer) | Err(_) => Err(gives_up("Another start holds", &path, "does not end")),
+    }
+}
+
+pub(super) fn take(folder: &Path, socket: &Path, until: Instant) -> io::Result<Option<File>> {
     let path = folder.join(LOCK);
-    let lock = File::options()
+    let lock = open(&path)?;
+    if is_free(&lock, &path)? {
+        return Ok(Some(lock));
+    }
+    let (tells, heard) = channel();
+    once_locked(lock, tells.clone())?;
+    once_answered(socket.to_owned(), tells)?;
+    match heard.recv_timeout(until.saturating_duration_since(Instant::now())) {
+        Ok(Heard::Locked(lock)) => lock.map(Some).map_err(|e| cannot_use(&path, &e)),
+        Ok(Heard::Answer) => Ok(None),
+        Err(_) => Err(gives_up("Another process holds", &path, "does not answer")),
+    }
+}
+
+fn open(path: &Path) -> io::Result<File> {
+    File::options()
         .create(true)
         .append(true)
         .mode(0o600)
-        .open(&path)
-        .map_err(|e| cannot_use(&path, &e))?;
-    let until = Instant::now() + FIRST_ONE_WAIT;
-    loop {
-        match lock.try_lock() {
-            Ok(()) => return Ok(Some(lock)),
-            Err(TryLockError::WouldBlock) => {}
-            Err(TryLockError::Error(e)) => return Err(cannot_use(&path, &e)),
-        }
-        if answers(socket, until) {
-            return Ok(None);
-        }
-        if Instant::now() >= until {
-            return Err(io::Error::other(format!(
-                "Another process holds {} and does not answer.",
-                path.display()
-            )));
-        }
-        sleep(AGAIN);
+        .open(path)
+        .map_err(|e| cannot_use(path, &e))
+}
+
+fn is_free(lock: &File, path: &Path) -> io::Result<bool> {
+    match lock.try_lock() {
+        Ok(()) => Ok(true),
+        Err(TryLockError::WouldBlock) => Ok(false),
+        Err(TryLockError::Error(e)) => Err(cannot_use(path, &e)),
     }
+}
+
+fn once_locked(lock: File, tells: Sender<Heard>) -> io::Result<()> {
+    Builder::new().spawn(move || {
+        let lock = lock.lock().map(|()| lock);
+        let _nobody_waits_any_more = tells.send(Heard::Locked(lock));
+    })?;
+    Ok(())
+}
+
+fn once_answered(socket: PathBuf, tells: Sender<Heard>) -> io::Result<()> {
+    Builder::new().spawn(move || {
+        if answers(&socket) {
+            let _nobody_waits_any_more = tells.send(Heard::Answer);
+        }
+    })?;
+    Ok(())
+}
+
+fn gives_up(who: &str, path: &Path, what: &str) -> io::Error {
+    io::Error::other(format!("{who} {} and {what}.", path.display()))
 }
 
 pub(super) fn is_taken_with(lock: &File, folder: &Path) -> io::Result<bool> {
@@ -63,15 +109,13 @@ pub(super) fn is_taken_with(lock: &File, folder: &Path) -> io::Result<bool> {
     Ok(is_the_same && lock.try_lock().is_ok())
 }
 
-fn answers(socket: &Path, until: Instant) -> bool {
+fn answers(socket: &Path) -> bool {
     let hello = Request {
         id: 1,
         call: Call::Hello {},
     };
     let asks = || {
         let mut other = UnixStream::connect(socket)?;
-        let left = until.saturating_duration_since(Instant::now());
-        other.set_read_timeout(Some(left.max(AGAIN)))?;
         other.write_all(encode(&hello).as_bytes())?;
         other.read(&mut [0])
     };

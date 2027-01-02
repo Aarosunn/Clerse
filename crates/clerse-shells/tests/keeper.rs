@@ -926,7 +926,7 @@ fn a_secret_is_in_no_file() {
     daemon.closes(&reader.shell, true).unwrap();
     let files = std::fs::read_dir(data.folder.path()).unwrap();
     let files: Vec<_> = files.map(|entry| entry.unwrap().path()).collect();
-    assert_eq!(files.len(), 3);
+    assert_eq!(files.len(), 4);
     for file in files.iter().filter(|file| **file != data.socket()) {
         let text = std::fs::read(file).unwrap();
         assert!(!String::from_utf8_lossy(&text).contains(SECRET), "{file:?}");

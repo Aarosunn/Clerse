@@ -390,7 +390,7 @@ After a daemon crash mid-turn, `streaming` nodes become `error` (`daemon_restart
 
 ## Between daemon and keeper
 
-**Not for clients.** The keeper, `clerse-shells`, holds the shells of the user's terminals (`TERMINAL.md`, ADR 0050) and lets in only the daemon. Not built yet. Envelopes and error codes are those above; the types are in `keeper.rs`. Unknown fields and events are skipped, an unknown call gets an error and the connection stays.
+**Not for clients.** The keeper, `clerse-shells`, holds the shells of the user's terminals (`TERMINAL.md`, ADR 0050) and lets in only the daemon. It is built; the daemon does not start it yet. Envelopes and error codes are those above; the types are in `keeper.rs`. Unknown fields and events are skipped, an unknown call gets an error and the connection stays.
 
 | Method | Params | Result and rules |
 |---|---|---|

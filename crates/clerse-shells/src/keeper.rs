@@ -6,17 +6,21 @@ mod lock;
 mod shells;
 
 use door::Door;
+use rustix::io::retry_on_intr;
+use rustix::net::{SocketFlags, accept_with};
 use rustix::process::{DumpableBehavior, Pid, getppid, set_dumpable_behavior};
 use shells::{Shells, Times};
 use std::ffi::OsString;
 use std::io;
+use std::os::fd::OwnedFd;
 use std::path::PathBuf;
 use std::process::ExitCode;
 use std::sync::{Arc, Mutex, MutexGuard, PoisonError};
-use std::time::Duration;
-use tokio::net::UnixListener;
+use std::time::{Duration, Instant};
+use tokio::io::unix::AsyncFd;
+use tokio::net::UnixStream;
 use tokio::runtime::Builder;
-use tokio::time::sleep;
+use tokio::sync::Notify;
 
 const USAGE: &str = "\
 Usage: clerse-shells <data folder> [--empty-ms <n>] [--alone-ms <n>]
@@ -30,7 +34,6 @@ const TIMES: Times = Times {
     empty: Duration::from_secs(60),
     alone: Duration::from_secs(60 * 60),
 };
-const ACCEPT_AGAIN: Duration = Duration::from_millis(100);
 
 struct Asked {
     folder: PathBuf,
@@ -95,14 +98,19 @@ impl Asked {
 
 fn start(asked: &Asked) -> io::Result<()> {
     let folder = &asked.folder;
-    if !Door::of(folder).is_holder(getppid().map(Pid::as_raw_pid)) {
+    if !Door::of(folder)
+        .look()?
+        .is_holder(getppid().map(Pid::as_raw_pid))
+    {
         return Err(io::Error::other(format!(
             "Only the Clerse daemon that has {} open can start this program.",
             folder.display()
         )));
     }
     let socket = lock::socket(folder)?;
-    let Some(lock) = lock::take(folder, &socket)? else {
+    let until = Instant::now() + lock::FIRST_ONE_WAIT;
+    let _until_the_keeper_answers = lock::one_start_at_a_time(folder, until)?;
+    let Some(lock) = lock::take(folder, &socket, until)? else {
         return Ok(());
     };
     let listener = lock::listen(&socket)?;
@@ -115,7 +123,7 @@ fn keep(asked: &Asked) -> io::Result<()> {
     let runtime = Builder::new_current_thread().enable_all().build()?;
     let listener = {
         let _inside = runtime.enter();
-        UnixListener::from_std(listener)?
+        clerse_shells::watch(listener.into())?
     };
     leave::tell_that_one_answers()?;
     runtime.block_on(async {
@@ -126,19 +134,46 @@ fn keep(asked: &Asked) -> io::Result<()> {
     std::process::exit(0);
 }
 
-async fn let_in(listener: UnixListener, door: Door, shells: Arc<Shells>) {
+async fn let_in(listener: AsyncFd<OwnedFd>, door: Door, shells: Arc<Shells>) {
+    let freed = shells.freed();
     loop {
-        match listener.accept().await {
-            Ok((stream, _)) => {
-                let pid = stream.peer_cred().ok().and_then(|peer| peer.pid());
-                if door.is_holder(pid) {
-                    tokio::spawn(connection::serve(shells.clone(), stream));
-                } else {
-                    tokio::spawn(connection::refuse(stream));
+        let knock = tokio::select! {
+            knock = listener.readable() => match knock {
+                Ok(knock) => Some(knock),
+                Err(_the_runtime_ends) => return,
+            },
+            () = freed.notified() => None,
+        };
+        while let Ok((stream, is_daemon)) = accept(listener.get_ref(), &door) {
+            let (shells, frees) = (shells.clone(), Frees(freed.clone()));
+            tokio::spawn(async move {
+                let _once_it_is_closed = frees;
+                match is_daemon {
+                    true => connection::serve(shells, stream).await,
+                    false => connection::refuse(stream).await,
                 }
-            }
-            Err(_no_descriptor_is_free) => sleep(ACCEPT_AGAIN).await,
+            });
         }
+        if let Some(mut knock) = knock {
+            knock.clear_ready();
+        }
+    }
+}
+
+fn accept(listener: &OwnedFd, door: &Door) -> io::Result<(UnixStream, bool)> {
+    let look = door.look()?;
+    let flags = SocketFlags::CLOEXEC | SocketFlags::NONBLOCK;
+    let stream = retry_on_intr(|| accept_with(listener, flags))?;
+    let stream = UnixStream::from_std(stream.into())?;
+    let pid = stream.peer_cred().ok().and_then(|peer| peer.pid());
+    Ok((stream, look.is_holder(pid)))
+}
+
+struct Frees(Arc<Notify>);
+
+impl Drop for Frees {
+    fn drop(&mut self) {
+        self.0.notify_one();
     }
 }
 

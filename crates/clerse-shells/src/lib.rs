@@ -130,6 +130,10 @@ pub fn open_with_args(start: &Start, args: &[String]) -> io::Result<(Shell, Outp
     Ok((Shell(terminal), output))
 }
 
+pub fn watch(handle: OwnedFd) -> io::Result<AsyncFd<OwnedFd>> {
+    pty::watch(handle)
+}
+
 pub fn clean_in_its_own_session(command: &mut Command) {
     pty::clean_in_its_own_session(command, pty::Terminal::None);
 }

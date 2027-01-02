@@ -75,7 +75,6 @@ pub(super) async fn refuse(stream: UnixStream) {
 pub(super) async fn serve(shells: Arc<Shells>, stream: UnixStream) {
     let _visit = shells.visit();
     let (rd, wr) = stream.into_split();
-    let mut rd = BufReader::new(rd);
     let out = Arc::new(Mutex::new(wr));
     let mut calls = JoinSet::new();
     let told = by_name(shells.list());
@@ -85,6 +84,16 @@ pub(super) async fn serve(shells: Arc<Shells>, stream: UnixStream) {
         told,
         out.clone(),
     ));
+    answer_all(&shells, BufReader::new(rd), &out, &mut calls).await;
+    calls.shutdown().await;
+}
+
+async fn answer_all(
+    shells: &Arc<Shells>,
+    mut rd: BufReader<OwnedReadHalf>,
+    out: &Out,
+    calls: &mut JoinSet<()>,
+) {
     loop {
         while calls.try_join_next().is_some() {}
         if calls.len() > CALLS_AT_ONCE {
