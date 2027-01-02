@@ -14,29 +14,20 @@ impl Turn {
         if turn.unsent {
             self.not_heard();
         }
-        if let End::Failed {
-            reason, api_status, ..
-        } = &turn.end
-        {
-            let status = api_status.map_or_default(|s| format!(" (api_status {s})"));
-            eprintln!("clerse-daemon: turn for node {id} failed: {reason:?}{status}");
+        if turn.end == End::SessionGone && self.retry.is_some() {
+            self.resume_miss = true;
+            return Then::Leave;
+        }
+        if let Some(why) = turn.end.failure_for_log() {
+            eprintln!("clerse-daemon: turn for node {id} failed: {why}");
         }
         let (reason, api_status, error) = match turn.end {
-            End::SessionGone if self.retry.is_some() => {
-                self.resume_miss = true;
-                return Then::Leave;
-            }
-            End::SessionGone => {
-                let reason = EndReason::CliError;
-                eprintln!(
-                    "clerse-daemon: turn for node {id} failed: {reason:?}: its session is gone"
-                );
-                (reason, None, Some(turn.text.clone()))
-            }
+            End::SessionGone => (EndReason::CliError, None, Some(turn.text.clone())),
             End::Failed {
                 reason: EndReason::Auth,
                 api_status,
                 message,
+                ..
             } => {
                 let message = accounts::not_signed_in(&self.app, &self.setup.cli, message);
                 (EndReason::Auth, api_status, Some(message))
@@ -45,6 +36,7 @@ impl Turn {
                 reason,
                 api_status,
                 message,
+                ..
             } => (reason, api_status, Some(message)),
             End::Interrupted => (EndReason::Cancelled, None, Some("cancelled".to_owned())),
             End::Completed => (EndReason::Completed, None, None),
