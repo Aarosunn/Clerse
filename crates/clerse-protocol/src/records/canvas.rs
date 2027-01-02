@@ -36,7 +36,7 @@ pub struct ViewPlace {
 }
 
 /// Content is referenced where the DAG has it (`node_id` + `tool_use_id`) and stored otherwise. An item
-/// with no content is an empty card. The daemon never opens `path`: it is a label.
+/// with no content is an empty card. `path` is a label; only `file.read` opens it.
 #[derive(Serialize, Deserialize, Debug, Clone, PartialEq)]
 pub struct ViewItem {
     pub kind: ViewKind,

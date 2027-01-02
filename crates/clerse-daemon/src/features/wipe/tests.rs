@@ -84,7 +84,7 @@ impl Disk {
         let app = Arc::new(App {
             transcripts_dir: login.join("projects"),
             trash: Some(Trash::Freedesktop(login.join("Trash"))),
-            ..App::idle(store)
+            ..App::idle_for_test(store)
         });
         Self {
             _dir: dir,

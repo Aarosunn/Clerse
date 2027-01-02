@@ -32,7 +32,7 @@ fi
 mkdir -p "$out"
 
 [ -n "${E2E_NO_BUILD:-}" ] || systemd-run --user --scope -q -p MemoryMax=8G -p MemorySwapMax=0 \
-  cargo build --manifest-path "$root/Cargo.toml" -q -j "${E2E_JOBS:-8}" -p clerse-ui -p clerse-daemon
+  cargo build --manifest-path "$root/Cargo.toml" -q -j "${E2E_JOBS:-8}" -p clerse-ui -p clerse-daemon -p clerse-shells
 
 [ -z "${E2E_REAL:-}" ] || : >"$out/skipped.txt"
 

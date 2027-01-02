@@ -6,7 +6,7 @@ use super::plans::plan_shown_in;
 use super::purge::{sessions_of_unanswered_branches, sessions_of_waiting_wipes};
 use super::views::{bind_to_plan, cards_without_steps, count_new_items};
 use super::wipe::waits_without_window;
-use super::{DbResult, Store, canvas_chats, chat_of, is_hidden_db, repos, save_node_on};
+use super::{DbResult, Store, canvas_chats, chat_of, done_on, is_hidden_db, repos, save_node_on};
 use clerse_protocol::{AccountId, Driver, Node, NodeId, NodeStatus, Role, ViewId};
 use rusqlite::{Connection, params};
 use serde_json::Value;
@@ -107,6 +107,7 @@ impl Store {
             save_node_on(&tx, &node)?;
             nodes.push(node);
         }
+        done_on(&tx, &["chat.clear"], &[])?;
         tx.commit()?;
         count_new_items(&mut written, &cards);
         if renamed {

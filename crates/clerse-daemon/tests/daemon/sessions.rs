@@ -3,6 +3,7 @@ use crate::harness::{
     result_line, setting, sid_of, spawns, tool_use_line, wire_code,
 };
 use crate::messages::{inbox, reply_to, sent_as};
+use crate::once::{Asked, ID, is_again};
 use crate::repos::{blank, folders, last_start, made, named, note_folders};
 use crate::{agy_chats, codex_chats, shells, spawned};
 use clerse_protocol::{
@@ -3285,4 +3286,30 @@ async fn an_opened_session_goes_on_in_its_repo() {
     assert_eq!(folder, api);
     goes_on_in(&argv, FIRST);
     assert_eq!(line_of(&mut c, chat).await, line);
+}
+
+#[tokio::test]
+async fn a_session_is_opened_once_also_when_its_connection_is_gone() {
+    let env = Env::new("allow").await;
+    let mut c = env.client().await;
+    let (pid, _) = c.setup(&env.proj()).await;
+    session_file(&env, FIRST).terminal("one", "first");
+    let gone = env.client().await;
+    let open = json!({"project_id": pid, "account_id": 1, "session_id": FIRST});
+    let open = Asked::new(&gone, ID, "session.open", open);
+    let before = on_canvas(&mut c, pid).await;
+    open.and_hangs_up(gone).await;
+    let new = |e: &Event| match e {
+        Event::CanvasChatsUpdated { canvas } => {
+            let mut all = canvas.chats.iter().map(|one| one.chat_id);
+            all.find(|id| !before.contains(id))
+        }
+        _ => None,
+    };
+    let told = c.wait_event(|e| new(e).is_some()).await;
+    let chat = new(&told).unwrap();
+    let again = open.by(&mut c).await;
+    assert_eq!(is_again(&again), &json!({"chat_id": chat}));
+    let nodes = c.nodes(pid).await;
+    assert_eq!(nodes.iter().filter(|n| n.content.text == "one").count(), 1);
 }

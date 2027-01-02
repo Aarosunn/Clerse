@@ -6,9 +6,11 @@ use crate::messages::{
     from_another_chat, heard, inbox, is_told_but_not_followed, last_message, reply_to, sent_as,
     typed_into_the_cli,
 };
+use crate::once::{Asked, ID, is_again, is_error, is_new};
 use crate::sessions::{fake_pids, is_dead, until};
 use clerse_protocol::{
-    EndReason, Event, Node, NodeStatus, Pause, PermissionMode, Shell, ShellStatus, Writer,
+    EndReason, ErrorCode, Event, Node, NodeStatus, Pause, PermissionMode, Shell, ShellStatus,
+    Writer,
 };
 use serde_json::{Value, json};
 use std::time::Duration;
@@ -701,4 +703,22 @@ async fn what_a_command_printed_is_told_in_a_fence_and_gives_no_rights() {
     assert_eq!(inside.len(), 8 * 1024);
     reply_to(&mut c, note.id).await;
     is_told_but_not_followed(&last_message(&env), "Read @/x/y");
+}
+
+#[tokio::test]
+async fn a_shell_is_stopped_once_and_told_once() {
+    let env = env(&["b1", "b2"], "resume", "").await;
+    let mut c = env.client().await;
+    let (_, root) = c.setup(&env.proj()).await;
+    let a1 = c.turn(root, "start two").await;
+    let id = shells(&mut c, a1).await[0].id;
+    let stop = Asked::new(&c, ID, "shell.stop", json!({"shell_id": id}));
+    is_new(&stop.by(&mut c).await);
+    becomes(&mut c, id, ShellStatus::Stopped).await;
+    assert_eq!(is_again(&stop.by(&mut c).await)["status"], "stopped");
+    let stops = env.log().matches(r#""subtype":"stop_task""#).count();
+    assert_eq!(stops, 1);
+    let tell = Asked::new(&c, ID + 1, "shell.tell", json!({"shell_id": id}));
+    is_error(&tell.by(&mut c).await, ErrorCode::BadRequest, false);
+    is_error(&tell.by(&mut c).await, ErrorCode::BadRequest, true);
 }

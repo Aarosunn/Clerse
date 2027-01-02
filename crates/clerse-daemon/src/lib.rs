@@ -1,9 +1,8 @@
 //! The Clerse daemon: owns the conversation DAG in SQLite, drives the CLIs, bridges permission
 //! prompts, and serves the `clerse_protocol` API on a Unix socket.
 
-/// The standard `eprintln!`, but for one thing: it panics when it cannot write, and this one goes on.
-/// The daemon's messages go to a file on the disk its data is on (`daemon.log`), so on a full disk
-/// the line that says a save failed would end the turn's task before it says so to the user.
+/// The standard `eprintln!` panics when it cannot write, this one goes on: `daemon.log` is on the
+/// disk of the data, and when that is full, a turn must still tell the user that a save failed.
 #[macro_export]
 macro_rules! eprintln {
     ($($line:tt)*) => {
@@ -61,16 +60,21 @@ pub struct Config {
     pub agent_tools: Option<PathBuf>,
 }
 
+const KEEPER: &str = "clerse-shells";
+
 pub(crate) const NO_PROJECT: ProjectId = 0;
 
 pub(crate) const EVENTS_KEPT: usize = if cfg!(test) { 64 } else { 4096 };
 
 pub(crate) struct App {
+    pub(crate) uploads: features::uploads::Uploads,
     pub store: data::store::Store,
     /// After `store`: fields drop in order, so the database is closed before the lock goes.
     _data_lock: Option<std::fs::File>,
     pub perms: control::permissions::Permissions,
     pub events: broadcast::Sender<(ProjectId, Arc<EventMsg>)>,
+    numbers: Mutex<data::store::Numbers>,
+    pub(crate) at_work: communication::socket::AtWork,
     workspace_changes: Mutex<()>,
     account_changes: Mutex<()>,
     commands_changes: Mutex<()>,
@@ -92,6 +96,7 @@ pub(crate) struct App {
     stopping: AtomicBool,
     pub(crate) live: execution::pool::Pool,
     pub(crate) shells: features::shells::Shells,
+    pub(crate) terminals: Arc<features::terminals::Terminals>,
     pub(crate) agents_running: Arc<AtomicU32>,
     pub(crate) quiet: features::quiet::Quiet,
     pub(crate) remotes: features::remote::Remotes,
@@ -100,6 +105,7 @@ pub(crate) struct App {
     pub(crate) changing: features::changed::Running,
     pub(crate) folder_edits: features::same_folder::Edits,
     pub(crate) looking: in_time::Late,
+    pub(crate) far: features::far::Far,
     pub(crate) copies_read: tokio::sync::Mutex<i64>,
     pub(crate) copies_merging: tokio::sync::Mutex<()>,
     pub(crate) links: in_time::Late,
@@ -229,10 +235,34 @@ impl App {
             }
             _ => None,
         };
-        let _ = self.events.send((project_id, Arc::new(msg)));
+        {
+            let mut numbers = self.numbers();
+            msg.n = self.next_in(&mut numbers);
+            let _ = self.events.send((project_id, Arc::new(msg)));
+        }
         if node_change && project_id != NO_PROJECT {
             self.note_activity(project_id, goes_on);
         }
+    }
+
+    fn numbers(&self) -> InOrder<std::sync::MutexGuard<'_, data::store::Numbers>> {
+        in_time::in_order(LockOrder::Numbers, || in_time::lock(&self.numbers))
+    }
+
+    fn next_in(&self, numbers: &mut data::store::Numbers) -> Option<u64> {
+        numbers.next(&self.store).unwrap_or_else(|e| {
+            eprintln!("clerse-daemon: an event goes out without a number: {e}");
+            None
+        })
+    }
+
+    pub(crate) fn next_number(&self) -> Result<u64, clerse_protocol::RpcError> {
+        let next = self.numbers().next(&self.store).map_err(errors::internal)?;
+        next.ok_or_else(|| errors::internal("the daemon ends"))
+    }
+
+    pub(crate) fn stands_at(&self) -> clerse_protocol::Place {
+        self.numbers().at()
     }
 
     fn log_event(&self, event: &Event) {
@@ -672,9 +702,12 @@ impl App {
         tasks.spawn(fut);
     }
 
-    fn idle(store: data::store::Store) -> Self {
+    fn idle(store: data::store::Store, numbers: data::store::Numbers) -> Self {
         Self {
+            uploads: Default::default(),
             store,
+            numbers: Mutex::new(numbers),
+            at_work: Default::default(),
             _data_lock: None,
             started_at: data::store::now_ms(),
             program: None,
@@ -701,6 +734,7 @@ impl App {
             stopping: AtomicBool::new(false),
             live: Default::default(),
             shells: Default::default(),
+            terminals: Default::default(),
             agents_running: Default::default(),
             quiet: Default::default(),
             remotes: Default::default(),
@@ -709,6 +743,7 @@ impl App {
             changing: Default::default(),
             folder_edits: Default::default(),
             looking: Default::default(),
+            far: Default::default(),
             copies_read: Default::default(),
             copies_merging: Default::default(),
             links: Default::default(),
@@ -738,8 +773,14 @@ impl App {
     pub(crate) fn for_test(store: data::store::Store) -> Arc<Self> {
         Arc::new(Self {
             data_dir: std::env::temp_dir(),
-            ..Self::idle(store)
+            ..Self::idle_for_test(store)
         })
+    }
+
+    #[cfg(test)]
+    pub(crate) fn idle_for_test(store: data::store::Store) -> Self {
+        let numbers = data::store::Numbers::begin(&store).unwrap();
+        Self::idle(store, numbers)
     }
 }
 
@@ -771,6 +812,9 @@ impl Handle {
         if let Err(e) = self.app.store.flush_live_text() {
             eprintln!("clerse-daemon: could not save streamed text: {e}");
         }
+        if let Err(e) = self.app.numbers().end(&self.app.store) {
+            eprintln!("clerse-daemon: clients will read anew, the last number is not kept: {e}");
+        }
         for file in &self.files {
             let _ = std::fs::remove_file(file);
         }
@@ -797,6 +841,10 @@ pub async fn start(config: Config) -> io::Result<Handle> {
     let window_key = clerse_protocol::make_key(&key_file).map_err(|e| lock::named(&key_file, e))?;
     let store = open_store(&config)?;
     (store.remember_label(&drivers::claude::LABEL)).map_err(io::Error::other)?;
+    let numbers = data::store::Numbers::begin(&store).map_err(io::Error::other)?;
+    let beside_ours = |ours: &PathBuf| ours.with_file_name(KEEPER);
+    let keeper = config.agent_tools.as_ref().map(beside_ours);
+    let terminals = features::terminals::Terminals::new(std::path::absolute(&data_dir)?, keeper);
     let agents = config.agent_tools.and_then(|program| {
         communication::agent_socket::open(&program, &config.socket)
             .inspect_err(|e| eprintln!("clerse-daemon: chats cannot start agents: {e}"))
@@ -805,6 +853,7 @@ pub async fn start(config: Config) -> io::Result<Handle> {
     let (agent_server, agent_listener) = agents.unzip();
     let listener = communication::socket::listen(&config.socket)?;
     let app = Arc::new(App {
+        uploads: features::uploads::Uploads::emptied(data_dir.join("uploads")),
         _data_lock: Some(data_lock),
         program: program::Program::this(),
         agent_server,
@@ -814,9 +863,10 @@ pub async fn start(config: Config) -> io::Result<Handle> {
         find_agy: config.find_agy,
         transcripts_dir: config.transcripts_dir,
         trash: config.trash,
+        terminals,
         data_dir,
         clerse_home: config.clerse_home,
-        ..App::idle(store)
+        ..App::idle(store, numbers)
     });
     features::folder::resolve_old_answers(&app).map_err(|e| io::Error::other(e.message))?;
     features::transcripts::spawn_hourly_sweep(&app);
@@ -827,6 +877,8 @@ pub async fn start(config: Config) -> io::Result<Handle> {
     app.spawn(execution::reply::keep_on_disk(app.clone()));
     app.spawn(execution::inbox::run(app.clone()));
     app.spawn(features::quiet::run(app.clone()));
+    app.spawn(features::terminals::watch(app.clone()));
+    app.spawn(features::uploads::remove_old(app.clone()));
     app.spawn(features::schedules::run(app.clone(), data::store::now_ms));
     app.worked.notify_one();
     drivers::codex::remove_old_files(&app);
@@ -895,6 +947,7 @@ fn open_store(config: &Config) -> io::Result<data::store::Store> {
     (store.end_agents(None, AgentStatus::Stopped, now)).map_err(failed)?;
     features::shells::settle(&store, now).map_err(failed)?;
     store.remove_quiet_notes().map_err(failed)?;
+    store.remove_closed_terminals().map_err(failed)?;
     store.pause_waiting_inboxes().map_err(failed)?;
     store.miss_all_due(now).map_err(failed)?;
     let ended = store.fail_streaming_asides().map_err(failed)?;
@@ -1038,6 +1091,31 @@ mod tests {
         assert_eq!(serde_json::to_value(&told.event).unwrap(), plan);
         let logged = app.store.logged("plan_updated").unwrap();
         assert_eq!(logged, [r#"{"event":"plan_updated","node_id":7}"#]);
+    }
+
+    #[test]
+    fn events_are_sent_in_the_order_of_their_numbers_whoever_sends_them() {
+        let dir = tempfile::tempdir().unwrap();
+        let app = App::for_test(data::store::Store::open(&dir.path().join("e.db")).unwrap());
+        let mut events = app.events.subscribe();
+        let (senders, each) = (8, EVENTS_KEPT / 8);
+        std::thread::scope(|threads| {
+            for _ in 0..senders {
+                threads.spawn(|| (0..each).for_each(|i| app.emit(1, deleted(i as i64))));
+            }
+        });
+        let told = std::iter::from_fn(|| events.try_recv().ok());
+        let told: Vec<_> = told.map(|(_, e)| e.n.expect("it has a number")).collect();
+        assert_eq!(told.len(), senders * each);
+        let first = told[0];
+        assert!(
+            told.iter().copied().eq(first..first + told.len() as u64),
+            "{told:?}"
+        );
+    }
+
+    fn deleted(node_id: NodeId) -> Event {
+        Event::NodeDeleted { node_id }
     }
 
     #[test]
