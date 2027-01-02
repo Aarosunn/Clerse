@@ -237,6 +237,7 @@ impl Store {
 mod tests {
     use super::*;
     use crate::data::store::Numbers;
+    use rusqlite::StatementStatus::VmStep;
 
     fn asked(id: u64) -> Asked {
         let (method, what) = ("collection.add".into(), [7; 32]);
@@ -319,5 +320,53 @@ mod tests {
         store.note_done(&noted, &[4]).unwrap();
         store.note_refused(&noted, ErrorCode::Busy).unwrap();
         assert_eq!(known(), Known::Done(vec![4]));
+    }
+
+    #[test]
+    fn looking_for_old_requests_costs_the_same_however_many_are_kept() {
+        let dir = tempfile::tempdir().unwrap();
+        let (store, _) = opened(&dir);
+        let db = store.db();
+        let steps_with = |kept: i64| {
+            let fill = "WITH RECURSIVE i(i) AS
+                          (SELECT (SELECT count(*) + 1 FROM requests)
+                           UNION ALL SELECT i + 1 FROM i WHERE i < ?1)
+                        INSERT INTO requests (id, method, what, state, n, at)
+                        SELECT i, 'collection.add', zeroblob(32), 'done', i, ?2 FROM i";
+            db.execute(fill, [kept, now_ms()]).unwrap();
+            let all = "SELECT count(*) FROM requests";
+            let all: i64 = db.query_row(all, [], |r| r.get(0)).unwrap();
+            assert_eq!(all, kept);
+            let mut look = db.prepare(TOO_OLD).unwrap();
+            let found: Option<i64> = look.query_row([now_ms() - KEPT_MS], |r| r.get(0)).unwrap();
+            assert_eq!(found, None);
+            look.get_status(VmStep)
+        };
+        let (few, many) = (steps_with(1_000), steps_with(50_000));
+        assert!(
+            few.max(many) < 100 && few.abs_diff(many) <= 5,
+            "the look must search requests_by_time, not read every row: \
+             {few} steps with 1,000 rows, {many} with 50,000"
+        );
+    }
+
+    #[test]
+    fn a_note_that_changes_nothing_forgets_nothing() {
+        let dir = tempfile::tempdir().unwrap();
+        let (store, mut numbers) = opened(&dir);
+        let since = numbers.at();
+        let n = numbers.next(&store).unwrap().unwrap();
+        let noted = Noted { asked: asked(1), n };
+        store.note_done(&noted, &[4]).unwrap();
+        let age = "UPDATE requests SET at = ?1";
+        store
+            .db()
+            .execute(age, [now_ms() - KEPT_MS - 1000])
+            .unwrap();
+        let known = || store.known_request(&noted.asked, &since).unwrap();
+        store.note_done(&noted, &[4]).unwrap();
+        assert_eq!(known(), Known::Done(vec![4]));
+        note(&store, &mut numbers, 2);
+        assert_eq!(known(), Known::TooLongAgo);
     }
 }
