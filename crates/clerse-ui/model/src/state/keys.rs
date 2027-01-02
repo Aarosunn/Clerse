@@ -24,6 +24,7 @@ macro_rules! view_beside_menu {
             },
             pending: (&$model.permissions).into(),
             folder_waits: (&$model.folder_waits).into(),
+            asking_chats: (&$model.inboxes.asking).into(),
             timeout_secs: $model.timeout_secs,
             connected: $connected,
             unreachable: $model.unreachable.as_ref().map(Cow::Borrowed),

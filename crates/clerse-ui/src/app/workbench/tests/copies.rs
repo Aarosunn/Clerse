@@ -315,6 +315,7 @@ fn waits_in_the_first_chat() -> Event {
         receives: true,
         paused: None,
         error: None,
+        asks_about: None,
         in_row: 0,
         waiting: vec![message(7), message(8)],
     };

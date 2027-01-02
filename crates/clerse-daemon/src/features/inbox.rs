@@ -5,10 +5,13 @@ use crate::execution::start::{check_model, check_prompt, not_hidden};
 use crate::features::agents::refuse_agents_chat;
 use crate::features::attachments::checked;
 use crate::features::{mode, quiet, same_folder, shells, spawned};
+use crate::in_time;
 use clerse_protocol::{
-    AttachmentInput, ChatInbox, ChatMessage, Event, MessageId, Node, NodeId, NodeStatus, Pause,
-    RpcError, TurnOptions, Writer, WrittenBy,
+    AttachmentInput, ChatInbox, ChatMessage, Event, FolderAsked, MessageId, Node, NodeId,
+    NodeStatus, Pause, RpcError, TurnOptions, Writer, WrittenBy,
 };
+use std::collections::HashMap;
+use std::sync::Mutex;
 
 pub(crate) const MOST_IN_ROW: u64 = 100;
 const IN_ROW: u32 = 10;
@@ -20,16 +23,72 @@ pub(crate) fn most_in_row(app: &App) -> Result<u32, RpcError> {
     Ok(set.unwrap_or(IN_ROW).max(1))
 }
 
+#[derive(Default)]
+pub(crate) struct FolderAsks(Mutex<HashMap<NodeId, AskedFor>>);
+
+#[derive(Debug, Clone, PartialEq)]
+pub(crate) struct AskedFor {
+    pub(crate) message: MessageId,
+    pub(crate) folder: FolderAsked,
+}
+
+impl FolderAsks {
+    fn set(&self, head: NodeId, asked: Option<AskedFor>) -> Option<AskedFor> {
+        let mut all = in_time::lock(&self.0);
+        match asked {
+            Some(asked) => all.insert(head, asked),
+            None => all.remove(&head),
+        }
+    }
+
+    fn take_all_but(&self, heads: &[NodeId]) -> Vec<NodeId> {
+        let mut all = in_time::lock(&self.0);
+        let gone = all.extract_if(|head, _| !heads.contains(head));
+        gone.map(|(head, _)| head).collect()
+    }
+
+    fn about(&self, inbox: &ChatInbox) -> Option<FolderAsked> {
+        let asked = in_time::lock(&self.0).get(&inbox.node_id).cloned()?;
+        let waits = inbox.waiting.iter().any(|m| m.id == asked.message);
+        (inbox.paused.is_none() && waits).then_some(asked.folder)
+    }
+}
+
+pub(crate) fn asks_folder(
+    app: &App,
+    head: NodeId,
+    asked: Option<AskedFor>,
+    again: bool,
+) -> Result<(), RpcError> {
+    let _order = app.clear_changes();
+    let again = again && asked.is_some();
+    if app.inbox_asks.set(head, asked.clone()) != asked || again {
+        announce(app, head)?;
+    }
+    Ok(())
+}
+
+pub(crate) fn only_these_ask(app: &App, heads: &[NodeId]) {
+    for gone in app.inbox_asks.take_all_but(heads) {
+        tell(app, gone, "the question about its folder");
+    }
+}
+
+pub(crate) fn read(app: &App, head: NodeId) -> Result<ChatInbox, RpcError> {
+    let inbox = app.store.chat_inbox(head).map_err(internal)?;
+    Ok(ChatInbox {
+        asks_about: app.inbox_asks.about(&inbox),
+        ..inbox
+    })
+}
+
 pub(crate) fn get(app: &App, node: NodeId) -> Result<ChatInbox, RpcError> {
-    let head = window(app, node)?.id;
-    app.store.chat_inbox(head).map_err(internal)
+    read(app, window(app, node)?.id)
 }
 
 pub(crate) fn waiting(app: &App) -> Result<Vec<ChatInbox>, RpcError> {
     let heads = app.store.windows_with_messages().map_err(internal)?;
-    (heads.into_iter())
-        .map(|head| app.store.chat_inbox(head).map_err(internal))
-        .collect()
+    heads.into_iter().map(|head| read(app, head)).collect()
 }
 
 pub(crate) fn sent(app: &App, node: NodeId) -> Result<Vec<ChatMessage>, RpcError> {
@@ -268,7 +327,7 @@ pub(crate) fn last_reply(app: &App, head: NodeId) -> Result<Option<Node>, RpcErr
 }
 
 pub(crate) fn announce(app: &App, head: NodeId) -> Result<ChatInbox, RpcError> {
-    let inbox = app.store.chat_inbox(head).map_err(internal)?;
+    let inbox = read(app, head)?;
     app.emit_to_all(Event::ChatInboxUpdated {
         inbox: inbox.clone(),
     });
@@ -313,11 +372,13 @@ pub(crate) fn has_note(app: &App, head: NodeId) {
 }
 
 pub(crate) fn notes_changed(app: &App, head: NodeId) {
+    tell(app, head, "the notes");
+}
+
+fn tell(app: &App, head: NodeId, what: &str) {
     if let Err(e) = announce(app, head) {
         let why = e.message;
-        eprintln!(
-            "clerse-daemon: no window is told of the notes in the inbox of chat {head}: {why}"
-        );
+        eprintln!("clerse-daemon: no window is told of {what} in the inbox of chat {head}: {why}");
     }
 }
 

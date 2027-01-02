@@ -180,6 +180,7 @@ impl Model {
         self.shell_ask = None;
         self.drop_folder_asks();
         self.folder_waits.clear();
+        self.inboxes.asking.clear();
         self.copies.daemon_left();
     }
 

@@ -1,9 +1,11 @@
 use crate::agents::{background_agent, in_background};
+use crate::folder::{add_hook, say_about};
 use crate::harness::*;
-use crate::messages::{from_another_chat, inbox, sent_as};
+use crate::messages::{from_another_chat, heard, inbox, sent_as};
 use crate::own_turns::{call as agent_call, started};
 use crate::send_message::{Asked, TO, asks_of, call_of, two_chats};
 use crate::spawned::{HOLD, Mcp, calls, chat, until};
+use crate::turns::chat_and_branch;
 use clerse_protocol::{
     Allow, ChatOpening, Event, Node, OpeningKind, OpeningOutcome, PermissionMode, Writer,
 };
@@ -117,6 +119,64 @@ async fn an_agent_opens_a_chat_in_a_folder_that_is_known() {
     let mut its = Mcp::start(&env.argv(2)).await;
     let why = its.call("open_chat", there).await.unwrap_err();
     assert!(why.starts_with(OURS), "no chain without the user: {why}");
+}
+
+#[tokio::test]
+async fn a_chat_an_agent_opens_waits_for_the_answer_about_its_folder_and_then_goes_by_itself() {
+    let other = tempfile::tempdir().unwrap();
+    let other = other.path().canonicalize().unwrap();
+    add_hook(&other);
+    let there = json!({"text": "look at it", "folder": other});
+    let env = chat(&[init_line(), call_of("open_chat", "a", &there)], HOLD).await;
+    let mut c = env.client().await;
+    let added = c.call("project.add", json!({"path": other})).await["id"].clone();
+    let (project, root) = c.setup(&env.proj()).await;
+    calls(&mut c, root, "go", 1).await;
+    let mut mcp = Mcp::start(&env.argv(0)).await;
+    let opened = mcp.call("open_chat", there).await.unwrap()["chat"].clone();
+    let opened = opened.as_i64().unwrap();
+
+    let later = c
+        .call("branch.create", json!({"project_id": project}))
+        .await;
+    let later = later["id"].as_i64().unwrap();
+    assert!(later > opened, "the daemon looks at the older chat first");
+    c.ask(
+        "message.post",
+        json!({"node_id": later, "text": "after it"}),
+    )
+    .await;
+    sent_as(&mut c, "after it").await;
+    let waits = inbox(&mut c, opened).await;
+    let asked = clerse_protocol::FolderAsked {
+        driver: clerse_protocol::Driver::Claude,
+        path: other.to_str().unwrap().to_owned(),
+    };
+    assert_eq!(waits.asks_about, Some(asked), "the app can ask by itself");
+    let waiting: Vec<_> = waits.waiting.iter().map(|m| m.text.as_str()).collect();
+    assert_eq!((waits.paused, waits.error), (None, None), "no reply failed");
+    assert_eq!(waiting, ["look at it"]);
+
+    say_about(&mut c, json!({"project_id": added}), "yes").await;
+    heard(&mut c, |i| i.node_id == opened && i.waiting.is_empty()).await;
+    let nodes = c.call("node.list", json!({"project_id": added})).await;
+    assert_eq!(nodes[0]["content"]["text"], "look at it");
+}
+
+#[tokio::test]
+async fn a_deleted_branch_asks_about_its_folder_no_more_until_it_is_back() {
+    let env = Env::new("deny").await;
+    let mut c = env.client().await;
+    let (_, _, branch) = chat_and_branch(&env, &mut c).await;
+    add_hook(&env.proj());
+    from_another_chat(&env, branch, "look at it");
+    let its = json!({"node_id": branch});
+    c.ask("message.go_on", its.clone()).await;
+    heard(&mut c, |i| i.node_id == branch && i.asks_about.is_some()).await;
+    c.ask("node.delete", its.clone()).await;
+    heard(&mut c, |i| i.node_id == branch && i.asks_about.is_none()).await;
+    c.ask("node.restore", its).await;
+    heard(&mut c, |i| i.node_id == branch && i.asks_about.is_some()).await;
 }
 
 #[tokio::test]
