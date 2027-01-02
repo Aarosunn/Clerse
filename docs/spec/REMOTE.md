@@ -130,7 +130,7 @@ A connection gets only some canvases' events, so it sees gaps. They mean nothing
 | Table | |
 |---|---|
 | `event_runs(run PRIMARY KEY, first_n, up_to, last_n NULL)` | one row for each start. `last_n` is written at an orderly end, after the last event. `up_to`: numbers are taken from the disk in blocks of 100,000 **[C]**, so a crash never gives one twice |
-| `event_changes(what PRIMARY KEY, project_id, n)`, index on `(project_id, n)` | one row for each thing below, with the number of its last change. `project_id`: the canvas the thing **belongs to**, not who heard of it; 0 for what belongs to none |
+| `event_changes(what PRIMARY KEY, project_id, n, at)`, index on `(project_id, n)` | one row for each thing below, with the number of its last change and when that was (`at`, for the 30 days below). `project_id`: the canvas the thing **belongs to**, not who heard of it; 0 for what belongs to none |
 | setting `global/events_floor` | places at or below it are too old. No client can set it or `requests_floor` (§4) |
 
 `event_runs`, `at` and `n` are also what §4 stands on. Of the two daemon halves the one that is merged first brings them, exactly as here; the other builds on them.
@@ -142,7 +142,7 @@ Text deltas (`assistant_delta`, `thinking_delta`, `tool_coming`, `tool_output`, 
 - after every migration;
 - if the start altered something and wrote no row for it.
 
-**What a start alters** has no event today, also after an orderly end: `open_store` (`lib.rs`) fails replies and side questions, ends agents and shells, removes notes, pauses inboxes and misses schedules, `folder::resolve_old_answers` rewrites answers about folders, and `canvas_chats::settle_all_at_start` gives places and closes chats. Each of these writes the rows of what it altered, in its own transaction, with numbers of the new run; a failed reply also `project_activity:<project>`. A step that cannot say what it altered raises the floor. All of it is done before the first client is let in (`accept_loop`): the socket is there earlier, since `start` binds it before the last two steps, and who connects then waits. What goes on after that, such as the look at the links in repos, sends events as ever.
+**What a start alters** has no event today, also after an orderly end: `open_store` (`lib.rs`) fails replies and side questions, ends agents and shells, removes notes, pauses inboxes and misses schedules, `folder::resolve_old_answers` rewrites answers about folders, and `canvas_chats::settle_all_at_start` gives places and closes chats. The rows of what will be altered are written first, with numbers of the new run; a failed reply also `project_activity:<project>`. If the daemon crashes between the rows and the change, its run has no `last_n`, and the next start raises the floor. A row that cannot be written raises the floor too. All of it is done before the first client is let in (`accept_loop`): the socket is there earlier, since `start` binds it before the last two steps, and who connects then waits. What goes on after that, such as the look at the links in repos, sends events as ever.
 
 Rows of things that are gone are dropped after 30 days **[C]**, and the floor goes up to the highest of them.
 

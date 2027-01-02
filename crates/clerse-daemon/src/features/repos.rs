@@ -1,5 +1,5 @@
 use crate::App;
-use crate::data::store::{DbResult, FirstRepos, Step, Store, works_in};
+use crate::data::store::{DbResult, FirstRepos, Kind, Step, Store, Thing, works_in};
 use crate::drivers::Folders;
 use crate::errors::{bad_request, internal};
 use crate::execution::start::not_hidden;
@@ -58,6 +58,18 @@ impl Look {
             self.there.insert(path, look.await.unwrap_or(false));
         }
         Ok(())
+    }
+
+    pub(crate) fn now(mut self, app: &App) -> Result<Vec<ChatRepos>, RpcError> {
+        loop {
+            if let Some(chats) = self.if_all_seen(app)? {
+                return Ok(chats);
+            }
+            for path in self.lists(app)?.into_iter().flat_map(|(_, paths)| paths) {
+                let look = |path: &String| folder_at(&app.looking, path).is_ok();
+                self.there.entry(path).or_insert_with_key(look);
+            }
+        }
     }
 
     pub(crate) fn if_all_seen(&self, app: &App) -> Result<Option<Vec<ChatRepos>>, RpcError> {
@@ -127,6 +139,9 @@ fn change(
     let project = in_a_chat(app, node)?.project_id;
     let is_news = make(&app.store).map_err(internal)?;
     let (chat, _) = app.store.repos(node).map_err(internal)?;
+    if is_news {
+        app.note(Thing::of(Kind::ChatRepos, chat), project);
+    }
     Ok(Changed {
         project,
         chat,

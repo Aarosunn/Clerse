@@ -19,7 +19,7 @@ mod errors;
 mod execution;
 mod features;
 mod in_time;
-use data::store::DbResult;
+use data::store::{Change, DbResult, Thing};
 use execution::start::AgentLimits;
 use in_time::{InOrder, LockOrder};
 mod lock;
@@ -230,9 +230,10 @@ impl App {
             }
             _ => None,
         };
+        let change = features::missed::change_by(self, project_id, event);
         {
             let mut numbers = self.numbers();
-            msg.n = self.next_in(&mut numbers);
+            msg.n = numbers.give(&self.store, change);
             let _ = self.events.send((project_id, Arc::new(msg)));
         }
         if node_change && project_id != NO_PROJECT {
@@ -240,15 +241,13 @@ impl App {
         }
     }
 
-    fn numbers(&self) -> InOrder<std::sync::MutexGuard<'_, data::store::Numbers>> {
+    pub(crate) fn numbers(&self) -> InOrder<std::sync::MutexGuard<'_, data::store::Numbers>> {
         in_time::in_order(LockOrder::Numbers, || in_time::lock(&self.numbers))
     }
 
-    fn next_in(&self, numbers: &mut data::store::Numbers) -> Option<u64> {
-        numbers.next(&self.store).unwrap_or_else(|e| {
-            eprintln!("clerse-daemon: an event goes out without a number: {e}");
-            None
-        })
+    pub(crate) fn note(&self, thing: Thing, project: ProjectId) {
+        let change = Change::Stored(vec![(thing, project)]);
+        self.numbers().give(&self.store, change);
     }
 
     pub(crate) fn stands_at(&self) -> clerse_protocol::Place {
@@ -825,9 +824,8 @@ pub async fn start(config: Config) -> io::Result<Handle> {
     let data_lock = lock::claim_data(&config.db_path, &config.socket).await?;
     let key_file = clerse_protocol::key_path(&config.socket);
     let window_key = clerse_protocol::make_key(&key_file).map_err(|e| lock::named(&key_file, e))?;
-    let store = open_store(&config)?;
+    let (store, numbers) = open_numbered(&config)?;
     (store.remember_label(&drivers::claude::LABEL)).map_err(io::Error::other)?;
-    let numbers = data::store::Numbers::begin(&store).map_err(io::Error::other)?;
     let agents = config.agent_tools.and_then(|program| {
         communication::agent_socket::open(&program, &config.socket)
             .inspect_err(|e| eprintln!("clerse-daemon: chats cannot start agents: {e}"))
@@ -888,7 +886,12 @@ pub async fn start(config: Config) -> io::Result<Handle> {
     })
 }
 
+#[cfg(test)]
 fn open_store(config: &Config) -> io::Result<data::store::Store> {
+    Ok(open_numbered(config)?.0)
+}
+
+fn open_numbered(config: &Config) -> io::Result<(data::store::Store, data::store::Numbers)> {
     let path = &config.db_path;
     #[cfg(unix)]
     {
@@ -918,11 +921,15 @@ fn open_store(config: &Config) -> io::Result<data::store::Store> {
             private(&p, 0o600)?;
         }
     }
+    let now = data::store::now_ms();
+    let mut numbers = data::store::Numbers::begin(&store).map_err(failed)?;
+    for altered in store.left_over(now).map_err(failed)? {
+        numbers.give(&store, Change::Stored(vec![altered]));
+    }
     let ended = store.fail_streaming_nodes().map_err(failed)?;
     if ended > 0 {
         eprintln!("clerse-daemon: marked {ended} interrupted turn(s) as error");
     }
-    let now = data::store::now_ms();
     (store.end_agents(None, AgentStatus::Stopped, now)).map_err(failed)?;
     features::shells::settle(&store, now).map_err(failed)?;
     store.remove_quiet_notes().map_err(failed)?;
@@ -932,7 +939,7 @@ fn open_store(config: &Config) -> io::Result<data::store::Store> {
     if ended > 0 {
         eprintln!("clerse-daemon: marked {ended} interrupted side question(s) as error");
     }
-    Ok(store)
+    Ok((store, numbers))
 }
 
 pub(crate) fn create_private_dir(dir: &std::path::Path, mode: u32) -> io::Result<()> {

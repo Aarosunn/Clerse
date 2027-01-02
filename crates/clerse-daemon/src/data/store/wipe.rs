@@ -47,6 +47,7 @@ pub(crate) struct Moved {
     pub wipe: Wipe,
     pub layouts: Vec<ProjectId>,
     pub cards: BTreeSet<ViewId>,
+    pub new_items: Vec<ViewId>,
     pub inboxes: Vec<NodeId>,
 }
 
@@ -331,6 +332,7 @@ impl Store {
                 wipe,
                 layouts,
                 cards,
+                new_items: bound.clone(),
                 inboxes: vec![],
             },
             rewritten_cards: bound,
@@ -388,11 +390,12 @@ impl Store {
         cards.extend(cards_showing(&tx, &window_ids(&tx, chat)?)?);
         tx.commit()?;
         count_new_items(&mut written, &unbound);
-        cards.extend(unbound);
+        cards.extend(&unbound);
         Ok(Some(Ok(Moved {
             wipe,
             layouts,
             cards,
+            new_items: unbound,
             inboxes: vec![],
         })))
     }

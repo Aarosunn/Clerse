@@ -21,6 +21,7 @@ pub(crate) mod folder;
 pub(crate) mod from_phone;
 pub(crate) mod inbox;
 pub(crate) mod links;
+pub(crate) mod missed;
 pub(crate) mod mode;
 pub(crate) mod models;
 pub(crate) mod new_chats;

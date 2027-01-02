@@ -1,6 +1,7 @@
 use super::door;
+use super::slow::{Slow, TooMuch};
 use crate::control::permissions;
-use crate::data::store::{CANVAS_LAYOUT, MAX_SECTIONS, now_ms};
+use crate::data::store::{CANVAS_LAYOUT, Kind, MAX_SECTIONS, Thing, now_ms};
 use crate::errors::{bad_request, internal, not_found};
 use crate::execution::pool::Pool;
 use crate::execution::start;
@@ -11,7 +12,7 @@ use crate::features::folder::{self, Folder};
 use crate::features::repos::Look;
 use crate::features::{
     accounts, actions, agents, canvas_chats, chat, clear, collections, commands, context, copies,
-    describe, files, inbox, links, mode, projects, remote, reports, repos, saved_prompts,
+    describe, files, inbox, links, missed, mode, projects, remote, reports, repos, saved_prompts,
     schedules, session_files, session_line, session_open, shells, usage, wipe,
 };
 use crate::in_time::in_place;
@@ -19,8 +20,8 @@ use crate::{App, EVENTS_KEPT, NO_PROJECT, execution, lock};
 use clerse_protocol::Can;
 use clerse_protocol::{
     AwayTile, Call, CanvasLayout, ChatRepos, DaemonVersion, ErrorCode, Event, EventMsg, Node,
-    NodeId, Outcome, PROTOCOL, ProjectId, Request, Response, RpcError, SectionLayout, SectionTile,
-    ShellId, TileTree, encode, is_like_a_terminals, terminal_method,
+    NodeId, Outcome, PROTOCOL, Place, ProjectId, Request, Response, RpcError, SectionLayout,
+    SectionTile, ShellId, TileTree, encode, is_like_a_terminals, terminal_method,
 };
 use jiff::Timestamp;
 use jiff::tz::{Offset, TimeZone};
@@ -120,6 +121,7 @@ async fn serve_open(
 ) {
     let mut buf = Vec::new();
     let mut rx = Some(app.events.subscribe());
+    let mut slow: Option<Slow> = None;
     let (late_tx, mut late_rx) = mpsc::unbounded_channel::<Late>();
     let mut calls = Calls::new(app.clone(), late_tx);
     calls.take(first);
@@ -129,12 +131,27 @@ async fn serve_open(
         let out = tokio::select! {
             biased;
             done = calls.done() => match done {
-                Ok(Some(out)) => out,
+                Ok(Some(out)) => match calls.resumed() {
+                    Some((at, to)) => {
+                        let slow = slow.get_or_insert_default();
+                        let before = match slow.before(rx.as_mut(), &app, at, to) {
+                            Ok(before) => before,
+                            Err(TooMuch(n)) => {
+                                say_missed(n);
+                                break;
+                            }
+                        };
+                        let before = before.iter().map(|event| event_line(event));
+                        before.chain([out]).collect()
+                    }
+                    None => out,
+                },
                 Ok(None) => continue,
                 Err(_) => break,
             },
-            ev = next_event(&mut rx, project), if idle => match ev {
-                Next::Event(ev) => encode(&*ev),
+            ev = heard(&app, &mut rx, slow.as_mut(), project, idle),
+                if idle || slow.is_some() => match ev {
+                Next::Event(ev) => event_line(&ev),
                 Next::Missed(n) => {
                     say_missed(n);
                     break;
@@ -164,7 +181,16 @@ async fn serve_open(
                 continue;
             }
         };
-        let written = write(&mut wr, rx.as_ref(), &out).await;
+        let written = match &mut slow {
+            Some(slow) => match slow.write(&mut wr, rx.as_mut(), &out).await {
+                Ok(written) => written,
+                Err(TooMuch(n)) => {
+                    say_missed(n);
+                    false
+                }
+            },
+            None => write(&mut wr, rx.as_ref(), &out).await,
+        };
         drop(out);
         app.worked.notify_one();
         if calls.stops_daemon() {
@@ -250,7 +276,7 @@ pub(super) async fn read_line(
     }
 }
 
-type Events = broadcast::Receiver<(ProjectId, Arc<EventMsg>)>;
+pub(super) type Events = broadcast::Receiver<(ProjectId, Arc<EventMsg>)>;
 
 #[derive(Default)]
 struct Sub {
@@ -260,6 +286,11 @@ struct Sub {
     looks: canvas_chats::Looks,
     stop: bool,
     started: Vec<Started>,
+    resumed: Option<(u64, Option<ProjectId>)>,
+}
+
+fn event_line(event: &EventMsg) -> String {
+    encode(event)
 }
 
 enum Started {
@@ -432,7 +463,7 @@ fn changes_no_answer(call: &Call) -> bool {
     }
 }
 
-const CAN: &[Can] = &[];
+const CAN: &[Can] = &[Can::Numbers];
 
 fn can_do(request: &Request) -> bool {
     request.needs().iter().all(|need| CAN.contains(need))
@@ -483,6 +514,10 @@ impl Calls {
 
     fn project(&self) -> Option<ProjectId> {
         self.sub.as_ref()?.project
+    }
+
+    fn resumed(&mut self) -> Option<(u64, Option<ProjectId>)> {
+        self.sub.as_mut()?.resumed.take()
     }
 
     fn stops_daemon(&self) -> bool {
@@ -640,7 +675,7 @@ fn begin<T: Send + 'static>(
     result
 }
 
-fn forwards(want: Option<ProjectId>, pid: ProjectId, ev: &Event) -> bool {
+pub(super) fn forwards(want: Option<ProjectId>, pid: ProjectId, ev: &Event) -> bool {
     pid == NO_PROJECT
         || want.is_some_and(|want| {
             pid == want
@@ -653,10 +688,24 @@ fn forwards(want: Option<ProjectId>, pid: ProjectId, ev: &Event) -> bool {
         })
 }
 
-enum Next {
+pub(super) enum Next {
     Event(Arc<EventMsg>),
     Missed(u64),
     Closed,
+}
+
+async fn heard(
+    app: &App,
+    rx: &mut Option<Events>,
+    slow: Option<&mut Slow>,
+    project: Option<ProjectId>,
+    idle: bool,
+) -> Next {
+    match slow {
+        Some(slow) if idle => slow.next(rx, app, project).await,
+        Some(slow) => slow.while_nobody_reads(rx).await,
+        None => next_event(rx, project).await,
+    }
 }
 
 async fn next_event(rx: &mut Option<Events>, project: Option<ProjectId>) -> Next {
@@ -830,6 +879,25 @@ fn answer(
                 outcome: Outcome::Error(e),
             }),
         },
+        Call::EventsResume {
+            project_id,
+            common,
+            projects,
+        } => {
+            let asked = missed::Asked {
+                project_id,
+                common,
+                projects,
+            };
+            match resume(app, id, asked, sub) {
+                Ok(lines) => return Some(lines),
+                Err(e) => Some(Response {
+                    id,
+                    again: false,
+                    outcome: Outcome::Error(e),
+                }),
+            }
+        }
         Call::ChatDescribe { node_id } => {
             spawn_async_response(app, id, late, async move {
                 describe::describe(&app_c, node_id).await.and_then(to_value)
@@ -970,6 +1038,20 @@ fn answer(
         }),
     };
     resp.map(|r| encode(&r))
+}
+
+fn resume(app: &App, id: u64, asked: missed::Asked, sub: &mut Sub) -> Result<String, RpcError> {
+    let to = asked.project_id;
+    let (resumed, events) = missed::since(app, asked)?;
+    sub.resumed = Some((resumed.at.n, sub.project));
+    sub.project = to.or(sub.project);
+    let answer = encode(&Response {
+        id,
+        again: false,
+        outcome: Outcome::Result(to_value(resumed)?),
+    });
+    let events = events.iter().map(event_line);
+    Ok([answer].into_iter().chain(events).collect())
 }
 
 fn repos_changed(
@@ -1198,23 +1280,32 @@ fn canvas_set(
     app: &App,
     project: ProjectId,
     layout: CanvasLayout,
+    seen: Option<&Place>,
     sub: &mut Sub,
 ) -> Result<(), RpcError> {
+    let conflict = || {
+        let why = "another window changed this canvas: read it again";
+        Err(RpcError::new(ErrorCode::Conflict, why))
+    };
+    let its = Thing::of(Kind::Layout, project);
     let mut stored = app.canvases_stored();
     let times = stored.entry(project).or_default();
     match sub.canvases_seen.get(&project) {
-        Some(seen) if seen != times => {
-            return Err(RpcError::new(
-                ErrorCode::Conflict,
-                "another window changed this canvas: read it again",
-            ));
-        }
+        Some(seen) if seen != times => return conflict(),
         Some(_) => {}
-        None => drop(read_layout(app, project)?),
+        None => {
+            if let Some(seen) = seen
+                && !missed::has_not_changed(app, its, seen)?
+            {
+                return conflict();
+            }
+            drop(read_layout(app, project)?);
+        }
     }
     (app.store.set_canvas_layout(project, layout)).map_err(internal)?;
     *times += 1;
     sub.canvases_seen.insert(project, *times);
+    app.note(its, project);
     Ok(())
 }
 
@@ -1513,7 +1604,7 @@ fn dispatch(app: &Arc<App>, id: u64, call: Call, sub: &mut Sub) -> Result<Value,
             unlink,
             place,
             tile,
-            seen: _,
+            seen,
         } => to_value(crate::features::views::update(
             app,
             view_id,
@@ -1524,6 +1615,7 @@ fn dispatch(app: &Arc<App>, id: u64, call: Call, sub: &mut Sub) -> Result<Value,
                 unlink,
                 place,
                 tile,
+                seen,
             },
             &mut sub.views_seen,
         )?),
@@ -1713,11 +1805,11 @@ fn dispatch(app: &Arc<App>, id: u64, call: Call, sub: &mut Sub) -> Result<Value,
         Call::CanvasSet {
             project_id,
             layout,
-            seen: _,
+            seen,
         } => {
             project_exists(project_id)?;
             check_layout(&layout)?;
-            canvas_set(app, project_id, layout, sub)?;
+            canvas_set(app, project_id, layout, seen.as_ref(), sub)?;
             Ok(Value::Null)
         }
         Call::SettingsGet { scope, key } => Ok(store
@@ -1739,6 +1831,11 @@ fn dispatch(app: &Arc<App>, id: u64, call: Call, sub: &mut Sub) -> Result<Value,
             if crate::data::store::is_the_mark_of_old_words(&key) {
                 return Err(bad_request(
                     "old_words_gone cannot be set: Clerse sets it once the old words are gone",
+                ));
+            }
+            if crate::data::store::is_the_floor(&key) {
+                return Err(bad_request(
+                    "events_floor cannot be set: Clerse keeps it itself",
                 ));
             }
             if scope == "global" && key == "model" {
@@ -1904,8 +2001,7 @@ fn dispatch(app: &Arc<App>, id: u64, call: Call, sub: &mut Sub) -> Result<Value,
             sub.started.push(Started::Telling(shell_id));
             to_value(shell)
         }
-        Call::EventsResume { .. }
-        | Call::PictureRead { .. }
+        Call::PictureRead { .. }
         | Call::DirList { .. }
         | Call::FileRead { .. }
         | Call::FileSave { .. }
@@ -1921,6 +2017,7 @@ fn dispatch(app: &Arc<App>, id: u64, call: Call, sub: &mut Sub) -> Result<Value,
         | Call::TerminalWrite { .. }
         | Call::TerminalResize { .. } => Err(cannot_yet()),
         Call::NodeList { .. }
+        | Call::EventsResume { .. }
         | Call::ChatDescribe { .. }
         | Call::ProjectFiles { .. }
         | Call::CopyList { .. }

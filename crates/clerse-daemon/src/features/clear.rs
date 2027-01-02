@@ -120,6 +120,7 @@ pub(crate) fn clear_window(app: &Arc<App>, node_id: NodeId) -> Result<ChatCleare
     for node in cleared.nodes {
         app.emit(node.project_id, Event::NodeUpdated { node });
     }
+    views::note_rewritten(app, &cleared.cards)?;
     views::announce(app, cleared.cards);
     app.emit(
         node.project_id,
