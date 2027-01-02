@@ -1,13 +1,14 @@
 use std::io::{Read, Write};
-use std::net::{Shutdown, SocketAddr, TcpListener, TcpStream};
+use std::net::{Shutdown, SocketAddr, SocketAddrV4, TcpListener, TcpStream};
 use std::ops::Range;
 use std::sync::mpsc::{Receiver, SyncSender, sync_channel};
-use std::sync::{Arc, Condvar, Mutex, MutexGuard};
-use std::thread::JoinHandle;
+use std::sync::{Arc, Condvar, Mutex, MutexGuard, OnceLock, Weak};
+use std::thread::{JoinHandle, scope};
 use std::time::{Duration, Instant};
 
 const CHUNK: usize = 16 * 1024;
 const CHUNKS_UNDER_WAY: usize = 256;
+const LAST_DELIVERY: Duration = Duration::from_secs(60);
 const SEED: &str = "CLERSE_FAR_SEED";
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
@@ -38,7 +39,13 @@ struct Now {
     cut_after: [Option<u64>; 2],
     cuts: u64,
     ended: bool,
-    open: Vec<TcpStream>,
+    open: Vec<Weak<Connection>>,
+}
+
+struct Connection {
+    near: TcpStream,
+    far: OnceLock<TcpStream>,
+    cuts: u64,
 }
 
 struct Chunk {
@@ -60,14 +67,15 @@ impl Line {
         let door = std::thread::spawn({
             let road = road.clone();
             move || {
-                for near in listener.incoming() {
-                    if road.now().ended {
-                        return;
+                scope(|connections| {
+                    for near in listener.incoming().flatten() {
+                        let Some(connection) = road.open(near) else {
+                            return;
+                        };
+                        let road = &road;
+                        connections.spawn(move || carry(road, &connection, far));
                     }
-                    if let (Ok(near), Ok(far)) = (near, TcpStream::connect(far)) {
-                        connect(&road, near, far);
-                    }
-                }
+                });
             }
         });
         Line {
@@ -138,13 +146,39 @@ impl Road {
         self.changed.notify_all();
     }
 
+    fn open(&self, near: TcpStream) -> Option<Arc<Connection>> {
+        let mut now = self.now();
+        let connection = Arc::new(Connection {
+            near,
+            far: OnceLock::new(),
+            cuts: now.cuts,
+        });
+        now.open.retain(|other| other.strong_count() > 0);
+        now.open.push(Arc::downgrade(&connection));
+        (!now.ended).then_some(connection)
+    }
+
+    fn reaches<'a>(&self, connection: &'a Connection, far: TcpStream) -> Option<&'a TcpStream> {
+        let now = self.now();
+        (now.cuts == connection.cuts).then(|| connection.far.get_or_init(|| far))
+    }
+
     fn cut(&self) {
+        self.set(|now| now.cut(None));
+    }
+
+    fn cut_but_deliver_to(&self, receiver: &TcpStream, cuts: u64) {
         self.set(|now| {
-            now.cuts += 1;
-            for side in now.open.drain(..) {
-                let _ = side.shutdown(Shutdown::Both);
+            if now.cuts == cuts {
+                now.cut(Some(receiver));
             }
         });
+    }
+
+    fn end_unless_cut(&self, source: &TcpStream, cuts: u64) {
+        if self.now().cuts == cuts {
+            let _ = source.shutdown(Shutdown::Both);
+        }
     }
 
     fn is_open_at(&self, due: Instant, cuts: u64) -> bool {
@@ -163,46 +197,66 @@ impl Road {
         }
     }
 
-    fn before_the_cut(&self, way: Way, bytes: usize) -> (usize, bool) {
-        let left = &mut self.now().cut_after[way as usize];
+    fn before_the_cut(&self, way: Way, bytes: usize, cuts: u64) -> Option<(usize, bool)> {
+        let mut now = self.now();
+        if now.cuts != cuts {
+            return None;
+        }
+        let left = &mut now.cut_after[way as usize];
         match *left {
             Some(most) if most <= bytes as u64 => {
                 *left = None;
-                (most as usize, true)
+                Some((most as usize, true))
             }
             Some(most) => {
                 *left = Some(most - bytes as u64);
-                (bytes, false)
+                Some((bytes, false))
             }
-            None => (bytes, false),
+            None => Some((bytes, false)),
         }
     }
 }
 
-fn connect(road: &Arc<Road>, near: TcpStream, far: TcpStream) {
-    let same = |side: &TcpStream| side.try_clone().expect("a descriptor for the line");
-    for side in [&near, &far] {
-        side.set_nodelay(true).expect("a socket of the line");
-    }
-    let cuts = {
-        let mut now = road.now();
-        now.open.extend([same(&near), same(&far)]);
-        now.cuts
-    };
-    for (way, from, to) in [
-        (Way::There, same(&near), same(&far)),
-        (Way::Back, far, near),
-    ] {
-        let (sends, arriving) = sync_channel(CHUNKS_UNDER_WAY);
-        let source = same(&from);
-        let of_reader = road.clone();
-        std::thread::spawn(move || take(&of_reader, cuts, from, &sends));
-        let of_writer = road.clone();
-        std::thread::spawn(move || give(&of_writer, cuts, way, &arriving, to, &source));
+impl Now {
+    fn cut(&mut self, still_receives: Option<&TcpStream>) {
+        self.cuts += 1;
+        for connection in self.open.iter().filter_map(Weak::upgrade) {
+            for side in [Some(&connection.near), connection.far.get()] {
+                let Some(side) = side else { continue };
+                let receives = still_receives.is_some_and(|other| std::ptr::eq(other, side));
+                let _ = side.shutdown(match receives {
+                    true => Shutdown::Write,
+                    false => Shutdown::Both,
+                });
+            }
+        }
     }
 }
 
-fn take(road: &Road, cuts: u64, mut from: TcpStream, sends: &SyncSender<Chunk>) {
+fn carry(road: &Road, connection: &Connection, far: SocketAddr) {
+    let Connection { near, cuts, .. } = connection;
+    if !road.is_open_at(Instant::now(), *cuts) {
+        return;
+    }
+    let Ok(far) = TcpStream::connect(far) else {
+        return;
+    };
+    let Some(far) = road.reaches(connection, far) else {
+        return;
+    };
+    for side in [near, far] {
+        side.set_nodelay(true).expect("a socket of the line");
+    }
+    scope(|ways| {
+        for (way, from, to) in [(Way::There, near, far), (Way::Back, far, near)] {
+            let (sends, arriving) = sync_channel(CHUNKS_UNDER_WAY);
+            ways.spawn(move || take(road, *cuts, from, &sends));
+            ways.spawn(move || give(road, *cuts, way, &arriving, from, to));
+        }
+    });
+}
+
+fn take(road: &Road, cuts: u64, mut from: &TcpStream, sends: &SyncSender<Chunk>) {
     let mut bytes = vec![0; CHUNK];
     loop {
         let rate = road.now().bytes_per_second;
@@ -230,8 +284,8 @@ fn give(
     cuts: u64,
     way: Way,
     arriving: &Receiver<Chunk>,
-    mut to: TcpStream,
-    source: &TcpStream,
+    from: &TcpStream,
+    mut to: &TcpStream,
 ) {
     for Chunk { due, bytes } in arriving {
         if !road.is_open_at(due, cuts) {
@@ -242,14 +296,49 @@ fn give(
             let _ = to.shutdown(Shutdown::Write);
             return;
         }
-        let (most, is_cut) = road.before_the_cut(way, bytes.len());
+        let Some((most, is_cut)) = road.before_the_cut(way, bytes.len(), cuts) else {
+            return;
+        };
         let receiver_is_gone = to.write_all(&bytes[..most]).is_err();
         if is_cut {
-            return road.cut();
+            road.cut_but_deliver_to(to, cuts);
+            return deliver(to);
         }
         if receiver_is_gone {
-            let _ = source.shutdown(Shutdown::Both);
-            return;
+            return road.end_unless_cut(from, cuts);
         }
     }
+}
+
+fn deliver(mut to: &TcpStream) {
+    let limit = Instant::now() + LAST_DELIVERY;
+    let mut thrown_away = [0; CHUNK];
+    while !has_everything(to) {
+        let left = limit.saturating_duration_since(Instant::now());
+        let waits = !left.is_zero() && to.set_read_timeout(Some(left)).is_ok();
+        if !waits || !matches!(to.read(&mut thrown_away), Ok(1..)) {
+            break;
+        }
+    }
+    let _ = to.shutdown(Shutdown::Both);
+}
+
+fn has_everything(receiver: &TcpStream) -> bool {
+    let (Ok(SocketAddr::V4(here)), Ok(SocketAddr::V4(there))) =
+        (receiver.local_addr(), receiver.peer_addr())
+    else {
+        return true;
+    };
+    let named = |at: SocketAddrV4| {
+        let address = u32::from_ne_bytes(at.ip().octets());
+        format!("{address:08X}:{:04X}", at.port())
+    };
+    let (here, there) = (named(here), named(there));
+    let sockets = std::fs::read_to_string("/proc/net/tcp").unwrap();
+    let ours = sockets.lines().find_map(|socket| {
+        let mut fields = socket.split_whitespace().skip(1);
+        let is_ours = fields.next()? == here && fields.next()? == there;
+        is_ours.then(|| fields.nth(1))?
+    });
+    ours.is_none_or(|queues| queues.starts_with("00000000:"))
 }
