@@ -8,9 +8,7 @@ pub const BRIDGE: u32 = 1;
 
 const MAX_HOLDER: u64 = 16 * 1024;
 
-/// What `clerse-daemon connect` writes before it passes bytes on (REMOTE.md §1). It has no `Debug`:
-/// the key is in it.
-#[derive(Serialize, Deserialize, Clone, PartialEq, Eq)]
+#[derive(Serialize, Deserialize, Debug, Clone, PartialEq, Eq)]
 pub struct BridgeLine {
     pub clerse_bridge: u32,
     pub release: String,
@@ -25,6 +23,15 @@ pub struct BridgeLine {
 pub enum BridgeSays {
     Key { key: String },
     No { no: NoBridge, why: String },
+}
+
+impl std::fmt::Debug for BridgeSays {
+    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        match self {
+            BridgeSays::Key { .. } => f.write_str("Key { a secret }"),
+            BridgeSays::No { no, why } => write!(f, "No {{ {no:?}, {why:?} }}"),
+        }
+    }
 }
 
 #[derive(Serialize, Deserialize, Debug, Clone, Copy, PartialEq, Eq)]

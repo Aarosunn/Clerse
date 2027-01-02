@@ -11,6 +11,7 @@ use clerse_protocol::{
     ViewId, ViewItem, encode,
 };
 use futures::channel::mpsc::{UnboundedReceiver, unbounded};
+use rustix::process::{Pid, Signal};
 use std::collections::{HashMap, HashSet};
 use std::fs::{DirBuilder, File, OpenOptions};
 use std::io::{BufRead, BufReader, Write};
@@ -673,13 +674,23 @@ fn spawn_daemon(log: &Path, note: &Path) -> Result<Child, String> {
 }
 
 fn in_own_session(command: &mut Command) -> &mut Command {
-    // SAFETY: after the fork only one system call, `setsid`, which signal-safety(7) allows.
-    unsafe {
-        command.pre_exec(|| {
-            rustix::process::setsid()?;
-            Ok(())
-        })
-    }
+    session_of_its_own(command, None)
+}
+
+fn session_of_its_own(command: &mut Command, ends_with: Option<Pid>) -> &mut Command {
+    use rustix::process::{getppid, setsid};
+    let in_the_child = move || {
+        setsid()?;
+        let Some(us) = ends_with else { return Ok(()) };
+        #[cfg(target_os = "linux")]
+        rustix::process::set_parent_process_death_signal(Some(Signal::TERM))?;
+        match getppid() == Some(us) {
+            true => Ok(()),
+            false => Err(std::io::ErrorKind::BrokenPipe.into()),
+        }
+    };
+    // SAFETY: after the fork only system calls, which signal-safety(7) allows, and no allocation.
+    unsafe { command.pre_exec(in_the_child) }
 }
 
 #[cfg(any(test, feature = "test-support"))]

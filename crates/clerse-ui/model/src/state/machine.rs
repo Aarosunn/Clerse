@@ -5,7 +5,6 @@ use clerse_protocol::{MachineId, data_dir};
 use super::{Model, unix_ms};
 use crate::app::client::remote::Met;
 
-/// With a chat's or card's number it names that one of all machines (REMOTE.md §2).
 #[derive(Debug, Clone, Default, PartialEq, Eq, Hash)]
 pub enum MachineKey {
     #[default]
@@ -64,7 +63,6 @@ impl Model {
         self.of.key == MachineKey::Here
     }
 
-    /// The daemon's clock, which its times and deadlines are of.
     pub fn unix_ms(&self) -> i64 {
         unix_ms() + self.of.clock_ahead
     }

@@ -28,7 +28,7 @@ fn the_lines_of_the_bridge_are_those_of_the_page() {
 #[test]
 fn who_holds_the_data_is_read_without_making_or_keeping_anything() {
     let dir = tempfile::tempdir().unwrap();
-    let db = dir.path().join(crate::DB_FILE);
+    let db = dir.path().join("canvas.db");
     assert_eq!(holder(&db).unwrap(), Held::Free);
     assert_eq!(std::fs::read_dir(dir.path()).unwrap().count(), 0);
 

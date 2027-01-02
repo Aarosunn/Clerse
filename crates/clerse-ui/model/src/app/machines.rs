@@ -1,5 +1,3 @@
-//! The list of machines, `machines.json`: REMOTE.md §1.
-
 use clerse_protocol::{MachineId, data_dir};
 use serde::{Deserialize, Serialize};
 use serde_json::{Map, Value};

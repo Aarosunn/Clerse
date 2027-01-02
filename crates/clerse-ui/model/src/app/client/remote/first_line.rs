@@ -22,7 +22,6 @@ pub(super) struct Skipped {
     lines: usize,
 }
 
-/// What a login shell prints before the bridge's line is skipped, also on the same line.
 pub(super) fn read(
     reader: &mut BufReader<UnixStream>,
     skipped: &mut Skipped,

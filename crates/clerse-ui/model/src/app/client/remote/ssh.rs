@@ -1,12 +1,9 @@
 use rustix::io::retry_on_intr;
-use rustix::process::{
-    Pid, Signal, WaitId, WaitIdOptions, getpid, getppid, kill_process_group, setsid, waitid,
-};
+use rustix::process::{Pid, Signal, WaitId, WaitIdOptions, getpid, kill_process_group, waitid};
 use std::io::{self, ErrorKind, Read};
 use std::net::Shutdown;
 use std::os::fd::OwnedFd;
 use std::os::unix::net::UnixStream;
-use std::os::unix::process::CommandExt;
 use std::process::{Child, Command, Stdio};
 use std::sync::mpsc::{Sender, channel};
 use std::sync::{Arc, Condvar, Mutex, MutexGuard, OnceLock, PoisonError};
@@ -51,8 +48,6 @@ pub(super) fn version_in(said: &str) -> Option<Version> {
     Some((major.parse().ok()?, minor.parse().ok()?))
 }
 
-/// Our options reach no second `ssh` that this one starts for a jump host; its environment and its
-/// session do.
 pub(super) fn to_the_bridge(mut ssh: Command, name: &str, version: Option<Version>) -> Command {
     ssh.args(["-T", "-a", "-x", "-e", "none"]);
     let newer: &[&str] = match version >= Some((8, 7)) {
@@ -84,7 +79,6 @@ struct Now {
     has_said_all: bool,
 }
 
-/// Dropped, it ends its `ssh` without holding up the one who drops it.
 pub(in crate::app::client) struct Line(Arc<Running>);
 
 impl Line {
@@ -94,8 +88,8 @@ impl Line {
         ssh.stdin(OwnedFd::from(theirs.try_clone()?));
         ssh.stdout(OwnedFd::from(theirs));
         ssh.stderr(Stdio::piped());
-        end_with_us(&mut ssh);
-        let mut child = on_a_thread_that_stays(ssh)?;
+        super::super::session_of_its_own(&mut ssh, Some(getpid()));
+        let mut child = on_a_thread_that_outlives_it(ssh)?;
         let said = child.stderr.take();
         let running = Arc::new(Running {
             ours: kept,
@@ -105,7 +99,7 @@ impl Line {
         });
         let (listens, waits) = (running.clone(), running.clone());
         std::thread::spawn(move || listens.listen(said));
-        std::thread::spawn(move || waits.reap(child));
+        std::thread::spawn(move || waits.reap_under_the_lock(child));
         Ok((Line(running), ours))
     }
 
@@ -186,9 +180,7 @@ impl Running {
         self.changed.notify_all();
     }
 
-    /// The process is reaped under the lock that [`Running::end`] signals under: until then no other
-    /// process can have its number.
-    fn reap(&self, mut ssh: Child) {
+    fn reap_under_the_lock(&self, mut ssh: Child) {
         let ended = WaitIdOptions::EXITED | WaitIdOptions::NOWAIT;
         let _ = retry_on_intr(|| waitid(WaitId::Pid(self.session), ended));
         let mut now = self.now();
@@ -199,25 +191,7 @@ impl Running {
     }
 }
 
-fn end_with_us(ssh: &mut Command) {
-    let us = getpid();
-    let in_its_own_session = move || {
-        setsid()?;
-        #[cfg(target_os = "linux")]
-        rustix::process::set_parent_process_death_signal(Some(Signal::TERM))?;
-        let is_orphan = getppid() != Some(us);
-        match is_orphan {
-            true => Err(ErrorKind::BrokenPipe.into()),
-            false => Ok(()),
-        }
-    };
-    // SAFETY: after the fork only system calls, and nothing is allocated (signal-safety(7)).
-    unsafe { ssh.pre_exec(in_its_own_session) };
-}
-
-/// Linux sends the signal of [`end_with_us`] when the thread ends that started the process, not when
-/// the program does.
-fn on_a_thread_that_stays(ssh: Command) -> io::Result<Child> {
+fn on_a_thread_that_outlives_it(ssh: Command) -> io::Result<Child> {
     type Job = (Command, Sender<io::Result<Child>>);
     static STARTER: OnceLock<Sender<Job>> = OnceLock::new();
     let starter = STARTER.get_or_init(|| {

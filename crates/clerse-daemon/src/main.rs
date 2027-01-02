@@ -1,5 +1,5 @@
-use clerse_daemon::{Config, GUARD_ARG, RELAY_ARG, eprintln, run};
-use clerse_protocol::{BRIDGE_ARG, DB_FILE};
+use clerse_daemon::{Config, DB_FILE, GUARD_ARG, RELAY_ARG, eprintln, run};
+use clerse_protocol::BRIDGE_ARG;
 use std::path::PathBuf;
 use std::process::ExitCode;
 

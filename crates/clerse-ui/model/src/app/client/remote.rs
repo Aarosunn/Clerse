@@ -1,5 +1,3 @@
-//! The way to a daemon on another machine: REMOTE.md §1.
-
 mod first_line;
 mod ssh;
 mod words;
@@ -38,7 +36,6 @@ impl Default for Patience {
     }
 }
 
-/// A line that is dead is noticed by `ssh` itself after 10 to 15 seconds.
 const ANSWER_WAIT: Duration = Duration::from_secs(20);
 
 #[derive(Debug, Clone, PartialEq, Eq)]

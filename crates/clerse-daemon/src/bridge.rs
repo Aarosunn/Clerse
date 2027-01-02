@@ -1,4 +1,5 @@
-use clerse_protocol::{BRIDGE, BridgeLine, BridgeSays, DB_FILE, Held, NoBridge, holder, lock_path};
+use crate::DB_FILE;
+use clerse_protocol::{BRIDGE, BridgeLine, BridgeSays, Held, NoBridge, holder, lock_path};
 use serde_json::json;
 use std::fs::File;
 use std::io::{self, BufRead, BufReader, Write};
