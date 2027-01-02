@@ -308,7 +308,7 @@ impl ThreadWindow {
         self.hold_file();
         let Some(f) = &mut self.file else { return };
         if !self.behind_hub {
-            let key = SharedString::from(format!("live-file {}", f.path.display()));
+            let key = SharedString::from(format!("live-file {:?}", f.path));
             let card = cx.weak_entity();
             let every = match f.path {
                 FileAt::Here(_) => LOOK_EVERY,
