@@ -788,7 +788,7 @@ fn the_hub_says_where_a_chat_opens_and_its_message_when_the_input_lacks_it() {
     let rows = [
         "Folder: /w/shop",
         "Repo: /w/designs",
-        "Starts at once, in Auto mode",
+        "Opens in Auto mode",
         "Uses the quota of \u{201c}Work\u{201d}",
     ];
     let message = "\u{201c}Look.\u{201d}";

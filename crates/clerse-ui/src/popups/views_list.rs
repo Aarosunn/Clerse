@@ -10,28 +10,31 @@ use crate::app::workbench::{FlashAt, Workbench};
 use crate::canvas::paint::shown_agent;
 use crate::canvas::room::Beside;
 use crate::canvas::scene::{Rect, WinId, WinKind};
-use crate::popups::open_close::OpenClose;
+use crate::popups::after_close;
 use crate::viewer::{self, CollectionRow};
+
+#[derive(Clone, Copy)]
+struct Shown {
+    win: WinId,
+    serial: usize,
+    closing: bool,
+}
 
 #[derive(Default)]
 pub(crate) struct ViewsPopup {
-    open: OpenClose<WinId>,
+    shown: Option<Shown>,
+    serial: usize,
     fixture: Option<Vec<CollectionRow>>,
 }
 
 impl ViewsPopup {
     pub(crate) fn stands(&self) -> bool {
-        self.open.stands()
+        self.shown.is_some_and(|s| !s.closing)
     }
 
     #[cfg(test)]
     pub(crate) fn is_drawn(&self) -> bool {
-        self.open.shown().is_some()
-    }
-
-    #[cfg(test)]
-    pub(crate) fn serial(&self) -> Option<usize> {
-        self.open.shown().map(|s| s.serial)
+        self.shown.is_some()
     }
 }
 
@@ -46,7 +49,7 @@ fn empty_text(branch: bool) -> &'static str {
 impl Workbench {
     pub(crate) fn shut_left_popups(&mut self) {
         self.views.fixture = None;
-        self.views.open.drop_now();
+        self.views.shown = None;
         self.side_list.drop_now();
         self.remote.drop_now();
         self.btw.panel = None;
@@ -82,7 +85,7 @@ impl Workbench {
     pub(crate) fn sync_views_popup(&mut self, cx: &mut Context<Self>) {
         if self.scene.is_expanded() {
             self.views.fixture = None;
-            self.views.open.drop_now();
+            self.views.shown = None;
             if let Some(l) = self.live_mut()
                 && l.model.views_open()
             {
@@ -91,9 +94,32 @@ impl Workbench {
             }
         }
         let owner = self.views_owner();
-        let opened = self.sync_left_popup(|t| &mut t.views.open, owner, |_, _| true, cx);
-        if let (true, Some(win)) = (opened, owner) {
-            self.pan_for_left_popup(win);
+        match (owner, self.views.shown) {
+            (Some(win), Some(s)) if !s.closing => {
+                self.views.shown = Some(Shown { win, ..s });
+            }
+            (Some(win), _) => {
+                self.views.serial += 1;
+                let serial = self.views.serial;
+                self.views.shown = Some(Shown {
+                    win,
+                    serial,
+                    closing: false,
+                });
+                self.pan_for_left_popup(win);
+            }
+            (None, Some(s)) if !s.closing => {
+                self.views.shown = Some(Shown { closing: true, ..s });
+                after_close(cx, move |t| {
+                    if t.views
+                        .shown
+                        .is_some_and(|n| n.serial == s.serial && n.closing)
+                    {
+                        t.views.shown = None;
+                    }
+                });
+            }
+            _ => {}
         }
     }
 }
@@ -121,13 +147,13 @@ impl Workbench {
         beside: &mut Vec<Beside>,
         cx: &mut Context<Self>,
     ) -> Vec<AnyElement> {
-        let Some(s) = self.views.open.shown() else {
+        let Some(s) = self.views.shown else {
             return vec![];
         };
-        let Some((_, r)) = rects.iter().find(|(w, _)| *w == s.of) else {
+        let Some((_, r)) = rects.iter().find(|(w, _)| *w == s.win) else {
             return vec![];
         };
-        let (rows, branch) = self.views_rows(s.of);
+        let (rows, branch) = self.views_rows(s.win);
         let ids: Vec<ViewId> = rows.iter().map(|r| r.view).collect();
         let rows = rows
             .into_iter()
@@ -139,7 +165,7 @@ impl Workbench {
             })
             .collect();
         let (a, b) = (cx.entity().downgrade(), cx.entity().downgrade());
-        let agent = shown_agent(&self.windows, s.of, cx);
+        let agent = shown_agent(&self.windows, s.win, cx);
         let body = ui::views_list(
             rows,
             empty_text(branch),
@@ -164,7 +190,7 @@ impl Workbench {
             pad: LEFT_POPUP_PAD,
             agent,
         };
-        let shell = self.place_left_popup(s.of, *r, look, body, beside);
+        let shell = self.place_left_popup(s.win, *r, look, body, beside);
         vec![
             shell
                 .debug_selector(|| "views-panel".into())
@@ -182,12 +208,7 @@ impl Workbench {
     }
 
     pub(crate) fn open_view(&mut self, v: ViewId, cx: &mut Context<Self>) {
-        let from = self
-            .views
-            .open
-            .shown()
-            .map(|s| s.of)
-            .or(self.scene.selected);
+        let from = self.views.shown.map(|s| s.win).or(self.scene.selected);
         let Some(l) = self.live_mut() else {
             return;
         };
