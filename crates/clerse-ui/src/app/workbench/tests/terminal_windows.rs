@@ -8,7 +8,7 @@ use crate::terminal::TerminalCardView;
 use crate::viewer::card_win;
 use clerse_protocol::{
     CanvasLayout, Card, CardKind, NodeId, SectionLayout, SectionTile, ShellName, Terminal,
-    TerminalId, TerminalState,
+    TerminalId, TerminalState, ViewsWindow,
 };
 
 const LAPTOP: NodeId = 1;
@@ -745,6 +745,62 @@ fn an_undo_leaves_a_shell_opened_since_in_a_window(cx: &mut TestAppContext) {
         "{now}"
     );
     assert!(now.ends_with("1 3") || now.ends_with("3 1"), "{now}");
+}
+
+fn cards_sent(wb: &Entity<Workbench>, cx: &mut VisualTestContext) -> Vec<(NodeId, Vec<Card>)> {
+    let layouts = sent(wb, cx).into_iter().filter_map(|c| match c {
+        Call::CanvasSet { layout, .. } => Some(layout),
+        _ => None,
+    });
+    let last = layouts.last().expect("the layout is sent");
+    let of_shells = |w: &ViewsWindow| w.kind() == Some(CardKind::Terminal);
+    (last.sections.iter())
+        .flat_map(|s| s.windows.iter().map(|w| (s.root, w)))
+        .filter(|(_, w)| of_shells(w))
+        .map(|(chat, w)| (chat, w.cards.clone()))
+        .collect()
+}
+
+fn undo_after_opening(since: &[TerminalId], cx: &mut TestAppContext) {
+    let (wb, cx) = open_two(false, cx);
+    let windows = [
+        json!([{"id": 2, "cards": [{"terminal": 1}, {"terminal": 2}]}]),
+        json!([]),
+    ];
+    lay_out(&wb, cx, windows, json!([]));
+    let chat = At::Tile(OTHER, SectionTile::Chat, 0.5, 0.5);
+    drag(&wb, cx, Grab::Card(1), chat);
+    let opened: Vec<Card> = since.iter().copied().map(card).collect();
+    wb.update(cx, |t, _| {
+        let l = t.live_mut().unwrap();
+        let mut all: Vec<SectionLayout> = l.sections.iter().map(|d| d.layout.clone()).collect();
+        let into = all[1].windows.iter_mut().find(|w| w.cards == [card(1)]);
+        into.unwrap().cards.extend(&opened);
+        let calls = l.model.arrange(&[], &all, None);
+        l.send_all(calls);
+        l.dirty = true;
+    });
+    draw(cx);
+    let both = [vec![card(1)], opened.clone()].concat();
+    let moved = vec![(LAPTOP, vec![card(2)]), (OTHER, both)];
+    assert_eq!(cards_sent(&wb, cx), moved);
+    let back = vec![(LAPTOP, vec![card(1), card(2)]), (OTHER, opened)];
+    for _ in 0..2 {
+        step(&wb, cx, true);
+        assert_eq!(cards_sent(&wb, cx), back, "undone");
+        step(&wb, cx, false);
+        assert_eq!(cards_sent(&wb, cx), moved, "done again");
+    }
+}
+
+#[gpui::test]
+fn an_undo_saves_a_shell_opened_since_once(cx: &mut TestAppContext) {
+    undo_after_opening(&[3], cx);
+}
+
+#[gpui::test]
+fn an_undo_saves_each_of_several_shells_opened_since_once(cx: &mut TestAppContext) {
+    undo_after_opening(&[3, 4, 5], cx);
 }
 
 #[gpui::test]
