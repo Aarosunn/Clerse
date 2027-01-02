@@ -190,6 +190,12 @@ fn running_in(processes: &str) -> Vec<Pid> {
     ours.filter_map(pid).filter_map(Pid::from_raw).collect()
 }
 
+fn parent(pid: &Pid) -> Option<Pid> {
+    let status = std::fs::read_to_string(format!("/proc/{pid}/status")).ok()?;
+    let parent = status.lines().find_map(|l| l.strip_prefix("PPid:"))?;
+    Pid::from_raw(parent.trim().parse().ok()?)
+}
+
 fn ends(process: &OwnedFd) {
     let limit = Timespec::try_from(LIMIT).unwrap();
     let mut end = [PollFd::new(process, PollFlags::IN)];
@@ -239,6 +245,8 @@ fn nothing_is_left_after_a_test_that_panics() {
         };
         let ssh = Pid::from_raw(ssh.parse().unwrap()).unwrap();
         let mut all = running_in(processes);
+        let bwrap_that_reaps_the_first: Vec<_> = all.iter().filter_map(parent).collect();
+        all.extend(bwrap_that_reaps_the_first);
         all.push(ssh);
         let open = |pid| match pidfd_open(pid, PidfdFlags::empty()) {
             Err(Errno::SRCH) => None,
