@@ -92,16 +92,23 @@ pub(crate) fn answer_start(answer: &str, plain: bool, max: usize) -> String {
 #[cfg(test)]
 mod tests {
     use super::*;
-    use crate::state::tests::aside;
+    use crate::state::tests;
+
+    fn aside(id: i64, node: i64) -> Aside {
+        Aside {
+            created_at: 0,
+            ..tests::aside(id, Some(node), NodeStatus::Done)
+        }
+    }
 
     #[test]
     fn history_rows_say_what_an_unanswered_or_failed_btw_has_instead_of_an_answer() {
-        let mut waiting = aside(1, Some(2), NodeStatus::Done);
+        let mut waiting = aside(1, 2);
         waiting.status = NodeStatus::Streaming;
-        let mut failed = aside(2, Some(2), NodeStatus::Done);
+        let mut failed = aside(2, 2);
         failed.status = NodeStatus::Error;
         failed.content.error = Some("no quota".into());
-        let mut done = aside(3, Some(2), NodeStatus::Done);
+        let mut done = aside(3, 2);
         done.content.text = "Because.".into();
         done.branch_node_id = Some(9);
         let rows = history_rows(&[&waiting, &failed, &done], 60_000);
@@ -123,7 +130,7 @@ mod tests {
     #[test]
     fn an_answer_is_drawn_as_markdown_and_its_shut_row_has_no_signs() {
         let row = |text: &str, failed: bool| {
-            let mut a = aside(1, Some(2), NodeStatus::Done);
+            let mut a = aside(1, 2);
             if failed {
                 a.status = NodeStatus::Error;
                 a.content.error = Some(text.into());
