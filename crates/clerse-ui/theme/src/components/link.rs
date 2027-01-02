@@ -22,6 +22,7 @@ impl Global for OnLinkPress {}
 pub struct LinkPanel {
     pub address: SharedString,
     pub host: Option<SharedString>,
+    pub not_opened: Option<SharedString>,
     pub on_open: Option<RingHandler>,
     pub on_copy: RingHandler,
 }
@@ -46,6 +47,12 @@ pub fn link_panel(p: LinkPanel) -> gpui::Stateful<Div> {
             .whitespace_normal()
             .child(SharedString::from(format!("Host: {h}")))
     });
+    let not_opened = p.not_opened.map(|why| {
+        text(TYPE_META, TEXT_HINT)
+            .debug_selector(|| "link-not-opened".into())
+            .whitespace_normal()
+            .child(why)
+    });
     let open = (p.on_open).map(|on| popout_button("link-open", "Open", true, on));
     let copy = popout_button("link-copy", "Copy", false, p.on_copy);
     panel_box("link-panel".into(), true, AgentLook::Claude)
@@ -56,6 +63,7 @@ pub fn link_panel(p: LinkPanel) -> gpui::Stateful<Div> {
         .p(u(12.))
         .child(scroll_list("link-address-thumb", div(), address))
         .children(host)
+        .children(not_opened)
         .child(div().flex().gap(u(8.)).children(open).child(copy))
 }
 

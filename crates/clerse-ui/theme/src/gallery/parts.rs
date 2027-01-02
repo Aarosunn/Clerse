@@ -1477,6 +1477,7 @@ pub(super) fn parts_page() -> impl IntoElement {
         .child(at((600., 1726., 400., 130.)).child(link_panel(LinkPanel {
             address: s("https://\u{430}pple.com/account?next=/orders"),
             host: Some(s("xn--pple-43d.com")),
+            not_opened: None,
             on_open: Some(std::rc::Rc::new(|_, _| {})),
             on_copy: std::rc::Rc::new(|_, _| {}),
         })))

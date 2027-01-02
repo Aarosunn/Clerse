@@ -21,6 +21,10 @@ fn opens_from_elsewhere(address: &str) -> bool {
     Url::parse(address).is_ok_and(is_shown_there)
 }
 
+fn names_a_file(address: &str) -> bool {
+    Url::parse(address).is_ok_and(|url| url.scheme() == "file")
+}
+
 fn spelled_out(address: &str) -> String {
     let hides = |c: char| {
         c.is_control()
@@ -74,13 +78,16 @@ impl Workbench {
                 this.update(cx, Workbench::close_words).ok();
             })
         };
-        let is_from_here = (self.live_ref()).is_none_or(|live| live.model.is_of_this_machine());
+        let far = (self.live_ref()).filter(|live| !live.model.is_of_this_machine());
+        let is_from_here = far.is_none();
+        let is_elsewhere = far.filter(|_| names_a_file(address));
         let may_open = opens(address) && (is_from_here || opens_from_elsewhere(address));
         ui::LinkCard {
             at,
             panel: ui::LinkPanel {
                 address: spelled_out(address).into(),
                 host: host_read_otherwise(address).map(Into::into),
+                not_opened: is_elsewhere.map(|live| live.model.file_is_elsewhere().into()),
                 on_open: may_open.then(|| act(|address, cx| cx.open_url(address))),
                 on_copy: act(|address, cx| {
                     cx.write_to_clipboard(gpui::ClipboardItem::new_string(address.into()));
