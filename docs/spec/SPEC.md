@@ -1,6 +1,6 @@
 # Clerse spec
 
-Wire contract: `PROTOCOL.md`. Messages between chats: `MESSAGES.md`. Five chats on a canvas: `CANVAS.md`. Repos of a chat: `REPOS.md`. Terminals: `TERMINAL.md`. Why a rule changed: `DECISIONS.md` (ADRs). Changing a §4 decision needs an ADR entry there.
+Wire contract: `PROTOCOL.md`. Messages between chats: `MESSAGES.md`. Five chats on a canvas: `CANVAS.md`. Repos of a chat: `REPOS.md`. Terminals: `TERMINAL.md`. Extensions: `SPRIGS.md`. Why a rule changed: `DECISIONS.md` (ADRs). Changing a §4 decision needs an ADR entry there.
 
 ## 1. What Clerse is and is not
 
@@ -93,7 +93,7 @@ Do not build until asked; keep the seam.
 - Code Mode: the `--tools` constant in `drivers/claude/command.rs`.
 - Antigravity (Gemini) runs chats, basics only (`drivers/acp`, ADR 0035); its own subagents, side questions, images, shells, plan list and command list are not built, nor a typed answer in one of its forms. Another CLI: the steps are in DRIVERS.md §8.
 - Remote control, messages into a running reply, a question answered by a copy of a chat: not planned with `MESSAGES.md`.
-- Plugin host: new protocol methods only; nothing reserved.
+- Sprigs, the extensions of Clerse: designed, not built (`SPRIGS.md`, ADR 0053). The core never names one; the first is LaTeX, woven into the core today. Sprigs of other people are an open question; nothing is reserved for them.
 - Other clients (Quickshell/C++, web) and a Windows transport: the socket protocol is the only contract.
 - Thinking in the chat: the daemon sends and keeps it, the app does not draw it.
 - Read mode (cut, in git history), messaging a subagent, a branch line following a scrolled-away message, the Hub's Files and Columns views, fallback tool row, long-output tail, plan approval card, plan auto-update.
