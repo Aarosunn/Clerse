@@ -68,7 +68,7 @@ pub(crate) fn opening(req: &PermissionRequest) -> Option<PermOpening> {
     let quota = plain_line(&format!("Uses the quota of \u{201c}{account}\u{201d}"));
     Some(PermOpening {
         rows: folder.into_iter().chain(repos).collect(),
-        says: vec!["Starts at once, in Auto mode".into(), quota.into()],
+        says: vec!["Opens in Auto mode".into(), quota.into()],
     })
 }
 

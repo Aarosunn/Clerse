@@ -688,7 +688,7 @@ fn a_card_that_opens_a_chat_says_so_in_words() {
 fn the_rows_of_an_opening_say_where_and_on_whose_quota() {
     let says = |account: &str| {
         let quota = format!("Uses the quota of \u{201c}{account}\u{201d}");
-        vec!["Starts at once, in Auto mode".into(), quota.into()]
+        vec!["Opens in Auto mode".into(), quota.into()]
     };
     let row = |label, place: &str, is_path| PermOpeningRow {
         label,
@@ -720,6 +720,30 @@ fn the_rows_of_an_opening_say_where_and_on_whose_quota() {
         let card = ask_card(opens_a_chat("mcp__clerse__open_chat", opens));
         let says = says(account);
         assert_eq!(card.opening, Some(PermOpening { rows, says }), "{kind}");
+    }
+}
+
+#[test]
+fn a_card_that_names_a_question_first_does_not_say_the_chat_starts_at_once() {
+    let waits = "this folder has its own Claude settings: you are asked about them before the \
+                 agent runs";
+    for (tool, kind) in [
+        ("mcp__clerse__open_chat", "new"),
+        ("mcp__clerse__branch_chat", "branch"),
+    ] {
+        let opens =
+            json!({"kind": kind, "text": "t", "outcome": {"starts": {"account": "Claude"}}});
+        let mut req = opens_a_chat(tool, opens);
+        req.details = vec![waits.into()];
+        let card = ask_card(req);
+        let says = card.opening.map(|opening| opening.says);
+        let quota = "Uses the quota of \u{201c}Claude\u{201d}";
+        assert_eq!(
+            says,
+            Some(vec!["Opens in Auto mode".into(), quota.into()]),
+            "{kind}"
+        );
+        assert_eq!(card.details, [waits], "{kind}");
     }
 }
 

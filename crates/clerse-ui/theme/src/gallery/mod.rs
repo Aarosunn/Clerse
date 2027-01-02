@@ -82,7 +82,7 @@ fn sample_opening() -> PermOpening {
     PermOpening {
         rows: vec![row("Folder", "/srv/shop"), row("Repo", "/srv/designs")],
         says: vec![
-            "Starts at once, in Auto mode".into(),
+            "Opens in Auto mode".into(),
             "Uses the quota of \u{201c}Claude\u{201d}".into(),
         ],
     }
