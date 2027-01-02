@@ -168,6 +168,15 @@ impl Repo {
         self.git("work", &["commit", "-q", "-m", message]);
     }
 
+    fn on_dock(&self, crates: &[(&str, &str, &str)]) {
+        for (folder, name, more) in crates {
+            self.write(&format!("{folder}/Cargo.toml"), &crate_with(name, more));
+        }
+        self.commit("dock");
+        self.git("work", &["branch", "-f", "dock"]);
+        self.git("work", &["push", "-q", "origin", "dock"]);
+    }
+
     fn fault(&self, line: &str) {
         fs::write(self.at("stand-ins/faults"), line).unwrap();
     }
@@ -408,6 +417,69 @@ fn packages_a_crate_that_no_list_names_counts_as_core() {
     let uses = "[package.metadata.why]\nold = \"why\"\n[dependencies]\nold = \"1\"\n";
     repo.write("new/Cargo.toml", &crate_with("clerse-new", uses));
     repo.job().stopped("clerse-new old");
+}
+
+const USES_OLD: &str = "[dependencies]\nold = \"1\"\n";
+const TESTS_WITH_OLD: &str = "[dev-dependencies]\nold = \"1\"\n";
+
+#[test]
+fn packages_a_new_crate_may_use_what_a_core_crate_used_before() {
+    for name in ["clerse-new", "clerse-genui"] {
+        let repo = Repo::new();
+        repo.on_dock(&[("daemon", "clerse-daemon", USES_OLD)]);
+        repo.write("daemon/Cargo.toml", &crate_with("clerse-daemon", ""));
+        repo.write("new/Cargo.toml", &crate_with(name, USES_OLD));
+        let ended = repo.job();
+        ended.passed();
+        ended.told(&format!("{name} is a new crate"));
+        ended.told("old");
+    }
+}
+
+#[test]
+fn packages_a_crate_that_was_there_needs_the_yes_also_for_what_another_used() {
+    let repo = Repo::new();
+    let ui = ("ui", "clerse-ui", "");
+    repo.on_dock(&[("daemon", "clerse-daemon", USES_OLD), ui]);
+    repo.write("ui/Cargo.toml", &crate_with("clerse-ui", USES_OLD));
+    repo.job().stopped("clerse-ui old");
+}
+
+#[test]
+fn packages_a_new_crate_needs_the_yes_for_what_only_crates_outside_the_core_used() {
+    for (folder, name) in [
+        ("math", "clerse-math"),
+        ("crates/vendor/gpui", "gpui"),
+        ("crates/vendor/copy", "clerse-daemon"),
+    ] {
+        let repo = Repo::new();
+        repo.on_dock(&[(folder, name, USES_OLD)]);
+        repo.write("new/Cargo.toml", &crate_with("clerse-new", USES_OLD));
+        repo.job().stopped("clerse-new old");
+    }
+}
+
+#[test]
+fn packages_a_new_crate_needs_the_yes_to_ship_what_only_tests_used() {
+    let given = |before: &str, after: &str| {
+        let repo = Repo::new();
+        repo.on_dock(&[("daemon", "clerse-daemon", before)]);
+        repo.write("new/Cargo.toml", &crate_with("clerse-new", after));
+        repo.job()
+    };
+    given(TESTS_WITH_OLD, USES_OLD).stopped("clerse-new old");
+    given(TESTS_WITH_OLD, &[TESTS_WITH_OLD, USES_OLD].concat()).stopped("clerse-new old");
+    given(TESTS_WITH_OLD, TESTS_WITH_OLD).passed();
+    given(USES_OLD, TESTS_WITH_OLD).passed();
+}
+
+#[test]
+fn packages_a_new_crate_is_stopped_by_a_fault_in_what_it_takes_over() {
+    let repo = Repo::new();
+    repo.on_dock(&[("daemon", "clerse-daemon", USES_OLD)]);
+    repo.fault(OLD_IS_BAD);
+    repo.write("new/Cargo.toml", &crate_with("clerse-new", USES_OLD));
+    repo.job().stopped("RUSTSEC-2027-0002");
 }
 
 #[test]
