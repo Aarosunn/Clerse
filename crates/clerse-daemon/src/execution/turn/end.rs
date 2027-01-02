@@ -167,6 +167,13 @@ impl Turn {
         });
     }
 
+    pub(super) fn end_stopped(&mut self, may_run: Option<&'static str>) {
+        match may_run {
+            Some(why) => self.fail(EndReason::CliError, why.into()),
+            None => self.fail(EndReason::Cancelled, "cancelled".into()),
+        }
+    }
+
     pub(super) fn fail_gone(&mut self, gone: Gone) {
         eprintln!(
             "clerse-daemon: turn for node {} failed: {}",

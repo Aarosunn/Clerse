@@ -2205,3 +2205,163 @@ async fn a_reply_whose_cli_died_is_logged_with_its_signal_and_not_its_last_words
     assert!(said.contains(&line), "{said:?}");
     assert!(!said.concat().contains("Quittenbaum"), "{said:?}");
 }
+
+#[tokio::test]
+async fn a_reply_that_its_cli_ends_as_failed_is_logged_with_reason_and_status_and_no_words() {
+    for (api_status, said) in [(Some(529), " (api_status 529)"), (None, "")] {
+        let (_dir, _app, mut turn) = new_turn();
+        crate::log::take_said();
+        turn.handle(ended(End::Failed {
+            reason: EndReason::Overloaded,
+            api_status,
+            message: "Quittenbaum".into(),
+        }));
+        let id = turn.node.id;
+        let line = format!("clerse-daemon: turn for node {id} failed: Overloaded{said}");
+        assert_eq!(crate::log::take_said(), [line]);
+        assert_eq!(turn.node.content.error.as_deref(), Some("Quittenbaum"));
+    }
+}
+
+#[tokio::test]
+async fn a_reply_that_was_stopped_or_is_tried_again_is_not_logged_as_failed() {
+    for end in [End::Interrupted, End::SessionGone, End::Completed] {
+        let (_dir, _app, mut turn) = new_turn();
+        turn.retry = Some(Retry::Text(Told::just(PromptText::own("again"))));
+        crate::log::take_said();
+        turn.handle(ended(end));
+        let said = crate::log::take_said().concat();
+        assert!(!said.contains("failed"), "{said}");
+    }
+}
+
+#[test]
+fn a_stopped_reply_that_may_still_run_says_so_in_the_log() {
+    for (may_run, said) in [
+        (Some("it may still run"), "CliError: it may still run"),
+        (None, "Cancelled"),
+    ] {
+        let (_dir, _app, mut turn) = new_turn();
+        crate::log::take_said();
+        turn.end_stopped(may_run);
+        let id = turn.node.id;
+        let line = format!("clerse-daemon: turn for node {id} failed: {said}");
+        assert_eq!(crate::log::take_said(), [line]);
+        let shown = may_run.unwrap_or("cancelled");
+        assert_eq!(turn.node.content.error.as_deref(), Some(shown));
+    }
+}
+
+#[tokio::test]
+async fn a_reply_whose_session_and_chat_are_gone_says_so_in_the_log() {
+    let (dir, _app, mut turn) = new_turn();
+    let db = rusqlite::Connection::open(dir.path().join("clerse.db")).unwrap();
+    let broken = "UPDATE nodes SET content_json = '1' WHERE id = ?1";
+    db.execute(broken, [turn.chat_root]).unwrap();
+    turn.setup.cli.bin = "/nowhere/claude".into();
+    turn.node.parent_id = None;
+    turn.retry = Some(Retry::History {
+        last: turn.chat_root,
+        root: PathBuf::new(),
+        account: 1,
+        prompt: PromptText::own("again"),
+    });
+    let (session, script) = script::session(1);
+    script.says.send(ended(End::SessionGone)).unwrap();
+    let whose = Parked {
+        tip: 7,
+        project_id: turn.project_id,
+        chat_root: turn.chat_root,
+        setup: turn.setup.clone(),
+    };
+    pool::park(&turn.app, whose, parked(&turn, session));
+    turn.reuse = Some(Reuse {
+        tip: 7,
+        stopped: None,
+    });
+    crate::log::take_said();
+    turn.run_turn(Origin::New, prompt()).await;
+    let line = format!(
+        "clerse-daemon: turn for node {} failed: CliError: its session is gone, and the chat \
+         could not be read",
+        turn.node.id
+    );
+    let said = crate::log::take_said();
+    assert!(said.contains(&line), "{said:?}");
+}
+
+#[tokio::test]
+async fn a_cli_that_is_not_started_says_why_in_the_log() {
+    let changed = |turn: &mut Turn| {
+        let folder = turn.setup.cwd().to_path_buf();
+        turn.setup.folders = Folders::unread(&folder);
+    };
+    let aside = |turn: &mut Turn| turn.setup.purpose = Purpose::Aside;
+    let cases: [(Driver, &dyn Fn(&mut Turn), &str); 3] = [
+        (
+            Driver::Claude,
+            &changed,
+            "the folder's Claude settings changed before this start",
+        ),
+        (
+            Driver::Antigravity,
+            &changed,
+            "the folder's files for Antigravity changed before this start",
+        ),
+        (
+            Driver::Antigravity,
+            &aside,
+            "Antigravity cannot be used for this",
+        ),
+    ];
+    for (driver, with, why) in cases {
+        let (_dir, _app, mut turn) = new_turn();
+        turn.setup.cli.driver = driver;
+        turn.setup.cli.bin = "/nowhere/cli".into();
+        with(&mut turn);
+        crate::log::take_said();
+        turn.run_once(None, &Origin::New, &prompt()).await;
+        let id = turn.node.id;
+        let line = format!("clerse-daemon: turn for node {id} failed: CliError: {why}");
+        assert_eq!(crate::log::take_said(), [line]);
+    }
+}
+
+#[tokio::test]
+async fn a_mode_that_was_not_picked_is_logged_without_its_name() {
+    use std::os::unix::fs::PermissionsExt;
+    let (dir, _app, mut turn) = new_turn();
+    let bin = dir.path().join("agy");
+    let agy = r#"#!/bin/sh
+while read -r line; do
+    id=$(echo "$line" | grep -oE '"id":[0-9]+' | head -n 1)
+    case "$line" in
+        *'"initialize"'*)
+            result='{"protocolVersion":1,"agentInfo":{"version":"1.6.0"},"agentCapabilities":{}}' ;;
+        *'"session/prompt"'*)
+            echo '{"method":"session/update","params":{"sessionId":"s","update":{"sessionUpdate":"current_mode_update","currentModeId":"Quittenbaum"}}}'
+            continue ;;
+        *)
+            result='{"sessionId":"s","configOptions":[{"id":"mode","category":"mode","currentValue":"auto"}]}' ;;
+    esac
+    echo "{$id,\"result\":$result}"
+done
+"#;
+    std::fs::write(&bin, agy).unwrap();
+    std::fs::set_permissions(&bin, std::fs::Permissions::from_mode(0o755)).unwrap();
+    turn.setup.cli.bin = bin;
+    turn.setup.cli.driver = Driver::Antigravity;
+    crate::log::take_said();
+    turn.run_once(None, &Origin::New, &prompt()).await;
+    let error = turn.node.content.error.clone().unwrap();
+    assert!(error.contains("Quittenbaum"), "the chat shows it: {error}");
+    let said = crate::log::take_said();
+    let failed = format!(
+        "clerse-daemon: turn for node {} failed: CliError",
+        turn.node.id
+    );
+    let why = "clerse-daemon: warn: Antigravity went into a mode that was not picked";
+    assert!(said.contains(&why.to_owned()), "{said:?}");
+    assert!(said.contains(&failed), "{said:?}");
+    assert!(!said.concat().contains("Quittenbaum"), "{said:?}");
+}

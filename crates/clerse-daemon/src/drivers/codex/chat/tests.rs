@@ -1578,6 +1578,45 @@ async fn a_message_that_codex_refused_is_logged_without_its_words() {
 }
 
 #[tokio::test]
+async fn a_message_that_codex_did_not_confirm_is_logged() {
+    let limits = Limits {
+        request: Duration::from_millis(100),
+        ..Limits::default()
+    };
+    let mut chat = chat(limits).await;
+    chat.send("Quittenbaum").unwrap();
+    assert_eq!(chat.codex.sent().await["method"], "turn/start");
+    crate::log::take_said();
+    failed_because(&chat.ends().await);
+    let line =
+        "clerse-daemon: warn: Codex did not confirm the message in time; it may still run it";
+    assert_eq!(crate::log::take_said(), [line]);
+}
+
+#[tokio::test]
+async fn changed_rights_are_logged_without_what_codex_sent() {
+    let mut settings = settings_of(Access::Auto);
+    settings["cwd"] = json!("/Quittenbaum");
+    let in_a_turn = ["clerse-daemon: warn: Codex changed this chat's rights"];
+    for (runs, said) in [(true, &in_a_turn[..]), (false, &[])] {
+        let mut chat = chat(Limits::default()).await;
+        if runs {
+            chat.runs("x").await;
+        }
+        crate::log::take_said();
+        chat.now_has("t", settings.clone()).await;
+        if runs {
+            assert!(failed_because(&chat.ends().await).contains("Quittenbaum"));
+        }
+        let gone = timeout(SOON, chat.session.next()).await.expect("an end");
+        let gone = gone.unwrap_err();
+        assert!(gone.message.contains("Quittenbaum"), "{gone:?}");
+        assert_eq!(gone.for_log(), "CliError: Codex changed this chat's rights");
+        assert_eq!(crate::log::take_said(), said);
+    }
+}
+
+#[tokio::test]
 async fn a_codex_that_ends_in_a_chat_says_its_status_to_the_log() {
     let mut chat = chat(Limits::default()).await;
     chat.runs("x").await;

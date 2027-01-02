@@ -542,10 +542,7 @@ impl Turn {
         if left == Left::Stopped {
             session.kill();
             self.ended(&mut session).await;
-            match session.may_run() {
-                Some(why) => self.fail(EndReason::CliError, why.into()),
-                None => self.fail(EndReason::Cancelled, "cancelled".into()),
-            }
+            self.end_stopped(session.may_run());
         } else if let Left::Unsaved(why) = left {
             session.kill();
             self.ended(&mut session).await;
