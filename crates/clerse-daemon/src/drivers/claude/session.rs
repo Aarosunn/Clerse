@@ -328,7 +328,7 @@ impl Session for ClaudeSession {
             Some(why) => Gone {
                 reason: EndReason::CliError,
                 message: why.into(),
-                log: Some(log),
+                log: Some(format!("{log}: {why}")),
             },
             None => Gone {
                 reason: EndReason::Crashed,
@@ -642,6 +642,17 @@ exec sleep 60"#;
                 }
             }
         }
+    }
+
+    #[tokio::test]
+    async fn a_claude_stopped_for_changed_settings_says_so_in_the_log() {
+        let lines = r#"echo '{"type":"system","subtype":"init","session_id":"s"}'
+exec sleep 60"#;
+        let (_dir, mut session) = said_hi_to_with(lines, Some(Box::new(|| false)));
+        let gone = tokio::time::timeout(Duration::from_secs(8), session.next()).await;
+        let log = gone.expect("its end").unwrap_err().for_log();
+        assert!(log.starts_with("CliError: claude was stopped ("), "{log}");
+        assert!(log.contains("settings changed while"), "{log}");
     }
 
     #[tokio::test]
