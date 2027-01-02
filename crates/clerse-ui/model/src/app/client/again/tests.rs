@@ -1,7 +1,8 @@
 use clerse_protocol::*;
 use proptest::prelude::*;
-use serde_json::json;
+use serde_json::{Value, json};
 
+use crate::hub::live::{self, Click};
 use stand_in::{App, StandIn};
 
 mod stand_in;
@@ -37,9 +38,13 @@ fn asks(input: &str) -> PermissionRequest {
 }
 
 fn allow() -> Call {
+    answer(Decision::Allow)
+}
+
+fn answer(decision: Decision) -> Call {
     Call::PermissionRespond {
         request_id: "2:1".into(),
-        decision: Decision::Allow,
+        decision,
         updated_input: None,
         message: None,
     }
@@ -137,6 +142,95 @@ fn an_answer_goes_again_only_to_the_request_that_was_shown() {
             false => assert_eq!(waits, [&now.input], "the card of the other one waits"),
         }
     }
+}
+
+fn allowed_and_cut() -> (StandIn, App) {
+    let mut daemon = StandIn::new();
+    daemon.waiting = vec![asks("rm -r .")];
+    let mut app = App::open(&mut daemon);
+    clicks(&mut app, allow());
+    app.cut_before_it_arrives();
+    (daemon, app)
+}
+
+fn presses_in_the_hub(app: &mut App, keys: &[&str]) {
+    app.live.model.with_menu(|menu, live| {
+        live::click(menu, live, Click::Waiting);
+        for key in keys {
+            live::key(menu, live, key);
+        }
+    });
+}
+
+#[test]
+fn an_answer_changed_without_a_connection_ends_the_older_one() {
+    let (mut daemon, mut app) = allowed_and_cut();
+    clicks(&mut app, answer(Decision::Deny));
+    assert_eq!(app.live.model.status, "not connected");
+    app.comes_back(&mut daemon);
+    assert_eq!(daemon.answered, []);
+    assert_eq!(app.live.model.permissions.len(), 1, "the card asks again");
+}
+
+#[test]
+fn of_two_answers_that_were_lost_only_the_newer_one_goes_again() {
+    let (mut daemon, mut app) = allowed_and_cut();
+    app.connects(&daemon);
+    clicks(&mut app, answer(Decision::Deny));
+    app.cut_before_it_arrives();
+    app.comes_back(&mut daemon);
+    let denied = (json!({"command": "rm -r ."}), Decision::Deny);
+    assert_eq!(daemon.answered, [denied]);
+    assert!(app.live.model.permissions.is_empty());
+}
+
+#[test]
+fn an_answer_in_the_hub_ends_the_older_one_before_it_goes_out() {
+    let mut went = vec![];
+    for (keys, late) in [(&["n"][..], false), (&["n"], true), (&["n", "u"], false)] {
+        let (mut daemon, mut app) = allowed_and_cut();
+        presses_in_the_hub(&mut app, keys);
+        if late {
+            app.live.model.on_late();
+        }
+        app.comes_back(&mut daemon);
+        match daemon.answered[..] {
+            [] => assert_eq!(app.live.model.permissions.len(), 1),
+            _ => went.push((keys, late)),
+        }
+    }
+    assert_eq!(went, [], "the older answer went out");
+}
+
+#[test]
+fn an_answer_in_the_hub_ends_one_that_is_still_on_its_way() {
+    let mut daemon = StandIn::new();
+    daemon.waiting = vec![asks("rm -r .")];
+    let mut app = App::open(&mut daemon);
+    clicks(&mut app, allow());
+    presses_in_the_hub(&mut app, &["n"]);
+    app.cut_before_it_arrives();
+    app.comes_back(&mut daemon);
+    assert_eq!(daemon.answered, []);
+}
+
+#[test]
+fn a_reply_is_stopped_once_however_often_stop_was_clicked() {
+    let mut daemon = StandIn::new();
+    daemon.replies_go_on = true;
+    let mut app = App::open(&mut daemon);
+    app.says("hello");
+    app.settles(&mut daemon);
+    let node_id = Some(daemon.nodes.last().unwrap().id);
+    clicks(&mut app, Call::TurnCancel { node_id });
+    app.cut_before_it_arrives();
+    app.connects(&daemon);
+    clicks(&mut app, Call::TurnCancel { node_id });
+    app.settles(&mut daemon);
+    assert_eq!(ids(&daemon.heard_of(is_stop)).len(), 2);
+    assert_eq!(daemon.stopped.len(), 1);
+    let told = app.told.iter().any(|t| t == "That did not arrive: stop");
+    assert!(!told, "the second click did arrive");
 }
 
 #[test]
@@ -416,7 +510,8 @@ fn each_thing_is_done_once_or_told(all: &[Does]) -> Result<(), TestCaseError> {
     daemon.nodes.extend((0..40).map(|i| chat(FIRST_CHAT + i)));
     daemon.waiting = vec![asks("question 0")];
     let mut asked = 1;
-    let mut answered = vec![];
+    let mut answered: Vec<(Value, Decision)> = vec![];
+    let mut checked = 0;
     let mut deleted = vec![];
     let mut forgotten = vec![];
     let mut app = App::open(&mut daemon);
@@ -440,11 +535,16 @@ fn each_thing_is_done_once_or_told(all: &[Does]) -> Result<(), TestCaseError> {
                 clicks(&mut app, Call::NodeDelete { node_id });
                 app.told.push(app.live.model.status.clone());
             }
-            Does::Answers if on && app.live.model.requests_read() => {
-                let shown = app.live.model.permissions.first();
-                if let Some(input) = shown.map(|p| p.input.clone()) {
-                    answered.push(input);
-                    clicks(&mut app, allow());
+            Does::Answers if !app.live.unanswered().any(|(_, call)| is_answer(call)) => {
+                let shown = app.live.model.permissions.first().map(|p| p.input.clone());
+                let waits = daemon.waiting.first().map(|p| p.input.clone());
+                if let Some(input) = shown.filter(|i| !on || Some(i) == waits.as_ref()) {
+                    let decision = match answered.len() % 2 {
+                        0 => Decision::Allow,
+                        _ => Decision::Deny,
+                    };
+                    answered.push((input, decision));
+                    clicks(&mut app, answer(decision));
                 }
             }
             Does::AsksAnother if !on => {
@@ -477,6 +577,11 @@ fn each_thing_is_done_once_or_told(all: &[Does]) -> Result<(), TestCaseError> {
             Does::ComesBack if !on => app.connects(&daemon),
             _ => {}
         }
+        for done in &daemon.answered[checked..] {
+            let newest = answered.iter().rev().find(|(input, _)| *input == done.0);
+            prop_assert_eq!(newest, Some(done), "the newest answer counts");
+        }
+        checked = daemon.answered.len();
     }
     if app.is_connected() {
         for answer in answers {
@@ -486,10 +591,15 @@ fn each_thing_is_done_once_or_told(all: &[Does]) -> Result<(), TestCaseError> {
         app.connects(&daemon);
     }
     app.settles(&mut daemon);
-    prop_assert!(daemon.answered.iter().all(|a| answered.contains(a)));
-    for (i, answer) in daemon.answered.iter().enumerate() {
-        prop_assert!(!daemon.answered[..i].contains(answer));
+    for done in &daemon.answered[checked..] {
+        let newest = answered.iter().rev().find(|(input, _)| *input == done.0);
+        prop_assert_eq!(newest, Some(done), "the newest answer counts");
     }
+    for (i, (input, _)) in daemon.answered.iter().enumerate() {
+        prop_assert!(daemon.answered[..i].iter().all(|(other, _)| other != input));
+    }
+    let asks = app.live.model.permissions.iter().map(|p| &p.input);
+    prop_assert!(asks.eq(daemon.waiting.iter().map(|p| &p.input)));
     for (i, chat) in daemon.deleted.iter().enumerate() {
         prop_assert!(!daemon.deleted[..i].contains(chat));
     }

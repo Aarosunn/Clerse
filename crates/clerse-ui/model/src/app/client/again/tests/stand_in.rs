@@ -28,7 +28,7 @@ pub(super) struct StandIn {
     pub(super) heard: Vec<Request>,
     pub(super) nodes: Vec<Node>,
     pub(super) waiting: Vec<PermissionRequest>,
-    pub(super) answered: Vec<Value>,
+    pub(super) answered: Vec<(Value, Decision)>,
     pub(super) deleted: Vec<NodeId>,
     pub(super) stopped: Vec<NodeId>,
     pub(super) refuses_next: Option<ErrorCode>,
@@ -249,10 +249,14 @@ impl StandIn {
                 }
                 Ok(0)
             }
-            Call::PermissionRespond { request_id, .. } => {
+            Call::PermissionRespond {
+                request_id,
+                decision,
+                ..
+            } => {
                 let i = (self.waiting.iter()).position(|r| r.request_id == *request_id);
                 let request = self.waiting.remove(i.ok_or(ErrorCode::NotFound)?);
-                self.answered.push(request.input);
+                self.answered.push((request.input, *decision));
                 Ok(0)
             }
             Call::ChatUpdate { node_id, title, .. } => {

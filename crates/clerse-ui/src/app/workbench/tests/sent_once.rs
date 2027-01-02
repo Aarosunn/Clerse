@@ -138,3 +138,99 @@ fn a_message_without_an_answer_outlives_the_app_and_is_only_asked_about(cx: &mut
         assert_eq!(box_text(&wb, cx), back);
     }
 }
+
+fn asks_to_answer(wb: &Entity<Workbench>, cx: &mut VisualTestContext, ask: &PermissionRequest) {
+    let event = Event::ControlRequest(ask.clone());
+    incoming(wb, cx, Incoming::msg(ServerMsg::event(event)));
+    draw(cx);
+    let grace = std::time::Duration::from_millis(crate::state::MODAL_GRACE_MS + 50);
+    cx.executor().advance_clock(grace);
+    draw(cx);
+}
+
+fn reads_the_requests(
+    wb: &Entity<Workbench>,
+    cx: &mut VisualTestContext,
+    daemon: &mut Daemon,
+    ask: &PermissionRequest,
+) {
+    let read = Call::EventsSubscribe { project_id: 1 };
+    wb.update_in(cx, |t, w, cx| {
+        t.with_live(w, cx, |l| l.send_all(vec![read]))
+    });
+    let read = loop {
+        let request = daemon.hears();
+        if matches!(request.call, Call::EventsSubscribe { .. }) {
+            break request.id;
+        }
+    };
+    let waiting = clerse_protocol::Outcome::Result(json!([ask]));
+    incoming(wb, cx, answer(read, false, waiting));
+    draw(cx);
+}
+
+fn answers_on_the_way(wb: &Entity<Workbench>, cx: &mut VisualTestContext) -> usize {
+    wb.read_with(cx, |t, _| {
+        let calls = t.live_ref().unwrap().unanswered();
+        let is_answer = |call: &Call| matches!(call, Call::PermissionRespond { .. });
+        calls.filter(|(_, call)| is_answer(call)).count()
+    })
+}
+
+#[gpui::test]
+fn who_types_a_no_has_taken_back_a_yes_that_was_lost(cx: &mut TestAppContext) {
+    let ask = permission("r1", 1);
+    let mut went = vec![];
+    for (typed, in_the_hub, late) in [
+        ("", false, false),
+        ("because", false, false),
+        ("because", false, true),
+        ("because", true, false),
+        ("because", true, true),
+    ] {
+        let case = format!("{typed:?}, in the Hub: {in_the_hub}, late: {late}");
+        let (wb, cx) = app(cx, chat(NodeStatus::Streaming));
+        let _first = Daemon::meets(&wb, cx, 3);
+        asks_to_answer(&wb, cx, &ask);
+        cx.simulate_keystrokes("y");
+        assert_eq!(answers_on_the_way(&wb, cx), 1, "{case}");
+        incoming(&wb, cx, Incoming::Closed("cut".into()));
+        draw(cx);
+        if in_the_hub {
+            wb.update(cx, |t, _| {
+                let m = &mut t.live_mut().unwrap().model;
+                (m.view, m.menu.layer) = (View::Menu, crate::hub::live::Layer::Waiting);
+                m.menu.request = Some("r1".into());
+            });
+            for key in "N b e c a u s e".split(' ') {
+                wb.update_in(cx, |t, w, cx| t.model_key(key, false, w, cx));
+            }
+        } else {
+            wb.update_in(cx, |t, w, cx| t.start_perm_reply(None, w, cx));
+            cx.simulate_input(typed);
+        }
+        if late {
+            wb.update_in(cx, |t, w, cx| t.on_late(w, cx));
+            draw(cx);
+        }
+        let mut daemon = Daemon::meets(&wb, cx, 4);
+        reads_the_requests(&wb, cx, &mut daemon, &ask);
+        if answers_on_the_way(&wb, cx) > 0 {
+            went.push(case);
+            continue;
+        }
+        let (waits, field, hub) = wb.read_with(cx, |t, cx| {
+            let m = &t.live_ref().unwrap().model;
+            let field = t.perm_reply.as_ref();
+            let field = field.map(|r| r.input.read(cx).content.to_string());
+            (m.permissions.len(), field, m.menu.text.clone())
+        });
+        assert_eq!(waits, 1, "{case}");
+        match (in_the_hub, late) {
+            (false, false) => assert_eq!(field.as_deref(), Some(typed), "{case}"),
+            (true, false) => assert_eq!(hub, typed, "{case}"),
+            (_, true) => {}
+        }
+    }
+    assert_eq!(went, [""; 0], "the yes went out");
+}
