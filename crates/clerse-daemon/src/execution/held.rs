@@ -109,7 +109,8 @@ impl Held {
     }
 }
 
-fn failed(why: &str) -> End {
+fn failed(why: &'static str) -> End {
+    eprintln!("clerse-daemon: warn: {why}");
     End::Failed {
         reason: EndReason::CliError,
         api_status: None,

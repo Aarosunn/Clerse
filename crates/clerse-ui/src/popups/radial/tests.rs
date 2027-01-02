@@ -168,6 +168,7 @@ fn a_view(id: i64, node: NodeId) -> clerse_protocol::View {
             media_type: None,
             data: None,
             versions: vec![],
+            data_bytes: None,
         },
         place: None,
         calls: vec![],

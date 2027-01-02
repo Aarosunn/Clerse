@@ -15,6 +15,8 @@ use serde_json::Value;
 pub struct EventMsg {
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub from_agent: Option<AgentId>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub n: Option<u64>,
     #[serde(flatten)]
     pub event: Event,
 }
@@ -23,6 +25,7 @@ impl From<Event> for EventMsg {
     fn from(event: Event) -> Self {
         Self {
             from_agent: None,
+            n: None,
             event,
         }
     }

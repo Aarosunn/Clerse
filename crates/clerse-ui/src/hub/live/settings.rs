@@ -58,11 +58,11 @@ pub const QUESTIONS: [(&str, &str, bool); 2] = [
 ];
 
 pub(super) fn set_questions_wait(waits: bool) -> Action {
-    Action::Send(Call::SettingsSet {
+    Action::Send(Box::new(Call::SettingsSet {
         scope: s("global"),
         key: s("questions_wait"),
         value: json!(waits),
-    })
+    }))
 }
 
 pub const FIGURES: [(&str, &str, bool); 2] = [
@@ -79,19 +79,19 @@ pub const FIGURES: [(&str, &str, bool); 2] = [
 ];
 
 pub(super) fn set_figures(draws: bool) -> Action {
-    Action::Send(Call::SettingsSet {
+    Action::Send(Box::new(Call::SettingsSet {
         scope: s("global"),
         key: s("figures"),
         value: json!(draws),
-    })
+    }))
 }
 
 pub(super) fn set_agent_talk(how: crate::chat::window::AgentTalk) -> Action {
-    Action::Send(Call::SettingsSet {
+    Action::Send(Box::new(Call::SettingsSet {
         scope: s("global"),
         key: s(crate::state::AGENT_TALK),
         value: json!(how.key()),
-    })
+    }))
 }
 
 pub const RULES_GO: [(&str, &str, RulesGo); 3] = [
@@ -128,12 +128,12 @@ pub(super) fn pick_rules(
         return None;
     }
     st.sheet.rules_sent.insert(project_id, rules_go);
-    Some(Action::Send(Call::ProjectUpdate {
+    Some(Action::Send(Box::new(Call::ProjectUpdate {
         project_id,
         collection_id: None,
         state: None,
         rules_go: Some(rules_go),
-    }))
+    })))
 }
 
 pub fn rules_answered(st: &mut MenuState, project_id: ProjectId) {
@@ -209,21 +209,21 @@ pub(super) fn last_row(live: &Live) -> usize {
 }
 
 pub(super) fn timeout_set(v: u64) -> Action {
-    Action::Send(Call::SettingsSet {
+    Action::Send(Box::new(Call::SettingsSet {
         scope: s("global"),
         key: s("permission_timeout_secs"),
         value: json!(v),
-    })
+    }))
 }
 
 pub(super) fn pick_when(st: &mut MenuState, i: usize) -> Option<Action> {
     st.sheet.when = None;
     let (_, _, value) = WHEN.get(i)?;
-    Some(Action::Send(Call::SettingsSet {
+    Some(Action::Send(Box::new(Call::SettingsSet {
         scope: s("global"),
         key: s(ON_TIMEOUT),
         value: json!(value),
-    }))
+    })))
 }
 
 pub(super) fn remove_rule(st: &mut MenuState, live: &Live, i: usize) -> Option<Action> {
@@ -264,13 +264,13 @@ pub(super) fn turn_folder(live: &Live, shown: &FolderAnswered) -> Option<Action>
         FolderChoice::No => FolderChoice::Yes,
     };
     let seen = None;
-    Some(Action::Send(Call::FolderAnswer {
+    Some(Action::Send(Box::new(Call::FolderAnswer {
         project_id,
         path: now.path.clone(),
         driver: Driver::Claude,
         answer: claude,
         seen,
-    }))
+    })))
 }
 
 fn folder_row(live: &Live, f: &FolderAnswered) -> FolderRow {
@@ -656,12 +656,12 @@ pub fn rename_refused(st: &mut MenuState, accounts: &[Account], id: AccountId, n
 pub(super) fn rename_account(st: &mut MenuState, live: &Live, id: AccountId) -> Option<Action> {
     let name = std::mem::take(&mut st.text).trim().to_string();
     let old = live.accounts.iter().find(|a| a.id == id)?;
-    (!name.is_empty() && name != old.name).then_some(Action::Send(Call::AccountUpdate {
+    (!name.is_empty() && name != old.name).then_some(Action::Send(Box::new(Call::AccountUpdate {
         account_id: id,
         name: Some(name),
         bin: None,
         config_dir: None,
-    }))
+    })))
 }
 
 pub(super) fn open_new_account(st: &mut MenuState, live: &Live, field: AccountField) {
@@ -682,7 +682,7 @@ pub(super) fn add_account(st: &mut MenuState) -> Option<Action> {
         config_dir: (!folder.is_empty()).then(|| folder.to_string()),
     };
     new.sent = Some(call.clone());
-    Some(Action::Send(call))
+    Some(Action::Send(Box::new(call)))
 }
 
 pub fn account_answered(st: &mut MenuState, call: &Call, refused: Option<String>) -> bool {

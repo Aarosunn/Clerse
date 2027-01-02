@@ -89,8 +89,8 @@ pub(crate) fn settle_all_at_start(app: &Arc<App>) {
         for project in projects {
             let app = app_c.clone();
             let settle = move || settle_and_tell(&app, project.id, None);
-            if let Err(e) = tokio::task::spawn_blocking(settle).await {
-                eprintln!("clerse-daemon: the look at the links in repos broke off: {e}");
+            if tokio::task::spawn_blocking(settle).await.is_err() {
+                eprintln!("clerse-daemon: the look at the links in repos broke off: its task died");
             }
         }
     });

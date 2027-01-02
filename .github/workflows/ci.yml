@@ -23,7 +23,7 @@ jobs:
     strategy:
       fail-fast: false
       matrix:
-        part: [lint, small, daemon, ui-1, ui-2, ui-3, gpui]
+        part: [lint, small, daemon, ui-1, ui-2, ui-3, gpui, packages]
     name: ${{ matrix.part }}
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
@@ -31,5 +31,7 @@ jobs:
       - name: tools
         run: dev/scripts/ci/tools.sh
         timeout-minutes: 15
+        env:
+          PART: ${{ matrix.part }}
       - name: ${{ matrix.part }}
         run: dev/scripts/ci/part.sh "${{ matrix.part }}"

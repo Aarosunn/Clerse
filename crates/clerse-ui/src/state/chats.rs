@@ -242,7 +242,9 @@ impl Model {
             }
         }
         for c in &calls {
-            if let Call::CanvasSet { project_id, layout } = c
+            if let Call::CanvasSet {
+                project_id, layout, ..
+            } = c
                 && Some(*project_id) == self.project
             {
                 self.layout = Some(layout.clone());
@@ -551,7 +553,11 @@ impl Model {
         match (self.project, &self.layout) {
             (Some(project_id), Some(layout)) if self.layout != self.layout_stored => {
                 let layout = layout.clone();
-                vec![Call::CanvasSet { project_id, layout }]
+                vec![Call::CanvasSet {
+                    project_id,
+                    layout,
+                    seen: None,
+                }]
             }
             _ => vec![],
         }
@@ -588,7 +594,11 @@ impl Model {
         };
         self.layout = Some(layout.clone());
         let placements = Placements::between(project_id, &before, &layout);
-        let set = vec![Call::CanvasSet { project_id, layout }];
+        let set = vec![Call::CanvasSet {
+            project_id,
+            layout,
+            seen: None,
+        }];
         match label {
             Some(l) => self.act_placements(l, placements, set),
             None => set,
@@ -629,6 +639,7 @@ impl Model {
         let set = vec![Call::CanvasSet {
             project_id,
             layout: after,
+            seen: None,
         }];
         if let Some(s) = self.surface() {
             self.undo.push_doing(s, entry, &set);
@@ -698,6 +709,7 @@ impl Model {
         let mut calls = vec![Call::CanvasSet {
             project_id,
             layout: after,
+            seen: None,
         }];
         calls.extend(redo);
         if let Some(s) = self.surface() {
@@ -861,6 +873,7 @@ impl Model {
             Some(now) if self.project == Some(p.project_id) => vec![Call::CanvasSet {
                 project_id: p.project_id,
                 layout: p.applied(now, back),
+                seen: None,
             }],
             _ => vec![],
         }
@@ -984,7 +997,14 @@ impl Model {
             None if delta < 0 => n - 1,
             None => 0,
         };
-        self.select(self.chat_newest(roots[at as usize]));
+        self.select_newest_shown(roots[at as usize]);
+    }
+
+    pub(crate) fn select_newest_shown(&mut self, root: NodeId) {
+        let shown = (self.nodes_of_chat(root)).filter(|n| !self.hidden.contains(&n.id));
+        let newest = shown.map(|n| n.id).max();
+        let in_line = newest.and_then(|n| self.line_of(n)).map(|line| line.tip);
+        self.select(in_line.or(newest));
     }
 
     pub fn chat_newest(&self, root: NodeId) -> Option<NodeId> {

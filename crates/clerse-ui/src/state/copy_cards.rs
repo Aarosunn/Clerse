@@ -366,6 +366,7 @@ fn copy_item(branch: &str, path: &str) -> ViewItem {
         media_type: None,
         data: None,
         versions: vec![],
+        data_bytes: None,
     }
 }
 

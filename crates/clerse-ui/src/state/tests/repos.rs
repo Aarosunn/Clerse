@@ -459,6 +459,7 @@ fn a_note_on_its_way_does_not_block_picking_a_folder() {
             media_type: None,
             data: None,
             versions: vec![],
+            data_bytes: None,
         },
     };
     m.go_to_new(note, String::new());

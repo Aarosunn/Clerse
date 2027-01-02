@@ -57,6 +57,21 @@ install_engine() {
     "https://github.com/Aarosunn/Clerse/releases/download/terminal-engine-$engine/libghostty-vt-x86_64-linux-gnu-$engine.a.zst" || return
   run 1 120 zstd -dqf "$library.zst" -o "$library" && echo "CLERSE_VT_LIBRARY=$library" >>"$GITHUB_ENV"
 }
+deny_version=0.22.3
+deny_sum=f035cdae94653ba549241b4ef9e442b35649e9f7f5c1ee462381571763a9ff8c
+install_deny() {
+  local name=cargo-deny-$deny_version-x86_64-unknown-linux-musl
+  fetch "cargo-deny $deny_version" ~/"$name.tar.gz" "$deny_sum" \
+    "https://github.com/EmbarkStudios/cargo-deny/releases/download/$deny_version/$name.tar.gz" || return
+  run 1 120 tar xzf ~/"$name.tar.gz" -C ~/.cargo/bin --strip-components=1 "$name/cargo-deny"
+}
+
+if [ "${PART:-}" = packages ]; then
+  run 3 180 rustup toolchain install "$RUST" --profile minimal --no-self-update
+  run 1 120 rustup default "$RUST"
+  install_deny
+  exit
+fi
 
 part=zig install_zig & zig=$!
 apt 90 update

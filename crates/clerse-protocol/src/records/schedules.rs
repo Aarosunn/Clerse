@@ -121,7 +121,14 @@ mod tests {
             ),
         ] {
             let line = json!({"id": 1, "method": format!("schedule.{name}"), "params": params});
-            same(Request { id: 1, call }, line);
+            same(
+                Request {
+                    id: 1,
+                    call,
+                    once: None,
+                },
+                line,
+            );
         }
         let schedule = Schedule {
             id: 5,

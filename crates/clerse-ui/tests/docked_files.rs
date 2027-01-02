@@ -473,6 +473,7 @@ fn each_of_two_windows_sends_the_newest_text_and_neither_overwrites_the_others_f
         media_type: None,
         data: None,
         versions: vec![],
+        data_bytes: None,
     };
     let made = json!({"method": "view.create", "params":
         {"project_id": project_id, "item": figure("<p>first</p>")}});

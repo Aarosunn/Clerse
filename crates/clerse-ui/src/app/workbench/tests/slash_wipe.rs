@@ -336,6 +336,7 @@ fn set(layout: &CanvasLayout) -> Call {
     Call::CanvasSet {
         project_id: 1,
         layout: layout.clone(),
+        seen: None,
     }
 }
 

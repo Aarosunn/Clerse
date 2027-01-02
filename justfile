@@ -18,6 +18,10 @@ check:
     cargo test --workspace --doc
     dev/scripts/test/gpui.sh
 
+# packages from outside, as GitHub checks them (needs cargo-deny and the network; not in `check`): docs/DEVELOPING.md
+packages:
+    dev/scripts/ci/new-packages.py
+
 # all tests, then doc tests (args go to nextest, e.g. `just test -p clerse-daemon`)
 test *args:
     cargo nextest run --workspace "$@"

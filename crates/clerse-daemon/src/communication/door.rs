@@ -111,7 +111,7 @@ async fn opened(
             continue;
         }
         let no = match serde_json::from_str::<Request>(&line) {
-            Ok(Request { id, call }) => match judge(key, why_not, &call) {
+            Ok(Request { id, call, .. }) => match judge(key, why_not, &call) {
                 Ok(true) => return Some(line),
                 Ok(false) => {
                     until = Instant::now() + KEY_WAIT;
@@ -152,14 +152,27 @@ fn locked(id: u64) -> String {
         replaced: false,
         locked: true,
         pid: std::process::id(),
+        can: vec![],
+        machine: None,
+        at: None,
+        now: None,
+        lean: false,
     };
     let outcome = Outcome::Result(json!(version));
-    encode(&Response { id, outcome })
+    encode(&Response {
+        id,
+        again: false,
+        outcome,
+    })
 }
 
 fn refused(id: u64, why: RpcError) -> String {
     let outcome = Outcome::Error(why);
-    encode(&Response { id, outcome })
+    encode(&Response {
+        id,
+        again: false,
+        outcome,
+    })
 }
 
 #[cfg(test)]

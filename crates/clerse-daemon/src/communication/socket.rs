@@ -16,10 +16,11 @@ use crate::features::{
 };
 use crate::in_time::in_place;
 use crate::{App, EVENTS_KEPT, NO_PROJECT, execution, lock};
+use clerse_protocol::Can;
 use clerse_protocol::{
     AwayTile, Call, CanvasLayout, ChatRepos, DaemonVersion, ErrorCode, Event, EventMsg, Node,
     NodeId, Outcome, PROTOCOL, ProjectId, Request, Response, RpcError, SectionLayout, SectionTile,
-    ShellId, TileTree, encode,
+    ShellId, TileTree, encode, is_like_a_terminals, terminal_method,
 };
 use jiff::Timestamp;
 use jiff::tz::{Offset, TimeZone};
@@ -182,6 +183,7 @@ async fn refuse_long(
 ) {
     let r = Response {
         id: 0,
+        again: false,
         outcome: Outcome::Error(bad_request(format!(
             "request line over {} MB",
             MAX_LINE >> 20
@@ -332,6 +334,8 @@ fn changes_no_answer(call: &Call) -> bool {
         | Call::ShellList { .. }
         | Call::ShellRunning {}
         | Call::ShellOutput { .. }
+        | Call::TerminalList { .. }
+        | Call::TerminalRead { .. }
         | Call::ToolOutput { .. }
         | Call::ChatGetMode { .. }
         | Call::ChatGetRemoteControl { .. }
@@ -341,6 +345,10 @@ fn changes_no_answer(call: &Call) -> bool {
         | Call::SessionList { .. }
         | Call::SessionLine { .. }
         | Call::SessionElsewhere { .. }
+        | Call::EventsResume { .. }
+        | Call::PictureRead { .. }
+        | Call::DirList { .. }
+        | Call::FileRead { .. }
         | Call::WipeList {} => true,
         Call::ProjectAdd { .. }
         | Call::ProjectCreate { .. }
@@ -365,7 +373,10 @@ fn changes_no_answer(call: &Call) -> bool {
         | Call::InboxUpdate { .. }
         | Call::InboxMove { .. }
         | Call::InboxDelete { .. }
-        | Call::InboxRestore { .. } => true,
+        | Call::InboxRestore { .. }
+        | Call::UploadBegin { .. }
+        | Call::UploadPiece { .. }
+        | Call::UploadDrop { .. } => true,
         Call::NodeDelete { .. }
         | Call::NodeRestore { .. }
         | Call::BranchCreate { .. }
@@ -410,8 +421,25 @@ fn changes_no_answer(call: &Call) -> bool {
         | Call::SessionOpen { .. }
         | Call::ShellStop { .. }
         | Call::ShellTell { .. }
+        | Call::FileSave { .. }
+        | Call::TerminalOpen { .. }
+        | Call::TerminalStart { .. }
+        | Call::TerminalRename { .. }
+        | Call::TerminalClose { .. }
+        | Call::TerminalWrite { .. }
+        | Call::TerminalResize { .. }
         | Call::DaemonStop { .. } => false,
     }
+}
+
+const CAN: &[Can] = &[];
+
+fn can_do(request: &Request) -> bool {
+    request.needs().iter().all(|need| CAN.contains(need))
+}
+
+fn cannot_yet() -> RpcError {
+    bad_request("This daemon cannot do that yet.")
 }
 
 type Doing<T> = Option<oneshot::Receiver<T>>;
@@ -464,6 +492,11 @@ impl Calls {
     fn take(&mut self, line: &str) {
         let size = line.len();
         let job = match serde_json::from_str::<Request>(line) {
+            Ok(request) if !can_do(&request) => Job::Refuse(Response {
+                id: request.id,
+                again: false,
+                outcome: Outcome::Error(cannot_yet()),
+            }),
             Ok(request) => match self.go_ahead(Box::new(request)) {
                 Some(job) => job,
                 None => return,
@@ -557,7 +590,11 @@ impl Calls {
                     let at_once = stopped.get().expect("it went ahead").clone();
                     let since = stop_started(&app, node_id, &sub.started);
                     let outcome = outcome(at_once.and(since).map(|()| Value::Null));
-                    Some(encode(&Response { id, outcome }))
+                    Some(encode(&Response {
+                        id,
+                        again: false,
+                        outcome,
+                    }))
                 }
                 Job::Late(late) => late(),
                 Job::Refuse(no) => Some(encode(&no)),
@@ -687,6 +724,7 @@ fn answer_or_spawn(
     match fut.as_mut().poll(&mut cx) {
         std::task::Poll::Ready(r) => Some(Response {
             id,
+            again: false,
             outcome: outcome(r.and_then(now)),
         }),
         std::task::Poll::Pending => {
@@ -738,7 +776,11 @@ impl Answer {
         let (id, later) = (self.id, tx.clone());
         let _ = tx.send(Box::new(move || {
             let outcome = outcome(res(&|| Answer::to(id, &later))?);
-            Some(encode(&Response { id, outcome }))
+            Some(encode(&Response {
+                id,
+                again: false,
+                outcome,
+            }))
         }));
     }
 }
@@ -755,13 +797,19 @@ impl Drop for Answer {
 }
 
 pub(super) fn no_request(line: &str, e: &serde_json::Error) -> Response {
-    let id = serde_json::from_str::<Value>(line)
-        .ok()
-        .and_then(|v| v["id"].as_u64())
-        .unwrap_or(0);
+    let given = serde_json::from_str::<Value>(line).unwrap_or_default();
+    let why = match given["method"].as_str() {
+        Some(method) if !is_like_a_terminals(method) => e.to_string(),
+        _ if !e.is_data() => e.to_string(),
+        method => match method.and_then(terminal_method) {
+            Some(method) => format!("the params of {method} do not read"),
+            None => "it is no call that reads".to_owned(),
+        },
+    };
     Response {
-        id,
-        outcome: Outcome::Error(bad_request(format!("invalid request: {e}"))),
+        id: given["id"].as_u64().unwrap_or(0),
+        again: false,
+        outcome: Outcome::Error(bad_request(format!("invalid request: {why}"))),
     }
 }
 
@@ -771,13 +819,14 @@ fn answer(
     sub: &mut Sub,
     late: &mpsc::UnboundedSender<Late>,
 ) -> Option<String> {
-    let Request { id, call } = request;
+    let Request { id, call, .. } = request;
     let app_c = app.clone();
     let resp = match call {
         Call::NodeList { project_id } => match node_list(app, id, project_id) {
             Ok(line) => return Some(line),
             Err(e) => Some(Response {
                 id,
+                again: false,
                 outcome: Outcome::Error(e),
             }),
         },
@@ -878,6 +927,7 @@ fn answer(
             }
             Err(e) => Some(Response {
                 id,
+                again: false,
                 outcome: Outcome::Error(e),
             }),
         },
@@ -915,6 +965,7 @@ fn answer(
         }
         call => Some(Response {
             id,
+            again: false,
             outcome: outcome(dispatch(app, id, call, sub)),
         }),
     };
@@ -940,6 +991,7 @@ fn repos_changed(
         }
         Err(e) => Some(Response {
             id,
+            again: false,
             outcome: Outcome::Error(e),
         }),
     }
@@ -1461,6 +1513,7 @@ fn dispatch(app: &Arc<App>, id: u64, call: Call, sub: &mut Sub) -> Result<Value,
             unlink,
             place,
             tile,
+            seen: _,
         } => to_value(crate::features::views::update(
             app,
             view_id,
@@ -1657,7 +1710,11 @@ fn dispatch(app: &Arc<App>, id: u64, call: Call, sub: &mut Sub) -> Result<Value,
             project_exists(project_id)?;
             to_value(canvas_get(app, project_id, sub)?)
         }
-        Call::CanvasSet { project_id, layout } => {
+        Call::CanvasSet {
+            project_id,
+            layout,
+            seen: _,
+        } => {
             project_exists(project_id)?;
             check_layout(&layout)?;
             canvas_set(app, project_id, layout, sub)?;
@@ -1813,6 +1870,11 @@ fn dispatch(app: &Arc<App>, id: u64, call: Call, sub: &mut Sub) -> Result<Value,
             replaced: (app.program.as_ref()).is_some_and(super::super::program::Program::replaced),
             locked: false,
             pid: std::process::id(),
+            can: CAN.to_vec(),
+            machine: None,
+            at: None,
+            now: None,
+            lean: false,
         }),
         Call::DaemonStop { force } => {
             app.accept_stop(force)?;
@@ -1842,6 +1904,22 @@ fn dispatch(app: &Arc<App>, id: u64, call: Call, sub: &mut Sub) -> Result<Value,
             sub.started.push(Started::Telling(shell_id));
             to_value(shell)
         }
+        Call::EventsResume { .. }
+        | Call::PictureRead { .. }
+        | Call::DirList { .. }
+        | Call::FileRead { .. }
+        | Call::FileSave { .. }
+        | Call::UploadBegin { .. }
+        | Call::UploadPiece { .. }
+        | Call::UploadDrop { .. }
+        | Call::TerminalList { .. }
+        | Call::TerminalOpen { .. }
+        | Call::TerminalStart { .. }
+        | Call::TerminalRename { .. }
+        | Call::TerminalClose { .. }
+        | Call::TerminalRead { .. }
+        | Call::TerminalWrite { .. }
+        | Call::TerminalResize { .. } => Err(cannot_yet()),
         Call::NodeList { .. }
         | Call::ChatDescribe { .. }
         | Call::ProjectFiles { .. }

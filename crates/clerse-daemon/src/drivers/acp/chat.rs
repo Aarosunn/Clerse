@@ -7,7 +7,7 @@ use super::command::Launch;
 use super::connection::{AskNumber, Connection, Error, SessionEnd};
 use super::session::Session as Conversation;
 use super::shared::NAME;
-use super::translate::{self, AskKind, Event, Failure, FailureKind, InputQuestion};
+use super::translate::{self, AskKind, Event, Failure, FailureKind, InputQuestion, Why};
 use super::wire::{
     ASK_MODE, Access, Answer, Open, SessionOptions, Settings, is_session_gone, is_signed_out,
     mcp_server,
@@ -134,7 +134,7 @@ impl AcpSession {
             return Err(NotOpen::Failed(Gone {
                 reason: EndReason::CliError,
                 message: format!("{NAME} cannot be used for this: nothing was sent"),
-                log: None,
+                log: Some(format!("{NAME} cannot be used for this")),
             }));
         };
         let launch = launch(app, cli);
@@ -222,9 +222,9 @@ impl AcpSession {
         Ok(session)
     }
 
-    fn lost(&mut self, why: String) {
-        self.finish(End::SessionGone, why.clone());
-        self.end(EndReason::CliError, why, None);
+    fn lost(&mut self, why: &'static str) {
+        self.finish(End::SessionGone, why.into());
+        self.end(EndReason::CliError, why.into(), Some(why.into()));
     }
 
     async fn read(&mut self) {
@@ -521,10 +521,12 @@ impl AcpSession {
             return;
         }
         let why = format!("{NAME} went into its mode {mode:?}, which was not picked: stopped");
+        let log = format!("{NAME} went into a mode that was not picked");
         if self.phase != Phase::Idle {
+            eprintln!("clerse-daemon: warn: {log}");
             self.fail(EndReason::CliError, why.clone());
         }
-        self.end(EndReason::CliError, why, None);
+        self.end(EndReason::CliError, why, Some(log));
     }
 
     fn ask(&mut self, ask: translate::Ask) {
@@ -556,7 +558,7 @@ impl AcpSession {
             translate::TurnEnd::Completed if self.nobody_answered() => {
                 translate::TurnEnd::Failed(Failure {
                     kind: translate::unanswered_kind(&text),
-                    message: text.trim().into(),
+                    message: Why::Theirs(text.trim().into()),
                 })
             }
             end => end,
@@ -568,10 +570,17 @@ impl AcpSession {
             }
             translate::TurnEnd::Interrupted => End::Interrupted,
             translate::TurnEnd::Failed(failure) => {
-                text = match failure.kind {
-                    FailureKind::SignedOut => signed_out(&self.app, &self.cli),
-                    _ if failure.message.is_empty() => format!("{NAME} failed and did not say why"),
-                    _ => failure.message,
+                text = match (failure.kind, failure.message) {
+                    (FailureKind::SignedOut, _) => signed_out(&self.app, &self.cli),
+                    (_, Why::Theirs(text)) if !text.is_empty() => text,
+                    (_, message) => {
+                        let why = match message {
+                            Why::Ours(why) => why,
+                            Why::Theirs(_) => "Antigravity failed and did not say why",
+                        };
+                        eprintln!("clerse-daemon: warn: {why}");
+                        why.into()
+                    }
                 };
                 End::Failed {
                     reason: failure.kind.end_reason(),
@@ -658,7 +667,7 @@ impl Session for AcpSession {
                 Some(false) => {}
                 Some(true) => {
                     self.ready.clear();
-                    self.lost("something still runs in this conversation".into());
+                    self.lost("something still runs in this conversation");
                     return Err(NotSent);
                 }
                 None => return Err(NotSent),
@@ -751,7 +760,7 @@ impl Session for AcpSession {
             return;
         }
         let why = format!("this {NAME} conversation was ended");
-        self.end(EndReason::Crashed, why, None);
+        self.end(EndReason::Crashed, why.clone(), Some(why));
     }
 
     fn fits(was: &Setup, wanted: &Setup) -> bool {
@@ -880,6 +889,7 @@ fn from_the_app(about: &str, says: String) -> String {
         name: format!("Not from the user, but from the app: {about}"),
         media_type: None,
         data: says,
+        upload: None,
     })
 }
 

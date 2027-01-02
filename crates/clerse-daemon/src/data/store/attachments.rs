@@ -113,6 +113,7 @@ impl Store {
                     name: r.get(2)?,
                     media_type: r.get(3)?,
                     data: r.get(4)?,
+                    upload: None,
                 },
             ))
         })?

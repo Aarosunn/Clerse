@@ -228,11 +228,13 @@ impl Turn {
                 Some(told)
             });
             let Some(told) = told else {
-                self.fail(
-                    EndReason::CliError,
-                    "the CLI no longer has this chat's session, and the chat could not be read"
-                        .into(),
-                );
+                self.fail_gone(Gone {
+                    reason: EndReason::CliError,
+                    message:
+                        "the CLI no longer has this chat's session, and the chat could not be read"
+                            .into(),
+                    log: Some("its session is gone, and the chat could not be read".into()),
+                });
                 return;
             };
             self.node.content.resume_fallback = !matches!(
@@ -542,10 +544,7 @@ impl Turn {
         if left == Left::Stopped {
             session.kill();
             self.ended(&mut session).await;
-            match session.may_run() {
-                Some(why) => self.fail(EndReason::CliError, why.into()),
-                None => self.fail(EndReason::Cancelled, "cancelled".into()),
-            }
+            self.end_stopped(session.may_run());
         } else if let Left::Unsaved(why) = left {
             session.kill();
             self.ended(&mut session).await;
