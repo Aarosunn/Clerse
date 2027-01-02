@@ -952,3 +952,79 @@ fn a_helpers_question_lost_with_the_connection_is_read_again() {
     m.on_response(&get(), Ok(record()));
     assert_eq!(m.folder_card(|n| n == 2).unwrap().2, FolderWait::Agent);
 }
+
+fn asking(chat: NodeId, project: ProjectId, path: Option<&str>) -> Event {
+    let asks = path.map(|path| json!({"driver": "claude", "path": path}));
+    let inbox = json!({"node_id": chat, "project_id": project, "receives": true, "in_row": 1,
+        "asks_about": asks, "waiting": [{"id": chat + 100, "node_id": chat, "writer": "chat",
+            "chat": 3, "state": "waiting", "text": "look at it\nall of it", "created_at": chat}]});
+    Event::ChatInboxUpdated {
+        inbox: serde_json::from_value(inbox).unwrap(),
+    }
+}
+
+#[test]
+fn a_chat_with_a_waiting_message_asks_about_its_folder_by_itself() {
+    let mut m = model();
+    m.connected = true;
+    m.apply(asking(1, 1, None));
+    assert_eq!((m.folder_request(0), m.waiting_count()), (None, 0));
+    m.apply(asking(1, 1, Some("/tmp/a")));
+    assert_eq!(m.waiting_count(), 1);
+    assert_eq!(m.folder_request(0), Some(get()));
+    assert_eq!(m.folder_request(0), None, "once");
+    m.on_response(&get(), Ok(record()));
+    let (from, _, waits) = m.folder_card(|n| n == 1).unwrap();
+    assert_eq!((from, waits), (1, FolderWait::Inbox));
+    assert!(m.folder_card(|n| n == 3).is_none(), "only in its window");
+    assert!(!m.folder_not_now(|_| true), "nothing to take back");
+    assert_eq!(m.inbox(1).unwrap().halted, None, "no reply failed");
+
+    let answer = click(&mut m, FolderChoice::Yes).remove(0);
+    assert_eq!(m.on_response(&answer, Ok(taken("yes"))), []);
+    assert_eq!((m.folder_request(0), m.waiting_count()), (None, 0));
+    m.apply(asking(1, 1, Some("/tmp/a")));
+    assert_eq!(m.folder_request(0), Some(get()), "its files changed since");
+    m.on_response(&get(), Ok(record()));
+    m.apply(asking(1, 1, None));
+    assert_eq!(m.folder_request(0), None);
+    assert!(m.folder_card(|_| true).is_none());
+}
+
+#[test]
+fn a_chat_that_asks_in_another_workspace_waits_in_the_hub() {
+    let mut m = model();
+    m.connected = true;
+    m.apply(asking(70, 2, Some("/tmp/b")));
+    m.apply(asking(71, 2, Some("/tmp/b")));
+    m.apply(asking(80, 3, Some("/tmp/c")));
+    let asks = |m: &Model| -> Vec<NodeId> {
+        let live = m.menu_live(0);
+        live.asking_chats.iter().map(|a| a.chat).collect()
+    };
+    assert_eq!((asks(&m), m.waiting_count()), (vec![70, 71, 80], 2));
+    assert_eq!(m.folder_request(0), None, "it is not open here");
+    m.folder_answered(told(2, "/tmp/b"));
+    assert_eq!(asks(&m), [80]);
+    let Event::ChatInboxUpdated { inbox } = asking(90, 3, Some("/tmp/c")) else {
+        unreachable!()
+    };
+    m.on_response(&Call::MessageWaiting {}, Ok(json!([inbox])));
+    assert_eq!(asks(&m), [90], "the whole list, read again");
+    m.on_disconnected("gone");
+    assert_eq!(asks(&m), [0; 0]);
+}
+
+#[test]
+fn what_he_sends_while_the_chat_asks_goes_out_behind_what_waited() {
+    let mut m = model();
+    m.connected = true;
+    m.apply(asking(1, 1, Some("/tmp/a")));
+    assert_eq!(refuse(&mut m, &send(2, "and then this")), [get()]);
+    assert_eq!(refuse(&mut m, &send(4, "in a branch")), []);
+    m.on_response(&get(), Ok(record()));
+    let calls = m.folder_answered(told(1, "/tmp/a"));
+    assert_eq!(calls, [send(4, "in a branch")]);
+    let behind: Vec<_> = m.went_on.iter().map(|(n, m)| (*n, &*m.text)).collect();
+    assert_eq!(behind, [(2, "and then this")]);
+}

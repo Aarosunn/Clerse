@@ -147,6 +147,7 @@ fn change(
     let (chat, _) = app.store.repos(node).map_err(internal)?;
     if is_news {
         app.note(Thing::of(Kind::ChatRepos, chat), project);
+        app.inbox_changed.notify_waiters();
     }
     Ok(Changed {
         project,

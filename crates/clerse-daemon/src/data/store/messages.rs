@@ -423,6 +423,7 @@ fn inbox_on(db: &Connection, head: NodeId) -> DbResult<ChatInbox> {
                 receives: r.get(1)?,
                 paused: paused.then(|| enum_from_row(r, 3)).transpose()?,
                 error: r.get(4)?,
+                asks_about: None,
                 in_row: r.get(5)?,
                 waiting,
             })
