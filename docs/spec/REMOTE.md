@@ -303,7 +303,7 @@ One connection carries all **[C]**. A second one, or a second `ssh`, would need 
 
 ### Paths
 
-A path of a far chat is text. The app keeps it as `FarPath(machine, String)`, never as `PathBuf`, so no function that touches the disk here takes it. "Open in …" says "This file is on <name>." Copying the path works. What this page's calls return is shown, never opened, started or used as a file name here.
+A path of a far chat is text. The app keeps it as `FarPath(machine, String)`, never as `PathBuf`, so no function that touches the disk here takes it. "Open in …" says "This file is on <name>." Copying the path works. Of the links in a far chat only `http`, `https` and `mailto` open; any other (`file:`, an editor's) can only be copied. What this page's calls return is shown, never opened, started or used as a file name here.
 
 ### Folders and files: `files`
 
