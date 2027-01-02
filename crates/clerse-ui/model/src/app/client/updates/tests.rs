@@ -179,6 +179,43 @@ fn a_canvas_with_too_many_changes_is_read_anew_alone() {
 }
 
 #[test]
+fn what_does_not_read_among_the_missed_has_all_read_anew() {
+    let mut app = a_canvas(true);
+    app.is_cut();
+    app.daemon.says(1, 11, Some(10), "changed");
+    app.daemon.view(1, 8, "new card");
+    app.daemon.garbles = true;
+    app.connects();
+    app.settles();
+    let asked = app.asked();
+    assert!(asked.contains(&Call::ProjectList {}), "{asked:?}");
+    assert!(
+        asked.contains(&Call::NodeList { project_id: 1 }),
+        "{asked:?}"
+    );
+    assert_eq!(app.text(11), Some("changed"));
+
+    app.daemon.garbles = false;
+    app.is_cut();
+    assert!(!reads_lists(&comes_back(&mut app)));
+    is_as_if_opened_now(app).unwrap();
+}
+
+#[test]
+fn what_does_not_read_while_live_is_made_good_at_the_next_line() {
+    let mut app = a_canvas(true);
+    app.daemon.garbles = true;
+    app.daemon.says(1, 11, Some(10), "changed");
+    app.settles();
+    app.daemon.garbles = false;
+    app.daemon.says(1, 12, Some(11), "after it");
+    app.settles();
+    app.is_cut();
+    assert!(reads_lists(&comes_back(&mut app)));
+    is_as_if_opened_now(app).unwrap();
+}
+
+#[test]
 fn a_list_that_was_refused_leaves_no_place() {
     let mut daemon = StandIn::new(true);
     daemon.says(1, 10, None, "first");

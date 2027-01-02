@@ -41,6 +41,7 @@ pub(super) struct StandIn {
     pub(super) twice: bool,
     pub(super) too_many_on: Option<ProjectId>,
     pub(super) fails: Option<Call>,
+    pub(super) garbles: bool,
     run: usize,
     runs: Vec<(RunId, u64)>,
     changes: BTreeMap<String, (ProjectId, u64)>,
@@ -75,6 +76,7 @@ impl StandIn {
             twice: false,
             too_many_on: None,
             fails: None,
+            garbles: false,
             run: 1,
             runs: vec![],
             changes: BTreeMap::new(),
@@ -125,7 +127,10 @@ impl StandIn {
         if let Some(line) = &mut self.line
             && (project == 0 || line.hears == Some(project))
         {
-            let event = self::event(event, n);
+            let event = match self.garbles {
+                true => json!({"event": "from_a_later_version", "n": n}),
+                false => self::event(event, n),
+            };
             if self.twice {
                 line.open.push_back(event.clone());
             }
@@ -404,9 +409,12 @@ impl StandIn {
             }
         }
         missed.sort_by_key(|(order, ..)| *order);
-        let missed: Vec<_> = (missed.into_iter())
+        let mut missed: Vec<_> = (missed.into_iter())
             .map(|(_, told, n)| event(told, Some(n)))
             .collect();
+        if let Some(first) = missed.first_mut().filter(|_| self.garbles) {
+            *first = json!({"event": "from_a_later_version", "n": first["n"]});
+        }
         let mut answer = json!({
             "at": self.at(), "missed": missed.len(), "permissions": self.kept.waiting,
             "projects": each.iter().map(|(id, _, is)| json!({"project_id": id, "is": is}))
