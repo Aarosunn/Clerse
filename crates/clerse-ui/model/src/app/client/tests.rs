@@ -862,3 +862,49 @@ fn nothing_starts_when_it_gets_no_session_of_its_own() {
         Some(rustix::io::Errno::PERM.raw_os_error())
     );
 }
+
+#[test]
+fn an_uploaded_file_is_not_sent_again_in_its_message_and_an_upload_goes_only_to_who_takes_it() {
+    let (mut conn, _rx, daemon, _dir) = standing(soon(100 * MB));
+    let mut lines = BufReader::new(&daemon).lines();
+    let upload = clerse_protocol::UploadId(
+        clerse_protocol::Hex32::try_from("c".repeat(32)).expect("hex digits"),
+    );
+    let send = Call::TurnSend {
+        node_id: 1,
+        prompt: "look".into(),
+        options: Default::default(),
+        attachments: vec![clerse_protocol::AttachmentInput {
+            kind: clerse_protocol::AttachmentKind::File,
+            name: "a.txt".into(),
+            media_type: None,
+            data: "the text".into(),
+            upload: Some(upload.clone()),
+        }],
+        goes_on: true,
+    };
+    for (can, sent) in [
+        (None, ("the text", None)),
+        (Some(vec![]), ("the text", None)),
+        (Some(vec![Can::Files]), ("", Some(upload))),
+    ] {
+        conn.met = can.map(|can| remote::Met {
+            machine: clerse_protocol::MachineId(
+                clerse_protocol::Hex32::try_from("a".repeat(32)).expect("hex digits"),
+            ),
+            can,
+            at: None,
+            clock_ahead: 0,
+        });
+        let id = conn.send(send.clone()).unwrap();
+        let got: Request = serde_json::from_str(&lines.next().unwrap().unwrap()).unwrap();
+        let Call::TurnSend { attachments, .. } = got.call else {
+            panic!("{:?}", got.call);
+        };
+        let [file] = &attachments[..] else {
+            panic!("{attachments:?}");
+        };
+        assert_eq!((&*file.data, file.upload.clone()), sent);
+        assert_eq!(conn.take(id).as_ref(), Some(&send), "it can go again whole");
+    }
+}

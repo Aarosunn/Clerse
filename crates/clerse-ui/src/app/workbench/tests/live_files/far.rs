@@ -531,6 +531,33 @@ fn a_refused_upload_is_said_and_gives_the_message_back(cx: &mut TestAppContext) 
 }
 
 #[gpui::test]
+fn a_message_whose_upload_is_forgotten_goes_again_once_with_its_upload(cx: &mut TestAppContext) {
+    let (wb, cx) = sends_a_picture(b"a picture", cx);
+    let forgotten = || RpcError::new(ErrorCode::NoUpload, "The file did not arrive whole.");
+    let mut uploads = vec![];
+    for _ in 0..2 {
+        let begin = goes(&wb, cx);
+        let [Call::UploadBegin { upload, .. }] = &begin[..] else {
+            panic!("{begin:?}");
+        };
+        uploads.push(upload.clone());
+        answers(&wb, cx, &begin[0], Ok(have(&begin[0])));
+        let piece = goes(&wb, cx);
+        answers(&wb, cx, &piece[0], Ok(have(&piece[0])));
+        let message = goes(&wb, cx);
+        let [Call::TurnSend { attachments, .. }] = &message[..] else {
+            panic!("{message:?}");
+        };
+        assert_eq!(attachments[0].upload.as_ref(), Some(upload));
+        answers(&wb, cx, &message[0], Err(forgotten()));
+    }
+    assert_eq!(uploads[0], uploads[1], "under the same id");
+    assert_eq!(goes(&wb, cx), [], "not for ever");
+    let text = wb.read_with(cx, |t, cx| t.input.read(cx).content.to_string());
+    assert_eq!(text, "look");
+}
+
+#[gpui::test]
 fn an_answer_of_the_machine_before_is_not_shown_for_the_same_path_of_the_next(
     cx: &mut TestAppContext,
 ) {

@@ -1,5 +1,6 @@
 use super::*;
 use crate::state::unsent::{TypedInFile, What};
+use crate::state::{FarFile, FileAt};
 use clerse_protocol::{View, ViewItem, ViewKind, ViewState};
 use std::path::Path;
 
@@ -211,4 +212,50 @@ fn a_file_that_is_not_saved_leaves_what_is_typed_in_another_file() {
 #[test]
 fn a_file_changed_in_the_same_lines_leaves_what_is_typed_in_another_file() {
     leaves_what_is_typed_in_another_file(|m, a| m.same_lines_in_file(5, a, "sent"));
+}
+
+#[test]
+fn a_text_kept_for_a_file_of_another_machine_goes_into_a_note() {
+    let id = |digit: &str| {
+        let hex = clerse_protocol::Hex32::try_from(digit.repeat(32));
+        clerse_protocol::MachineId(hex.unwrap())
+    };
+    let of = |machine: &str| {
+        FileAt::Far(FarFile {
+            machine: id(machine),
+            project: 1,
+            path: "/w/a.md".into(),
+        })
+    };
+    let kept = |path: FileAt| TypedInFile {
+        card: (&file_card()).into(),
+        path,
+        base: "was".into(),
+        text: "typed".into(),
+    };
+    let far = || {
+        let mut m = with_card();
+        m.is_of_far_machine("Server");
+        m.meet(&crate::app::client::remote::Met {
+            machine: id("a"),
+            can: vec![clerse_protocol::Can::Files],
+            at: None,
+            clock_ahead: 0,
+        });
+        m
+    };
+    for (mut m, file, goes_on) in [
+        (far(), of("a"), true),
+        (far(), of("b"), false),
+        (far(), "/w/a.md".into(), false),
+        (with_card(), of("a"), false),
+        (with_card(), "/w/a.md".into(), true),
+    ] {
+        let calls = m.type_in_file_again(kept(file.clone()));
+        assert_eq!(m.typed_in_file(5).is_some(), goes_on, "{file:?}");
+        assert_eq!(notes(&calls).len(), usize::from(!goes_on), "{file:?}");
+        let written = serde_json::to_string(&file).unwrap();
+        let read: FileAt = serde_json::from_str(&written).unwrap();
+        assert_eq!(read, file, "as it is kept over a restart");
+    }
 }
