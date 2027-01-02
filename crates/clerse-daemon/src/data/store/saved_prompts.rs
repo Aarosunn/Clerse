@@ -1,4 +1,4 @@
-use super::{DbResult, NewAttachment, Store, attachments, is_hidden_db, now_ms};
+use super::{DbResult, NewAttachment, Store, attachments, done_on, is_hidden_db, now_ms};
 use clerse_protocol::{AttachmentRef, NodeId, ProjectId, SavedPrompt, SavedPromptId};
 use rusqlite::{Connection, OptionalExtension, params};
 
@@ -65,6 +65,7 @@ impl Store {
             )?;
             let id = db.last_insert_rowid();
             attach_on(db, id, attach)?;
+            done_on(db, &["inbox.save"], &[id])?;
             Ok(id)
         })
     }
@@ -86,7 +87,7 @@ impl Store {
                 detach_on(db, id)?;
                 attach_on(db, id, attach)?;
             }
-            Ok(())
+            done_on(db, &["inbox.update"], &[])
         })?;
         Ok(prompts)
     }
@@ -109,7 +110,7 @@ impl Store {
                  WHERE window_head = ?4 AND sort_order BETWEEN ?5 AND ?6",
                 params![id, to, shift, head, from.min(to), from.max(to)],
             )?;
-            Ok(())
+            done_on(db, &["inbox.move"], &[])
         })?;
         Ok(prompts)
     }
@@ -121,8 +122,10 @@ impl Store {
         removed_at: Option<i64>,
     ) -> DbResult<Vec<SavedPrompt>> {
         let set = "UPDATE saved_prompts SET deleted_at = ?2 WHERE id = ?1";
-        let (_, prompts) =
-            self.change_window(head, |db| db.execute(set, params![id, removed_at]))?;
+        let ((), prompts) = self.change_window(head, |db| {
+            db.execute(set, params![id, removed_at])?;
+            done_on(db, &["inbox.delete", "inbox.restore"], &[])
+        })?;
         Ok(prompts)
     }
 }

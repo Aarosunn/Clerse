@@ -103,6 +103,12 @@ pub(crate) fn first(
     Ok(FirstRepos::These(repos.collect::<Result<_, _>>()?))
 }
 
+pub(crate) fn look_at(app: &App, node: NodeId) -> Result<Look, RpcError> {
+    let project = in_a_chat(app, node)?.project_id;
+    let (chat, _) = app.store.repos(node).map_err(internal)?;
+    Ok(Look::new(Of::Chat(project, chat)))
+}
+
 pub(crate) struct Changed {
     project: ProjectId,
     chat: NodeId,

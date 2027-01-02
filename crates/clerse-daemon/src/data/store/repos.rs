@@ -1,5 +1,5 @@
 use super::erased_plans::ROOT_BRANCHES;
-use super::{DbResult, NODE_SELECT, Store, canvas_chats, chat_of, node_from_row};
+use super::{DbResult, NODE_SELECT, Store, canvas_chats, chat_of, done_on, node_from_row};
 use clerse_protocol::{NodeContent, NodeId, Project, ProjectId};
 use rusqlite::{Connection, OptionalExtension, params};
 use std::path::Path;
@@ -12,15 +12,19 @@ pub(crate) enum FirstRepos {
 
 impl Store {
     pub(crate) fn add_repo(&self, node: NodeId, path: &str) -> DbResult<bool> {
-        let db = self.db();
-        add_on(&db, chat_of(&db, node)?, path)
+        self.in_one(|db| {
+            done_on(db, &["repo.add"], &[])?;
+            add_on(db, chat_of(db, node)?, path)
+        })
     }
 
     pub(crate) fn remove_repo(&self, node: NodeId, path: &str) -> DbResult<bool> {
-        let db = self.db();
-        let chat = chat_of(&db, node)?;
-        let sql = "DELETE FROM chat_repos WHERE chat_id = ?1 AND path = ?2";
-        Ok(db.execute(sql, params![chat, path])? > 0)
+        self.in_one(|db| {
+            let chat = chat_of(db, node)?;
+            let sql = "DELETE FROM chat_repos WHERE chat_id = ?1 AND path = ?2";
+            done_on(db, &["repo.remove"], &[])?;
+            Ok(db.execute(sql, params![chat, path])? > 0)
+        })
     }
 
     pub(crate) fn repos(&self, node: NodeId) -> DbResult<(NodeId, Vec<String>)> {

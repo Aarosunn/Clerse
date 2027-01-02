@@ -275,7 +275,7 @@ pub(crate) fn announce(app: &App, head: NodeId) -> Result<ChatInbox, RpcError> {
     Ok(inbox)
 }
 
-pub(super) fn message(app: &App, id: MessageId) -> Result<ChatMessage, RpcError> {
+pub(crate) fn message(app: &App, id: MessageId) -> Result<ChatMessage, RpcError> {
     let found = app.store.message(id).map_err(internal)?;
     let (message, _) = found.ok_or_else(|| not_found(format!("no message {id}")))?;
     not_hidden(app, message.node_id)?;

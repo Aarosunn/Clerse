@@ -3,8 +3,8 @@ use super::erased_plans::{ROOT_BRANCHES, messages_of_chat};
 use super::views::keep_newest_for_cards_under;
 use super::wipe::{Leaves, leaves_on};
 use super::{
-    DbResult, FirstRepos, LiveText, Snapshot, Store, Unsaved, attempts, chat_of, enum_from_row,
-    enum_str, mark_head_on, now_ms, overlaid, projects, repos, to_json, why_unsaved,
+    DbResult, FirstRepos, LiveText, Snapshot, Store, Unsaved, attempts, chat_of, done_on,
+    enum_from_row, enum_str, mark_head_on, now_ms, overlaid, projects, repos, to_json, why_unsaved,
 };
 use clerse_protocol::{
     AccountId, AgentId, ChatNodes, FIRST_ACCOUNT, Node, NodeContent, NodeId, NodeStatus,
@@ -78,6 +78,7 @@ impl Store {
             Starts::Branch(mode) => mark_head_on(&tx, node.id, mode)?,
             Starts::Chat(first) => repos::begin_on(&tx, project_id, node.id, &first)?,
         }
+        done_on(&tx, &["branch.create"], &[node.id])?;
         tx.commit()?;
         Ok(node)
     }
@@ -130,7 +131,7 @@ impl Store {
         require_visible: bool,
         f: impl FnOnce(&mut Node) -> Result<(), E>,
     ) -> DbResult<Option<Result<Node, E>>> {
-        let db = self.db();
+        let mut db = self.db();
         if self.is_erased_node(id) || require_visible && is_hidden_db(&db, id)? {
             return Ok(None);
         }
@@ -146,7 +147,11 @@ impl Store {
             return Ok(Some(Err(e)));
         }
         if before != node {
-            save_node_on(&db, &node)?;
+            let asked_by = ["chat.update", "chat.canvas", "reply.update", "branch.dock"];
+            let tx = db.transaction()?;
+            save_node_on(&tx, &node)?;
+            done_on(&tx, &asked_by, &[])?;
+            tx.commit()?;
             self.live().remove(&id);
         }
         Ok(Some(Ok(node)))
@@ -323,19 +328,24 @@ impl Store {
         let tx = db.transaction()?;
         keep_newest_for_cards_under(&tx, id)?;
         let deleted = hide_on(&tx, id, now_ms())?;
+        done_on(&tx, &["node.delete"], &[])?;
         tx.commit()?;
         Ok(deleted)
     }
 
     pub(crate) fn restore_node(&self, id: NodeId) -> DbResult<bool> {
-        let db = self.db();
+        let mut db = self.db();
         let only_undo = "SELECT EXISTS (SELECT 1 FROM wipes WHERE chat_id = ?1)";
         let first = attempts::first_attempt(&db, id)?;
         let only_undo: bool = db.query_row(only_undo, [first], |r| r.get(0))?;
         if only_undo || leaves_on(&db, first)? == Leaves::Nothing {
             return Ok(false);
         }
-        restore_on(&db, id)
+        let tx = db.transaction()?;
+        let is_back = restore_on(&tx, id)?;
+        done_on(&tx, &["node.restore"], &[])?;
+        tx.commit()?;
+        Ok(is_back)
     }
 
     pub(crate) fn fail_streaming_nodes(&self) -> DbResult<usize> {

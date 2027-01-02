@@ -141,9 +141,8 @@ async fn a_late_answer_says_what_is_so_when_it_is_written() {
         drop(before);
         rx.recv().await.unwrap()
     };
-    let result = |late: Late| -> Value {
-        serde_json::from_str::<Value>(&late().unwrap()).unwrap()["result"].take()
-    };
+    let result =
+        |late: Late| -> Value { serde_json::to_value(late().unwrap()).unwrap()["result"].take() };
     let restored = late("turn.restore").await;
     assert_eq!(result(restored)["id"], asked);
 
@@ -172,7 +171,7 @@ async fn a_slow_list_of_sessions_holds_up_no_call_and_leaves_out_a_chat_begun_me
     let projects = dir.path().canonicalize().unwrap().join("projects");
     let app = Arc::new(App {
         transcripts_dir: projects.clone(),
-        ..App::idle(store)
+        ..App::idle_for_test(store)
     });
     let (project, _, reply) = chat_in(&app);
     std::fs::create_dir_all(projects.join("-p")).unwrap();
@@ -223,7 +222,7 @@ async fn panicking_async_request_still_answers_with_internal_error() {
         panic!("simulated handler panic");
     });
 
-    let line = rx.recv().await.expect("must answer panicking request")().unwrap();
+    let line = encode(&rx.recv().await.expect("must answer panicking request")().unwrap());
     let resp: Response = serde_json::from_str(&line).unwrap();
     assert_eq!(resp.id, 99);
     match resp.outcome {
@@ -1109,10 +1108,11 @@ fn a_slow_look_at_a_chats_repos_holds_up_no_call_and_a_change_is_told_though_its
         drop(go_on);
         let there = [a, b].map(|path| json!({"path": path, "there": true}));
         let now = json!({"chat_id": chat, "repos": there});
-        let told = json!({"event": "chat_repos_updated", "chat": now});
+        let first = app.stands_at().n;
+        let told = |n| json!({"event": "chat_repos_updated", "chat": now, "n": first + n});
         let mut want = vec![
-            told.clone(),
-            told,
+            told(1),
+            told(2),
             json!({"id": 2, "result": now}),
             json!({"id": 3, "result": [now]}),
         ];
@@ -1196,4 +1196,82 @@ fn what_reads_or_uploads_for_another_machine_holds_up_no_permission_and_a_saved_
         let call: Call = serde_json::from_value(call).unwrap();
         assert_eq!(changes_no_answer(&call), harmless, "{method}");
     }
+}
+
+#[tokio::test]
+async fn an_id_is_not_spent_when_its_upload_was_not_there() {
+    let dir = tempfile::tempdir().unwrap();
+    let (app, project, ..) = with_chat(&dir);
+    let since = app.stands_at();
+    let save = json!({"project_id": project, "path": "a.md", "mark": "m",
+        "upload": "0123456789abcdef0123456789abcdef"});
+    let add = json!({"name": "Work"});
+    for (id, method, params) in [(1, "file.save", save), (2, "collection.add", add)] {
+        let once = json!({"since": since});
+        let line = json!({"id": id, "method": method, "params": params, "once": once});
+        let line = line.to_string();
+        let ask = Ask::new(serde_json::from_str(&line).unwrap(), &line);
+        for code in [
+            ErrorCode::NoUpload,
+            ErrorCode::NoUpload,
+            ErrorCode::Conflict,
+        ] {
+            let Claim::Mine(working) = take_up(&app, &ask) else {
+                panic!("{method} was not carried out before {code:?}");
+            };
+            let outcome = Outcome::Error(RpcError::new(code, "no"));
+            let again = false;
+            working.over(Response { id, again, outcome });
+        }
+        assert!(matches!(take_up(&app, &ask), Claim::Said(_)), "{method}");
+    }
+}
+
+#[tokio::test]
+async fn a_repeat_that_waited_still_finds_the_uploads_of_its_own_connection() {
+    let dir = tempfile::tempdir().unwrap();
+    let store = crate::data::store::Store::open(&dir.path().join("clerse.db")).unwrap();
+    let uploads = crate::features::uploads::Uploads::emptied(dir.path().join("uploads"));
+    let app = Arc::new(App {
+        uploads,
+        ..App::idle_for_test(store)
+    });
+    let (project, ..) = chat_in(&app);
+    let upload = "0123456789abcdef0123456789abcdef";
+    let params = json!({"project_id": project, "path": "a.md", "mark": "m", "upload": upload});
+    let once = json!({"since": app.stands_at()});
+    let line = json!({"id": 1, "method": "file.save", "params": params, "once": once}).to_string();
+    let ask = || Ask::new(serde_json::from_str(&line).unwrap(), &line);
+    let Claim::Mine(first) = take_up(&app, &ask()) else {
+        panic!("it is new");
+    };
+    let mut sub = Sub {
+        owner: app.uploads.owner(None),
+        ..Sub::default()
+    };
+    let (late, mut answers) = mpsc::unbounded_channel();
+    let claim = take_up(&app, &ask());
+    assert!(matches!(claim, Claim::AtWork(_)));
+    assert_eq!(carry_out(&app, ask(), claim, &mut sub, &late), None);
+
+    let upload = || serde_json::from_value(json!(upload)).unwrap();
+    let owner = || sub.owner.clone();
+    assert_eq!(app.uploads.begin(owner(), upload(), 2).unwrap(), 0);
+    assert_eq!(app.uploads.add(owner(), upload(), 0, "aGk=").unwrap(), 2);
+    let no = RpcError::new(ErrorCode::NoUpload, "no");
+    first.over(Response {
+        id: 1,
+        again: false,
+        outcome: Outcome::Error(no),
+    });
+    drop(first);
+    let mut answer = None;
+    while answer.is_none() {
+        let piece = tokio::time::timeout(LONG, answers.recv()).await;
+        answer = piece.expect("in time").unwrap()();
+    }
+    let Outcome::Error(e) = answer.unwrap().outcome else {
+        panic!("there is no such project folder");
+    };
+    assert_eq!(e.code, ErrorCode::NotFound, "{}", e.message);
 }

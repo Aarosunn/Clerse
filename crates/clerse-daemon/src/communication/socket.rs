@@ -1,6 +1,6 @@
 use super::door;
 use crate::control::permissions;
-use crate::data::store::{CANVAS_LAYOUT, MAX_SECTIONS, now_ms};
+use crate::data::store::{CANVAS_LAYOUT, MAX_SECTIONS, now_ms, still_at};
 use crate::errors::{bad_request, internal, not_found};
 use crate::execution::pool::Pool;
 use crate::execution::start;
@@ -38,6 +38,10 @@ use tokio::io::{AsyncBufReadExt, AsyncWriteExt, BufReader};
 use tokio::net::unix::{OwnedReadHalf, OwnedWriteHalf};
 use tokio::net::{UnixListener, UnixStream};
 use tokio::sync::{broadcast, mpsc, oneshot};
+
+mod once;
+pub(crate) use once::AtWork;
+use once::{Ask, Claim, carry_out, take_up, taken_up};
 
 pub(crate) async fn claim(path: &Path) -> io::Result<File> {
     if let Some(dir) = path.parent() {
@@ -287,6 +291,15 @@ impl Sub {
         }
     }
 
+    fn another(&mut self, app: &App) -> Self {
+        Self {
+            terminals: Some(its_window(app, self)),
+            owner: self.owner.clone(),
+            is_lean: self.is_lean,
+            ..Self::default()
+        }
+    }
+
     fn shown(&self, view: View) -> View {
         match self.is_lean {
             true => pictures::left_out(view),
@@ -315,12 +328,12 @@ enum Started {
     Inbox(NodeId),
 }
 
-type Stopped = Arc<OnceLock<Result<(), RpcError>>>;
+type Stopped = Arc<OnceLock<(Claim, Result<(), RpcError>)>>;
 
 enum Job {
-    Call(Box<Request>),
+    Call(Box<Ask>),
     StopStarted {
-        id: u64,
+        ask: Arc<Ask>,
         node_id: Option<NodeId>,
         stopped: Stopped,
     },
@@ -329,8 +342,8 @@ enum Job {
 }
 
 enum Ahead {
-    Call(Box<Request>),
-    Stop(Option<NodeId>, Stopped),
+    Call(Box<Ask>),
+    Stop(Arc<Ask>, Option<NodeId>, Stopped),
 }
 
 struct Waiting {
@@ -340,7 +353,7 @@ struct Waiting {
 
 fn is_harmless(job: &Job) -> bool {
     match job {
-        Job::Call(request) => changes_no_answer(&request.call),
+        Job::Call(ask) => changes_no_answer(&ask.request.call),
         Job::StopStarted { .. } => false,
         Job::Late(_) | Job::Refuse(_) => true,
     }
@@ -479,7 +492,7 @@ fn changes_no_answer(call: &Call) -> bool {
     }
 }
 
-const CAN: &[Can] = &[Can::Files];
+const CAN: &[Can] = &[Can::Once, Can::Files];
 
 fn can_do(request: &Request) -> bool {
     request.needs().iter().all(|need| CAN.contains(need))
@@ -544,7 +557,7 @@ impl Calls {
                 again: false,
                 outcome: Outcome::Error(cannot_yet()),
             }),
-            Ok(request) => match self.go_ahead(Box::new(request)) {
+            Ok(request) => match self.go_ahead(Box::new(Ask::new(request, line))) {
                 Some(job) => job,
                 None => return,
             },
@@ -553,28 +566,29 @@ impl Calls {
         self.line.push_back(Waiting { job, size });
     }
 
-    fn go_ahead(&mut self, request: Box<Request>) -> Option<Job> {
-        match &request.call {
+    fn go_ahead(&mut self, ask: Box<Ask>) -> Option<Job> {
+        match &ask.request.call {
             Call::TurnCancel { node_id } if !self.can_go_ahead() => {
                 let (node_id, stopped) = (*node_id, Stopped::default());
-                self.ahead.push_back(Ahead::Stop(node_id, stopped.clone()));
+                let ask = Arc::new(*ask);
+                (self.ahead).push_back(Ahead::Stop(ask.clone(), node_id, stopped.clone()));
                 self.begin_ahead();
                 Some(Job::StopStarted {
-                    id: request.id,
+                    ask,
                     node_id,
                     stopped,
                 })
             }
-            Call::PermissionRespond { .. } if !self.can_go_ahead() => Some(Job::Call(request)),
+            Call::PermissionRespond { .. } if !self.can_go_ahead() => Some(Job::Call(ask)),
             Call::TurnCancel { .. }
             | Call::AsideCancel { .. }
             | Call::ShellStop { .. }
             | Call::PermissionRespond { .. } => {
-                self.ahead.push_back(Ahead::Call(request));
+                self.ahead.push_back(Ahead::Call(ask));
                 self.begin_ahead();
                 None
             }
-            _ => Some(Job::Call(request)),
+            _ => Some(Job::Call(ask)),
         }
     }
 
@@ -590,10 +604,18 @@ impl Calls {
             return;
         };
         let (app, late) = (self.app.clone(), self.late.clone());
-        self.doing_ahead = Some(begin(&self.app, async {}, move || match next {
-            Ahead::Call(request) => answer(&app, *request, &mut Sub::default(), &late),
-            Ahead::Stop(node_id, stopped) => {
-                let _ = stopped.set(stop(&app, node_id));
+        self.doing_ahead = Some(begin(&self.app, async {}, move |()| match next {
+            Ahead::Call(ask) => {
+                let claim = take_up(&app, &ask);
+                carry_out(&app, *ask, claim, &mut Sub::default(), &late)
+            }
+            Ahead::Stop(ask, node_id, stopped) => {
+                let claim = take_up(&app, &ask);
+                let done = match claim {
+                    Claim::AsEver | Claim::Mine(_) => stop(&app, node_id),
+                    Claim::AtWork(_) | Claim::Said(_) => Ok(()),
+                };
+                let _ = stopped.set((claim, done));
                 None
             }
         }));
@@ -614,7 +636,7 @@ impl Calls {
         }
         let (app, late) = (self.app.clone(), self.late.clone());
         let clears = match &job {
-            Job::Call(request) => match request.call {
+            Job::Call(ask) => match ask.request.call {
                 Call::ChatClear { node_id } => Some(node_id),
                 _ => None,
             },
@@ -622,28 +644,46 @@ impl Calls {
         };
         let app_c = self.app.clone();
         let before = async move {
-            if let Some(node_id) = clears {
+            let claim = match &job {
+                Job::Call(ask) => taken_up(&app_c, ask).await,
+                _ => Claim::AsEver,
+            };
+            if let (Some(node_id), Claim::AsEver | Claim::Mine(_)) = (clears, &claim) {
                 clear::switch_remote_off(&app_c, node_id).await;
             }
+            (job, claim)
         };
-        self.doing = Some(begin(&self.app, before, move || {
+        self.doing = Some(begin(&self.app, before, move |(job, claim)| {
             let out = match job {
-                Job::Call(request) => answer(&app, *request, &mut sub, &late),
+                Job::Call(ask) => carry_out(&app, *ask, claim, &mut sub, &late),
                 Job::StopStarted {
-                    id,
+                    ask,
                     node_id,
                     stopped,
                 } => {
-                    let at_once = stopped.get().expect("it went ahead").clone();
+                    let stopped = Arc::into_inner(stopped).and_then(OnceLock::into_inner);
+                    let (claim, at_once) = stopped.expect("it went ahead");
+                    let ask = Arc::into_inner(ask).expect("it went ahead");
+                    let working = match claim {
+                        Claim::Mine(working) => Some(working),
+                        Claim::AsEver => None,
+                        claim => {
+                            return (sub, carry_out(&app, ask, claim, &mut Sub::default(), &late));
+                        }
+                    };
                     let since = stop_started(&app, node_id, &sub.started);
                     let outcome = outcome(at_once.and(since).map(|()| Value::Null));
-                    Some(encode(&Response {
-                        id,
+                    let said = Response {
+                        id: ask.request.id,
                         again: false,
                         outcome,
+                    };
+                    Some(encode(&match working {
+                        Some(working) => working.over(said),
+                        None => said,
                     }))
                 }
-                Job::Late(late) => late(),
+                Job::Late(late) => late().map(|said| encode(&said)),
                 Job::Refuse(no) => Some(encode(&no)),
             };
             (sub, out)
@@ -674,15 +714,15 @@ impl Calls {
     }
 }
 
-fn begin<T: Send + 'static>(
+fn begin<B: Send + 'static, T: Send + 'static>(
     app: &App,
-    before: impl Future<Output = ()> + Send + 'static,
-    work: impl FnOnce() -> T + Send + 'static,
+    before: impl Future<Output = B> + Send + 'static,
+    work: impl FnOnce(B) -> T + Send + 'static,
 ) -> oneshot::Receiver<T> {
     let (done, result) = oneshot::channel();
     app.spawn(async move {
-        before.await;
-        let _ = done.send(in_place(work));
+        let before = before.await;
+        let _ = done.send(in_place(|| work(before)));
     });
     result
 }
@@ -735,7 +775,7 @@ async fn missed(rx: Option<&Events>) -> u64 {
     }
 }
 
-type Late = Box<dyn FnOnce() -> Option<String> + Send>;
+type Late = Box<dyn FnOnce() -> Option<Response> + Send>;
 
 fn spawn_async_response<F>(app: &Arc<App>, id: u64, resp_tx: &mpsc::UnboundedSender<Late>, fut: F)
 where
@@ -753,6 +793,7 @@ fn spawn_late<T: Send + 'static>(
 ) {
     let mut answer = Answer::to(id, resp_tx);
     let app_c = app.clone();
+    let fut = still_at(fut);
     app.spawn(async move {
         let res = fut.await;
         answer.send(move || res.and_then(|v| now(&app_c, v)));
@@ -802,13 +843,23 @@ fn outcome(r: Result<Value, RpcError>) -> Outcome {
 
 struct Answer {
     id: u64,
+    again: bool,
     tx: Option<mpsc::UnboundedSender<Late>>,
 }
 
 impl Answer {
     fn to(id: u64, tx: &mpsc::UnboundedSender<Late>) -> Self {
         let tx = Some(tx.clone());
-        Self { id, tx }
+        Self {
+            id,
+            again: false,
+            tx,
+        }
+    }
+
+    fn again(mut self, again: bool) -> Self {
+        self.again = again;
+        self
     }
 
     fn send(&mut self, res: impl FnOnce() -> Result<Value, RpcError> + Send + 'static) {
@@ -820,14 +871,11 @@ impl Answer {
         res: impl FnOnce(&dyn Fn() -> Answer) -> Option<Result<Value, RpcError>> + Send + 'static,
     ) {
         let Some(tx) = self.tx.take() else { return };
-        let (id, later) = (self.id, tx.clone());
+        let (id, again, later) = (self.id, self.again, tx.clone());
         let _ = tx.send(Box::new(move || {
-            let outcome = outcome(res(&|| Answer::to(id, &later))?);
-            Some(encode(&Response {
-                id,
-                again: false,
-                outcome,
-            }))
+            let next = || Answer::to(id, &later).again(again);
+            let outcome = outcome(res(&next)?);
+            Some(Response { id, again, outcome })
         }));
     }
 }
@@ -866,17 +914,28 @@ fn answer(
     sub: &mut Sub,
     late: &mpsc::UnboundedSender<Late>,
 ) -> Option<String> {
-    let Request { id, call, .. } = request;
-    let app_c = app.clone();
-    let resp = match call {
-        Call::NodeList { project_id } => match node_list(app, id, project_id) {
-            Ok(line) => return Some(line),
-            Err(e) => Some(Response {
+    if let Call::NodeList { project_id } = request.call {
+        let id = request.id;
+        return Some(node_list(app, id, project_id).unwrap_or_else(|e| {
+            encode(&Response {
                 id,
                 again: false,
                 outcome: Outcome::Error(e),
-            }),
-        },
+            })
+        }));
+    }
+    respond(app, request, sub, late).map(|said| encode(&said))
+}
+
+fn respond(
+    app: &Arc<App>,
+    request: Request,
+    sub: &mut Sub,
+    late: &mpsc::UnboundedSender<Late>,
+) -> Option<Response> {
+    let Request { id, call, .. } = request;
+    let app_c = app.clone();
+    match call {
         Call::ChatDescribe { node_id } => {
             spawn_async_response(app, id, late, async move {
                 describe::describe(&app_c, node_id).await.and_then(to_value)
@@ -1114,8 +1173,7 @@ fn answer(
             again: false,
             outcome: outcome(dispatch(app, id, call, sub)),
         }),
-    };
-    resp.map(|r| encode(&r))
+    }
 }
 
 fn its_window(app: &App, sub: &mut Sub) -> Arc<terminals::Window> {
@@ -1921,6 +1979,11 @@ fn dispatch(app: &Arc<App>, id: u64, call: Call, sub: &mut Sub) -> Result<Value,
                     "old_words_gone cannot be set: Clerse sets it once the old words are gone",
                 ));
             }
+            if crate::data::store::is_of_the_requests(&key) {
+                return Err(bad_request(format!(
+                    "{key} cannot be set: Clerse keeps it itself"
+                )));
+            }
             if scope == "global" && key == "model" {
                 match &value {
                     Value::Null => {}
@@ -2052,7 +2115,7 @@ fn dispatch(app: &Arc<App>, id: u64, call: Call, sub: &mut Sub) -> Result<Value,
             pid: std::process::id(),
             can: CAN.to_vec(),
             machine: None,
-            at: None,
+            at: Some(app.stands_at()),
             now: None,
             lean: sub.is_lean,
         }),
