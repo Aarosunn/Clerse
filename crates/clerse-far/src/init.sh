@@ -8,12 +8,17 @@ sshd=$(command -v sshd) || {
   exit 1
 }
 if [ -d /opt/clerse ]; then
-  CLERSE_CLAUDE_BIN=/opt/clerse/clerse-fake-claude CLERSE_CODEX_BIN=none CLERSE_AGY_BIN=none \
-    FAKE_CLAUDE_FIXTURE=/opt/clerse/fixture.ndjson /opt/clerse/clerse-daemon >/tmp/daemon.log 2>&1 &
-  until grep -q "listening on" /tmp/daemon.log; do
-    kill -0 $! || { cat /tmp/daemon.log; exit 1; }
-    sleep 0.01
-  done
+  mkfifo /tmp/daemon.said
+  {
+    CLERSE_CLAUDE_BIN=/opt/clerse/clerse-fake-claude CLERSE_CODEX_BIN=none CLERSE_AGY_BIN=none \
+      FAKE_CLAUDE_FIXTURE=/opt/clerse/fixture.ndjson /opt/clerse/clerse-daemon 2>&1
+    echo "the daemon ended"
+  } | tee /tmp/daemon.said >/tmp/daemon.log &
+  exec 4</tmp/daemon.said
+  first=$(grep -m 1 -e "listening on" -e "the daemon ended" <&4)
+  [ "$first" != "the daemon ended" ] || { cat /tmp/daemon.log; exit 1; }
+  cat <&4 >/dev/null &
+  exec 4<&-
 fi
 { "$sshd" -D -e -f /far/sshd_config -p "$1"; kill $we_are_wanted; } &
 wait $we_are_wanted

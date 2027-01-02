@@ -1,10 +1,13 @@
 use crate::programs::{self, Programs};
-use std::fs;
+use std::fs::{self, File};
+use std::io::{BufRead, BufReader, Read, Write};
 use std::net::{SocketAddr, TcpListener};
 use std::os::unix::fs::MetadataExt;
 use std::path::{Path, PathBuf};
 use std::process::{Child, Command, Stdio};
-use std::time::{Duration, Instant};
+use std::sync::mpsc::{RecvTimeoutError, Sender, channel};
+use std::thread::JoinHandle;
+use std::time::Duration;
 use tempfile::TempDir;
 
 pub const SOCKET: &str = "/home/far/.local/share/clerse/clerse.sock";
@@ -40,7 +43,10 @@ pub struct Machine {
     _running: Running,
 }
 
-struct Running(Child);
+struct Running {
+    process: Child,
+    keeps_log: Option<JoinHandle<()>>,
+}
 
 impl Machine {
     pub fn start() -> Machine {
@@ -139,27 +145,48 @@ impl Running {
             .args(["bash", "/far/init.sh", &port.to_string()])
             .stdin(Stdio::piped())
             .stdout(Stdio::null())
-            .stderr(fs::File::create(&log_file).unwrap())
+            .stderr(Stdio::piped())
             .spawn();
-        let mut running = Running(started.expect("bwrap is missing: install bubblewrap"));
+        let mut process = started.expect("bwrap is missing: install bubblewrap");
+        let said = process.stderr.take().unwrap();
+        let log = File::create(&log_file).unwrap();
+        let (listens, is_up) = channel();
+        let keeps_log = std::thread::spawn(move || keep_log(said, log, &listens));
+        let running = Running {
+            process,
+            keeps_log: Some(keeps_log),
+        };
         let log = || fs::read_to_string(&log_file).unwrap();
-        let began = Instant::now();
-        while !log().contains("Server listening on") {
-            if running.0.try_wait().unwrap().is_some() {
+        match is_up.recv_timeout(LIMIT) {
+            Ok(()) => Some(running),
+            Err(RecvTimeoutError::Disconnected) => {
                 let port_is_taken = log().contains("Address already in use");
                 assert!(port_is_taken, "the far machine ended: {}", log());
-                return None;
+                None
             }
-            assert!(began.elapsed() < LIMIT, "no ssh server: {}", log());
-            std::thread::sleep(Duration::from_millis(2));
+            Err(RecvTimeoutError::Timeout) => panic!("no ssh server: {}", log()),
         }
-        Some(running)
+    }
+}
+
+fn keep_log(said: impl Read, mut log: File, listens: &Sender<()>) {
+    let mut said = BufReader::new(said);
+    let mut line = vec![];
+    while said.read_until(b'\n', &mut line).unwrap() > 0 {
+        log.write_all(&line).unwrap();
+        if line.starts_with(b"Server listening on") {
+            listens.send(()).unwrap();
+        }
+        line.clear();
     }
 }
 
 impl Drop for Running {
     fn drop(&mut self) {
-        drop(self.0.stdin.take());
-        let _ = self.0.wait();
+        drop(self.process.stdin.take());
+        let _ = self.process.wait();
+        if let Some(log) = self.keeps_log.take() {
+            let _ = log.join();
+        }
     }
 }

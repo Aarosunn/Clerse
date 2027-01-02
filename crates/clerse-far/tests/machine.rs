@@ -1,20 +1,26 @@
 #![cfg(target_os = "linux")]
 
 use clerse_far::{Line, Machine, SOCKET};
+use rustix::event::{PollFd, PollFlags, Timespec, poll};
+use rustix::io::{Errno, retry_on_intr};
+use rustix::process::{Pid, PidfdFlags, pidfd_open};
 use serde_json::{Value, json};
 use std::io::{BufRead, BufReader, Read, Write};
-use std::net::{SocketAddr, TcpStream};
+use std::net::SocketAddr;
+use std::os::fd::OwnedFd;
 use std::os::unix::net::UnixStream;
 use std::path::Path;
 use std::process::{Child, Command, Stdio};
-use std::time::{Duration, Instant};
+use std::sync::mpsc::channel;
+use std::time::Duration;
 
-fn until(what: &str, mut done: impl FnMut() -> bool) {
-    let began = Instant::now();
-    while !done() {
-        assert!(began.elapsed() < Duration::from_secs(30), "{what}");
-        std::thread::sleep(Duration::from_millis(5));
-    }
+const LIMIT: Duration = Duration::from_secs(30);
+
+fn in_time<T: Send + 'static>(what: &str, wait: impl FnOnce() -> T + Send + 'static) -> T {
+    let (done, is_done) = channel();
+    std::thread::spawn(move || done.send(wait()));
+    let result = is_done.recv_timeout(LIMIT);
+    result.unwrap_or_else(|e| panic!("{what}: {e}"))
 }
 
 fn says(mut command: Command) -> String {
@@ -96,9 +102,9 @@ impl Client {
     }
 }
 
-struct Forward(Child);
+struct Ends(Child);
 
-impl Drop for Forward {
+impl Drop for Ends {
     fn drop(&mut self) {
         let _ = self.0.kill();
         let _ = self.0.wait();
@@ -117,12 +123,17 @@ fn the_daemon_behind_it_answers_with_the_fake_cli() {
     let here = tempfile::tempdir().unwrap();
     let socket = here.path().join("socket");
     let mut forward = machine.ssh(line.at());
-    forward.args(["-N", "-L", &format!("{}:{SOCKET}", socket.display())]);
-    let _forward = Forward(forward.spawn().unwrap());
-    until("ssh forwards the socket", || socket.exists());
+    forward.args(["-o", "ExitOnForwardFailure=yes", "-L"]);
+    forward.arg(format!("{}:{SOCKET}", socket.display()));
+    forward.arg("echo; cat").stdin(Stdio::piped());
+    let forward = forward.stdout(Stdio::piped()).spawn();
+    let mut forward = Ends(forward.unwrap());
+    let mut shows = forward.0.stdout.take().unwrap();
+    in_time("ssh forwards the socket", move || {
+        shows.read_exact(&mut [0]).unwrap();
+    });
     let stream = UnixStream::connect(&socket).unwrap();
-    let limit = Some(Duration::from_secs(30));
-    stream.set_read_timeout(limit).unwrap();
+    stream.set_read_timeout(Some(LIMIT)).unwrap();
     let mut client = Client {
         lines: BufReader::new(stream),
         asked: 0,
@@ -159,25 +170,41 @@ fn a_test_that_does_not_end_well(how: &str) {
     names.arg("readlink /proc/self/ns/pid");
     let processes = says(names);
     let mut open = machine.ssh(line.at());
-    let open = open.arg("echo; sleep 600").stdout(Stdio::piped()).spawn();
-    let mut open = open.unwrap();
+    open.arg("echo; sleep 600").stdin(Stdio::null());
+    let mut open = open.stdout(Stdio::piped()).spawn().unwrap();
     open.stdout.take().unwrap().read_exact(&mut [0]).unwrap();
     let (server, line, ssh) = (machine.at(), line.at(), open.id());
     println!("\nup {server} {line} {ssh} {}", processes.trim());
+    std::io::stdin().read_line(&mut String::new()).unwrap();
     assert!(how != "panics", "as planned");
     open.wait().unwrap();
 }
 
-fn gone(pid: &str) -> bool {
-    let stat = std::fs::read_to_string(format!("/proc/{pid}/stat")).unwrap_or_default();
-    stat.is_empty() || stat.contains(") Z ")
-}
-
-fn is_running(processes: &str) -> bool {
-    let mut all = std::fs::read_dir("/proc").unwrap().flatten();
-    all.any(|process| {
+fn running_in(processes: &str) -> Vec<Pid> {
+    let all = std::fs::read_dir("/proc").unwrap().flatten();
+    let ours = all.filter(|process| {
         let space = std::fs::read_link(process.path().join("ns/pid"));
         space.is_ok_and(|space| space == Path::new(processes))
+    });
+    let pid = |process: std::fs::DirEntry| process.file_name().to_str()?.parse().ok();
+    ours.filter_map(pid).filter_map(Pid::from_raw).collect()
+}
+
+fn ends(process: &OwnedFd) {
+    let limit = Timespec::try_from(LIMIT).unwrap();
+    let mut end = [PollFd::new(process, PollFlags::IN)];
+    let ended = retry_on_intr(|| poll(&mut end, Some(&limit))).unwrap();
+    assert_eq!(ended, 1, "a process lives on");
+}
+
+fn listener(at: &str) -> Option<String> {
+    let at: SocketAddr = at.parse().unwrap();
+    let port = format!(":{:04X}", at.port());
+    let sockets = std::fs::read_to_string("/proc/net/tcp").unwrap();
+    sockets.lines().find_map(|socket| {
+        let fields: Vec<&str> = socket.split_whitespace().collect();
+        let (local, state, inode) = (fields[1], fields[3], fields.get(9)?);
+        (local.ends_with(&port) && state == "0A").then(|| (*inode).to_owned())
     })
 }
 
@@ -194,34 +221,48 @@ fn nothing_is_left_after_a_test_that_panics() {
             .arg("--nocapture")
             .env(ENDS, how)
             .env("TMPDIR", folder.path())
+            .stdin(Stdio::piped())
             .stdout(Stdio::piped())
             .stderr(Stdio::piped())
             .spawn();
-        let mut test = test.unwrap();
-        let lines = BufReader::new(test.stdout.take().unwrap()).lines();
+        let mut test = Ends(test.unwrap());
+        let lines = BufReader::new(test.0.stdout.take().unwrap()).lines();
         let up = lines.map_while(Result::ok).find_map(|line| {
             let up = line.strip_prefix("up ")?;
             Some(up.split(' ').map(str::to_owned).collect::<Vec<_>>())
         });
         let Some([server, line, ssh, processes]) = up.as_deref() else {
             let mut errors = String::new();
-            let mut said = test.stderr.take().unwrap();
+            let mut said = test.0.stderr.take().unwrap();
             said.read_to_string(&mut errors).unwrap();
             panic!("it did not come up: {errors}");
         };
-        assert!(how == "panics" || is_running(processes));
-        if how == "is killed" {
-            test.kill().unwrap();
+        let ssh = Pid::from_raw(ssh.parse().unwrap()).unwrap();
+        let mut all = running_in(processes);
+        all.push(ssh);
+        let open = |pid| match pidfd_open(pid, PidfdFlags::empty()) {
+            Err(Errno::SRCH) => None,
+            opened => Some(opened.unwrap()),
+        };
+        let all: Vec<_> = all.into_iter().filter_map(open).collect();
+        assert!(all.len() > 3, "{all:?}");
+        let listeners = [server, line].map(|at| (at, listener(at)));
+        assert!(listeners.iter().all(|(_, socket)| socket.is_some()));
+
+        match how {
+            "panics" => test.0.stdin.take().unwrap().write_all(b"go on\n").unwrap(),
+            _ => test.0.kill().unwrap(),
         }
-        assert!(!test.wait().unwrap().success());
+        let ended = in_time("the test ends", move || test.0.wait().unwrap());
+        assert!(!ended.success());
         if how == "panics" {
             let left: Vec<_> = std::fs::read_dir(folder.path()).unwrap().collect();
             assert!(left.is_empty(), "{left:?}");
         }
-        until("every process ends", || gone(ssh) && !is_running(processes));
-        for at in [server, line] {
-            let at: SocketAddr = at.parse().unwrap();
-            until("nobody listens", || TcpStream::connect(at).is_err());
+        all.iter().for_each(ends);
+        assert_eq!(running_in(processes), []);
+        for (at, socket) in listeners {
+            assert_ne!(listener(at), socket, "{at} is still listened on");
         }
     }
 }
