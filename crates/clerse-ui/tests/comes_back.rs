@@ -150,10 +150,20 @@ fn a_chat_wiped_or_archived_while_the_line_was_down_is_so_after_it() {
     let archived = json!({"node_id": chats[2], "state": "archived", "by": "owner"});
     other.call(call("chat.update", archived));
     app.connects(dir.path());
+    let id = app.live.model.project.unwrap();
+    let nodes = Call::NodeList { project_id: id };
+    assert!(
+        app.lists_read().contains(&&nodes),
+        "a wipe reads the canvas anew"
+    );
+    assert!(!app.lists_read().contains(&&Call::ProjectList {}));
     let mut fresh = App::open(dir.path());
     assert_eq!(app.shows(), fresh.shows());
     assert!(app.live.model.index_of(chats[1]).is_none());
     assert!(app.live.model.index_of(chats[0]).is_some());
+    let heir = app.live.model.nodes.iter().find(|n| !chats.contains(&n.id));
+    let heir = heir.map(|n| n.id).expect("an empty chat in its place");
+    assert_eq!(app.live.model.selected, Some(heir));
 
     app.loses_the_line();
     fresh.loses_the_line();
