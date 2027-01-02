@@ -1,10 +1,11 @@
 use crate::agents::{background_agent, in_background};
 use crate::folder::{add_hook, say_about};
 use crate::harness::*;
-use crate::messages::{from_another_chat, inbox, sent_as};
+use crate::messages::{from_another_chat, heard, inbox, sent_as};
 use crate::own_turns::{call as agent_call, started};
 use crate::send_message::{Asked, TO, asks_of, call_of, two_chats};
 use crate::spawned::{HOLD, Mcp, calls, chat, until};
+use crate::turns::chat_and_branch;
 use clerse_protocol::{
     Allow, ChatOpening, Event, Node, OpeningKind, OpeningOutcome, PermissionMode, Writer,
 };
@@ -157,9 +158,25 @@ async fn a_chat_an_agent_opens_waits_for_the_answer_about_its_folder_and_then_go
     assert_eq!(waiting, ["look at it"]);
 
     say_about(&mut c, json!({"project_id": added}), "yes").await;
-    crate::messages::heard(&mut c, |i| i.node_id == opened && i.waiting.is_empty()).await;
+    heard(&mut c, |i| i.node_id == opened && i.waiting.is_empty()).await;
     let nodes = c.call("node.list", json!({"project_id": added})).await;
     assert_eq!(nodes[0]["content"]["text"], "look at it");
+}
+
+#[tokio::test]
+async fn a_deleted_branch_asks_about_its_folder_no_more_until_it_is_back() {
+    let env = Env::new("deny").await;
+    let mut c = env.client().await;
+    let (_, _, branch) = chat_and_branch(&env, &mut c).await;
+    add_hook(&env.proj());
+    from_another_chat(&env, branch, "look at it");
+    let its = json!({"node_id": branch});
+    c.ask("message.go_on", its.clone()).await;
+    heard(&mut c, |i| i.node_id == branch && i.asks_about.is_some()).await;
+    c.ask("node.delete", its.clone()).await;
+    heard(&mut c, |i| i.node_id == branch && i.asks_about.is_none()).await;
+    c.ask("node.restore", its).await;
+    heard(&mut c, |i| i.node_id == branch && i.asks_about.is_some()).await;
 }
 
 #[tokio::test]
