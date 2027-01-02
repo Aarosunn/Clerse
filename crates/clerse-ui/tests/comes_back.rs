@@ -28,7 +28,7 @@ impl App {
 
     fn connects(&mut self, dir: &Path) {
         let found = Finder::default().find(&dir.join("run/clerse.sock"), None);
-        let (conn, mut said) = found.ok().expect("the daemon runs");
+        let (conn, mut said) = found.expect("the daemon runs");
         let (tell, comes) = channel();
         std::thread::spawn(move || {
             while let Some(msg) = futures::executor::block_on(said.next()) {
@@ -126,5 +126,41 @@ fn an_app_that_comes_back_to_a_real_daemon_reads_no_list_anew() {
     assert_eq!(app.lists_read(), [&Call::ProjectList {}; 0]);
     assert_eq!(app.shows(), App::open(dir.path()).shows());
     drop(app);
+    rt.block_on(daemon.shutdown());
+}
+
+#[test]
+fn a_chat_wiped_or_archived_while_the_line_was_down_is_so_after_it() {
+    let dir = tempfile::tempdir().unwrap();
+    std::fs::create_dir(dir.path().join("proj")).unwrap();
+    let rt = tokio::runtime::Runtime::new().unwrap();
+    let daemon = rt.block_on(start(config(dir.path()))).expect("it starts");
+    let mut other = Client::connect(dir.path());
+    let path = dir.path().join("proj");
+    let project = other.call(call("project.add", json!({"path": path})))["id"].clone();
+    let mut chats = vec![];
+    for _ in 0..3 {
+        let made = other.call(call("branch.create", json!({"project_id": project})));
+        chats.push(made["id"].as_i64().unwrap());
+    }
+    let mut app = App::open(dir.path());
+    app.live.model.select(Some(chats[1]));
+    app.loses_the_line();
+    other.call(call("chat.wipe", json!({"node_id": chats[1]})));
+    let archived = json!({"node_id": chats[2], "state": "archived", "by": "owner"});
+    other.call(call("chat.update", archived));
+    app.connects(dir.path());
+    let mut fresh = App::open(dir.path());
+    assert_eq!(app.shows(), fresh.shows());
+    assert!(app.live.model.index_of(chats[1]).is_none());
+    assert!(app.live.model.index_of(chats[0]).is_some());
+
+    app.loses_the_line();
+    fresh.loses_the_line();
+    app.connects(dir.path());
+    assert_eq!(app.lists_read(), [&Call::ProjectList {}; 0]);
+    fresh.connects(dir.path());
+    assert_eq!(app.shows(), fresh.shows());
+    drop((app, fresh, other));
     rt.block_on(daemon.shutdown());
 }

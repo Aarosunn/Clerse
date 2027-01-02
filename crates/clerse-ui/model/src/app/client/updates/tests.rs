@@ -147,7 +147,7 @@ fn read_anew_is_obeyed() {
         }
         let asked = comes_back(&mut app);
         let asks_first = usize::from(why != "another machine");
-        assert!(resumes(&asked) >= asks_first + 1, "{why}: {asked:?}");
+        assert!(resumes(&asked) > asks_first, "{why}: {asked:?}");
         assert!(reads_lists(&asked), "{why}: {asked:?}");
         assert_eq!(app.text(11), Some("changed"), "{why}");
 

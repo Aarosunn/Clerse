@@ -117,7 +117,7 @@ impl StandIn {
     fn tells(&mut self, what: String, project: ProjectId, event: Event) {
         self.n += 1;
         self.changes.insert(what, (project, self.n));
-        let n = Some(self.n).filter(|_| self.numbers);
+        let n = self.numbers.then_some(self.n);
         if let Some(line) = &mut self.line
             && (project == 0 || line.hears == Some(project))
         {
