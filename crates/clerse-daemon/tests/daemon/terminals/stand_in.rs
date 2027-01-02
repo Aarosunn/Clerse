@@ -1,3 +1,4 @@
+use crate::harness::WAIT;
 use clerse_protocol::keeper::{Call, Env, Event, HeldShell, Hello, Open, PROTOCOL, Request, Said};
 use clerse_protocol::{
     ErrorCode, Outcome, Response, RpcError, ShellEnded, ShellName, TerminalBytes, TerminalPiece,
@@ -13,11 +14,12 @@ use std::sync::{Arc, Mutex, MutexGuard};
 use tokio::io::{AsyncBufReadExt, AsyncWriteExt, BufReader};
 use tokio::net::unix::{OwnedWriteHalf, pipe};
 use tokio::net::{UnixListener, UnixStream};
-use tokio::sync::{Mutex as AsyncMutex, broadcast, watch};
+use tokio::sync::{Barrier, Mutex as AsyncMutex, broadcast, watch};
 use tokio::task::{JoinHandle, JoinSet};
+use tokio::time::timeout;
 
 pub(super) const EXIT: &[u8] = b"exit\n";
-const MOST: usize = 32;
+pub(super) const MOST: usize = 32;
 
 struct Held {
     shell: HeldShell,
@@ -32,7 +34,26 @@ struct State {
     protocol: u32,
     refuses_to_open: bool,
     refuses_to_close: bool,
+    holds: Option<(&'static str, Hold)>,
     connections: usize,
+}
+
+#[derive(Clone)]
+pub(super) struct Hold(Arc<Barrier>);
+
+impl Hold {
+    pub(super) async fn has_the_call(&self) {
+        self.both_are_here().await;
+    }
+
+    pub(super) async fn lets_it_go_on(self) {
+        self.both_are_here().await;
+    }
+
+    async fn both_are_here(&self) {
+        let both = timeout(WAIT, self.0.wait());
+        both.await.expect("the call comes and goes on");
+    }
 }
 
 pub(super) struct Shared {
@@ -80,6 +101,7 @@ impl Keeper {
                 protocol: PROTOCOL,
                 refuses_to_open: false,
                 refuses_to_close: false,
+                holds: None,
                 connections: 0,
             }),
             news: watch::Sender::new(()),
@@ -149,6 +171,12 @@ impl Keeper {
 
     pub(super) fn refuses_to_close(&self) {
         self.state().refuses_to_close = true;
+    }
+
+    pub(super) fn holds_the_next(&self, call: &'static str) -> Hold {
+        let hold = Hold(Arc::new(Barrier::new(2)));
+        self.state().holds = Some((call, hold.clone()));
+        hold
     }
 
     pub(super) fn opened(&self) -> Vec<Open> {
@@ -260,7 +288,15 @@ impl Keeper {
             Call::Resize { .. } => "resize",
             Call::Close { .. } => "close",
         };
-        self.state().asked.push(asked);
+        let held = {
+            let mut state = self.state();
+            state.asked.push(asked);
+            state.holds.take_if(|(call, _)| *call == asked)
+        };
+        if let Some((_, hold)) = held {
+            hold.has_the_call().await;
+            hold.lets_it_go_on().await;
+        }
         match call {
             Call::Hello {} => Ok(json!(Hello {
                 protocol: self.state().protocol,

@@ -35,6 +35,7 @@ pub(super) enum Fail {
     NotAnswered,
     NotInTime,
     OtherVersion,
+    TooManyCalls,
     Said(RpcError),
 }
 
@@ -52,6 +53,10 @@ impl Fail {
             Self::OtherVersion => {
                 internal("This terminal belongs to another version of Clerse and goes on running.")
             }
+            Self::TooManyCalls => RpcError::new(
+                ErrorCode::Busy,
+                "Too many calls about terminals wait for an answer.",
+            ),
             Self::Said(why) => why,
         }
     }
@@ -224,10 +229,7 @@ impl Line {
         match self.0.try_send(ask) {
             Ok(()) => Ok(waits),
             Err(mpsc::error::TrySendError::Closed(_)) => Err(Fail::NotReached),
-            Err(mpsc::error::TrySendError::Full(_)) => Err(Fail::Said(RpcError::new(
-                ErrorCode::Busy,
-                "Too many calls about terminals wait for an answer.",
-            ))),
+            Err(mpsc::error::TrySendError::Full(_)) => Err(Fail::TooManyCalls),
         }
     }
 
