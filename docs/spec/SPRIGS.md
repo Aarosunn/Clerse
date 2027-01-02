@@ -6,7 +6,7 @@ Design of 2027-01-02. The decision is ADR 0053. Nothing of it is built: today ev
 
 A **sprig** is an extension of Clerse. A **bundled** sprig ships with it. The first one is LaTeX: formulas in replies and in what the user types. A **point** is a place where the core lets a sprig in.
 
-Paths below are short: `ui/` is `crates/clerse-ui/src/`, `theme/` is `crates/clerse-ui/theme/src/components/`, `daemon/` is `crates/clerse-daemon/src/`, `protocol/` is `crates/clerse-protocol/src/`.
+Paths below are short: `ui/` is `crates/clerse-ui/src/` or `crates/clerse-ui/model/src/`, `theme/` is `crates/clerse-ui/theme/src/components/`, `daemon/` is `crates/clerse-daemon/src/`, `protocol/` is `crates/clerse-protocol/src/`.
 
 ## What is core
 

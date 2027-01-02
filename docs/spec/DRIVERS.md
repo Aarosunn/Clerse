@@ -183,7 +183,7 @@ The trait arrived with Codex: `Session` and `AnySession` in `drivers/mod.rs`, ev
 
 **Thinking.** *Today:* not parsed; `CliEvent` (`drivers/claude/parser.rs`) has no thinking event. *Codex:* `item/reasoning/summaryTextDelta`, and raw `textDelta` where the model supports it. *agy:* `agent_thought_chunk`. *Change:* new event `thinking_delta`, and one collapsed row in the UI. If a driver sends none, there is no row.
 
-**Tool rows.** *Today:* the UI recognises Claude's names ("Bash", "Edit"...) in `crates/clerse-ui/src/derive/items.rs` and `derive/windows.rs`. This is the main place where the UI is tied to Claude. *Codex:* typed items: `commandExecution`, `fileChange`, `mcpToolCall`, `webSearch`. *agy:* `tool_call` with a `kind` (read, edit, execute, search, fetch, other). *Change:* add `kind` to tool events and match on it; for old rows without it, derive it from the name. Unknown kinds use the existing plain row.
+**Tool rows.** *Today:* the UI recognises Claude's names ("Bash", "Edit"...) in `crates/clerse-ui/model/src/derive/items.rs` and `derive/windows.rs`. This is the main place where the UI is tied to Claude. *Codex:* typed items: `commandExecution`, `fileChange`, `mcpToolCall`, `webSearch`. *agy:* `tool_call` with a `kind` (read, edit, execute, search, fetch, other). *Change:* add `kind` to tool events and match on it; for old rows without it, derive it from the name. Unknown kinds use the existing plain row.
 
 **Diffs.** *Today:* `patch_hunks` (`drivers/claude/parser.rs`) reads Claude's ready-made hunks. *Codex:* a unified diff per file; one item may hold several files. *agy:* path, old text, new text; we compute the hunks. *Change:* each driver produces our `PatchHunk`, and one tool row must accept several files. A driver hands over every line; `execution/first_part.rs` cuts what a chat gets.
 
@@ -336,7 +336,7 @@ The characters after the `-` are a hash of the whole path, not of its key: `h = 
 
 ### 4.6 Input: commands, skills, MCP, instructions, files
 
-**Slash commands.** *Today:* the list comes from Claude's init line (`features/commands.rs`); the UI has fixed "native" and "terminal only" lists (`crates/clerse-ui/src/chat/slash.rs`). *agy:* `available_commands_update`. *Codex:* no list. *Change:* the fixed lists move behind the driver. Our own commands (`/clear`, `/model`, `/effort`, `/context`, `/usage`) work everywhere. For Codex, show ours, `/compact` and its skills.
+**Slash commands.** *Today:* the list comes from Claude's init line (`features/commands.rs`); the UI has fixed "native" and "terminal only" lists (`crates/clerse-ui/model/src/chat/slash.rs`). *agy:* `available_commands_update`. *Codex:* no list. *Change:* the fixed lists move behind the driver. Our own commands (`/clear`, `/model`, `/effort`, `/context`, `/usage`) work everywhere. For Codex, show ours, `/compact` and its skills.
 
 **Skills.** *Codex:* `skills/list`; a skill is sent as `$name` plus a skill input block. *agy:* reads `.agents/skills/`. *Change:* the driver turns `/name` into the native form. Skills in `.claude/skills/` are not shared automatically. Do not copy files for the user.
 

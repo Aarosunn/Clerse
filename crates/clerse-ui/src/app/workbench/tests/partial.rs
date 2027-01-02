@@ -1,7 +1,7 @@
 use super::*;
 use crate::chat::live::answer_touches;
-use crate::chat::shells::tests::shell;
 use crate::derive::{Scope, WORK, Work, assert_whole, derive_changed};
+use clerse_model::test_support::shell;
 use clerse_protocol::{
     Agent, AgentStatus, AllowRule, Aside, CanvasChats, ChatInbox, ChatMessage, ChatRemoteControl,
     ChatRepos, Compaction, EndReason, EventMsg, FolderAnswered, FolderChoice, MessageState, Node,

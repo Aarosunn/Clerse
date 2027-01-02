@@ -1,18 +1,11 @@
-pub mod allocs;
+pub use clerse_model::app::{
+    allocs, client, gpu, later, picker, prefs, rename, stats, ui_state, unsent,
+};
 pub mod chrome;
-pub mod client;
-pub mod gpu;
-pub mod later;
 pub mod memory;
-pub mod picker;
-pub mod prefs;
-pub mod rename;
 pub mod signals;
-pub mod stats;
 pub mod switcher;
 pub mod ui_map;
-pub mod ui_state;
-pub mod unsent;
 pub mod workbench;
 
 use gpui::{App, KeyBinding, actions};

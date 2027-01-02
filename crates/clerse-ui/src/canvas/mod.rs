@@ -1,24 +1,14 @@
-pub mod camera;
-pub mod carry;
+pub use clerse_model::canvas::{
+    camera, carry, changes, fit, landing, layout, motion, placement, relax, scene, section, select,
+    split_tree, views_window,
+};
 pub mod carrying;
-pub mod changes;
 pub mod drag;
 pub mod expand;
-pub mod fit;
-pub mod landing;
-pub mod layout;
-pub mod motion;
 pub mod paint;
-pub mod placement;
-pub mod relax;
 pub mod resize;
 pub mod room;
-pub mod scene;
-pub mod section;
 pub(crate) mod see_all;
-pub mod select;
-pub mod split_tree;
-pub mod views_window;
 
 mod chats;
 mod glide;

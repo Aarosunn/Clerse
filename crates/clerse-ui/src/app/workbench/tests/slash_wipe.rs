@@ -2,11 +2,11 @@ use super::clear::{later, open_family, tell};
 use super::unsent::{finds, left, opens_with, select};
 use super::*;
 use crate::canvas::scene::Rect;
-use crate::chat::agents::tests::agent;
-use crate::chat::shells::tests::shell;
 use crate::chat::side::side_win;
 use crate::chat::slash::{SEND_FIRST, SuggestBody};
 use crate::state::side_windows::{SideKey, SideKind};
+use clerse_model::test_support::agent;
+use clerse_model::test_support::shell;
 use clerse_protocol::{
     AgentStatus, CanvasLayout, ErrorCode, Node, NodeStatus, RpcError, SectionLayout, SectionTile,
     ShellStatus, TileWidth, WaitingWipe,

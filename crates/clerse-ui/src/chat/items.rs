@@ -1017,7 +1017,7 @@ mod turn_time_tests {
             finished_at: *to,
             ..Default::default()
         };
-        let mut m = crate::state::tests::model();
+        let mut m = clerse_model::test_support::model();
         m.nodes[1].content.tools = tools.iter().enumerate().map(call).collect();
         let scene = crate::derive::derive(&m, &Default::default(), 0).scene;
         let threads = scene.windows.iter().filter_map(|w| match &w.body {

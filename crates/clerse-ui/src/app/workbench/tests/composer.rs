@@ -1278,7 +1278,7 @@ fn up_goes_back_past_the_first_message_sent_since_the_start(cx: &mut TestAppCont
         n.content.text = text.into();
         n
     };
-    let mut branch = crate::state::tests::heads_branch(said(5, 2, "in a branch"));
+    let mut branch = clerse_model::test_support::heads_branch(said(5, 2, "in a branch"));
     branch.content.branch_of = Some(1);
     wb.update(cx, |t, _| {
         let l = t.live_mut().unwrap();

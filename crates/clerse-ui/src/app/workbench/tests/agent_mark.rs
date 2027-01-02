@@ -1282,7 +1282,7 @@ fn with_left_popups(
         })
     };
     let agents = [(10, "Reader"), (11, "Writer")].map(|(id, name)| side::agent(id, 2, name));
-    let shells = [crate::chat::shells::tests::shell(
+    let shells = [clerse_model::test_support::shell(
         3,
         clerse_protocol::ShellStatus::Running,
     )];
@@ -1556,7 +1556,7 @@ fn the_formulas_and_the_math_button_of_a_btw_have_the_greys_of_its_cli(cx: &mut 
 #[gpui::test]
 fn a_commands_window_has_the_greys_of_its_chats_cli(cx: &mut TestAppContext) {
     for (account, agent) in OF_EVERY_AGENT {
-        let shell = crate::chat::shells::tests::shell(3, clerse_protocol::ShellStatus::Running);
+        let shell = clerse_model::test_support::shell(3, clerse_protocol::ShellStatus::Running);
         let (wb, cx) = super::shells::open_with(vec![shell], cx);
         wb.update(cx, |t, _| {
             let l = t.live_mut().unwrap();
@@ -1617,7 +1617,7 @@ fn open_two_tabs(
 ) -> (Entity<Workbench>, &mut VisualTestContext) {
     let (wb, cx) = with_left_popups(cx, account);
     let shells = [3, 4]
-        .map(|id| crate::chat::shells::tests::shell(id, clerse_protocol::ShellStatus::Running));
+        .map(|id| clerse_model::test_support::shell(id, clerse_protocol::ShellStatus::Running));
     wb.update(cx, |t, _| {
         let l = t.live_mut().unwrap();
         (l.model).on_response(&Call::ShellList { node_id: 1 }, Ok(json!(shells)));

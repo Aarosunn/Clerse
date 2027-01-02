@@ -22,13 +22,15 @@ const NOTES: [&str; 2] = ["TODO", "FIXME"];
 const MAX_BLOCK: usize = 3;
 const MAX_MODULE_DOC: usize = 8;
 
-const LIMITS: [(&str, usize); 11] = [
+const LIMITS: [(&str, usize); 13] = [
     ("crates/clerse-protocol/src", 436),
     ("crates/clerse-protocol/tests", 2),
     ("crates/clerse-daemon/src", 402),
     ("crates/clerse-daemon/tests", 70),
-    ("crates/clerse-ui/src", 244),
-    ("crates/clerse-ui/tests", 22),
+    ("crates/clerse-ui/model/src", 157),
+    ("crates/clerse-ui/model/tests", 19),
+    ("crates/clerse-ui/src", 87),
+    ("crates/clerse-ui/tests", 3),
     ("crates/clerse-ui/theme", 48),
     ("dev/clerse-tape", 14),
     ("dev/scripts", 347),

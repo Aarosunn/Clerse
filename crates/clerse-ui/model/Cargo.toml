@@ -1,0 +1,46 @@
+[package]
+name = "clerse-model"
+version.workspace = true
+edition.workspace = true
+license.workspace = true
+autotests = false
+
+[lints]
+workspace = true
+
+[features]
+test-support = []
+perf-counters = []
+
+[dependencies]
+clerse-genui.workspace = true
+clerse-math.workspace = true
+clerse-protocol.workspace = true
+clerse-theme.workspace = true
+serde.workspace = true
+serde_json.workspace = true
+directories.workspace = true
+gpui.workspace = true
+futures.workspace = true
+pulldown-cmark.workspace = true
+base64 = "0.22"
+url = "2.5"
+flate2 = "1.1"
+# The composer's thumbnails: decoded and scaled down here, off the UI thread (gpui only decodes whole
+# pictures). The version and formats gpui already builds. MIT/Apache.
+image = { workspace = true, features = ["gif", "jpeg", "png", "webp"] }
+jiff.workspace = true
+# Tells whether a text is still the one that was parsed (`derive/parse_cache.rs`). gpui already builds it. MIT/Apache.
+rustc-hash = "2.1"
+unicode-segmentation = "1.13"
+rustix = { version = "1", features = ["fs", "process"] }
+
+[target.'cfg(all(target_os = "linux", target_env = "gnu"))'.dependencies]
+libc = "0.2"
+
+[dev-dependencies]
+proptest = { version = "=1.12.0", default-features = false, features = ["std"] }
+gpui = { workspace = true, features = ["test-support"] }
+gpui_platform.workspace = true
+clerse-theme = { workspace = true, features = ["test-support"] }
+tempfile.workspace = true

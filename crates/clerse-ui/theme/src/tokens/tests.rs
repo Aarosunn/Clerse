@@ -259,9 +259,10 @@ fn no_colour_literals_outside_tokens() {
         ),
     ];
     let theme = std::path::Path::new(env!("CARGO_MANIFEST_DIR"));
-    let app = theme.parent().unwrap().join("src");
+    let app = ["src", "model/src"].map(|dir| theme.parent().unwrap().join(dir));
     let tokens = ["src/tokens.rs", "src/tokens/tests.rs"].map(|f| theme.join(f));
-    let mut dirs = vec![theme.join("src"), app.clone()];
+    let mut dirs = vec![theme.join("src")];
+    dirs.extend(app.clone());
     let mut bad = vec![];
     while let Some(d) = dirs.pop() {
         for entry in std::fs::read_dir(&d).unwrap() {
@@ -270,7 +271,7 @@ fn no_colour_literals_outside_tokens() {
                 dirs.push(path);
             } else if path.extension().is_some_and(|e| e == "rs") && !tokens.contains(&path) {
                 let text = std::fs::read_to_string(&path).unwrap();
-                let in_app = path.starts_with(&app);
+                let in_app = app.iter().any(|dir| path.starts_with(dir));
                 let known = |line: &str| {
                     (NO_COLOURS.iter()).any(|(f, code)| path.ends_with(f) && line.contains(code))
                 };
