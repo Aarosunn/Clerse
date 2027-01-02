@@ -129,6 +129,7 @@ fn an_answer_goes_again_only_to_the_request_that_was_shown() {
         app.comes_back(&mut daemon);
         let sent = daemon.heard_of(is_answer);
         assert_eq!(sent.len(), usize::from(arrives) + usize::from(goes_again));
+        assert_eq!(daemon.answered.len(), usize::from(arrives || goes_again));
         let waits = app.live.model.permissions.iter().map(|p| &p.input);
         let waits: Vec<_> = waits.collect();
         match goes_again {
@@ -326,9 +327,51 @@ fn a_daemon_that_cannot_do_it_any_more_gets_nothing_a_second_time() {
     }
 }
 
+#[test]
+fn a_mode_that_did_not_arrive_gives_the_message_behind_it_back() {
+    for arrived in [true, false] {
+        let mut daemon = StandIn::new();
+        let mut app = App::open(&mut daemon);
+        let by = clerse_theme::components::PillClick::in_a_test();
+        let mode = PermissionMode::Bypass;
+        let calls = app.live.model.pick_mode(&by, 2, mode, None);
+        app.live.send_all(calls);
+        app.says("rm the build folder");
+        assert_eq!(app.is_waiting(), 1, "the message waits for the mode");
+        match arrived {
+            true => app.cut_before_the_answer(&mut daemon),
+            false => app.cut_before_it_arrives(),
+        }
+        app.comes_back(&mut daemon);
+        let (there, back) = (daemon.texts(), app.back_in_the_box());
+        match arrived {
+            true => assert_eq!((there, back), (vec!["rm the build folder"], vec![])),
+            false => assert_eq!((there, back), (vec![], vec!["rm the build folder"])),
+        }
+    }
+}
+
+#[test]
+fn an_old_entry_without_a_place_is_looked_for_in_the_list() {
+    let mut daemon = StandIn::new();
+    let mut app = App::open(&mut daemon);
+    app.says("hello");
+    app.cut_before_it_arrives();
+    let mut sent = json!(app.live.sent_unanswered()[0].1);
+    sent.as_object_mut().unwrap().remove("since");
+    let mut app = App::open(&mut daemon);
+    app.live.sent_before(serde_json::from_value(sent).unwrap());
+    app.settles(&mut daemon);
+    assert_eq!(app.back_in_the_box(), ["hello"]);
+    assert_eq!(daemon.heard_of(is_send).len(), 0);
+}
+
 #[derive(Debug, Clone)]
 enum Does {
     Says,
+    Deletes,
+    Answers,
+    AsksAnother,
     Arrives,
     Hears,
     Cut,
@@ -338,6 +381,13 @@ enum Does {
     Refuses,
     UsedId,
     ComesBack,
+}
+
+fn does_more() -> impl Strategy<Value = Does> {
+    prop_oneof![
+        3 => does(),
+        1 => prop_oneof![Just(Does::Deletes), Just(Does::Answers), Just(Does::AsksAnother)],
+    ]
 }
 
 fn does() -> impl Strategy<Value = Does> {
@@ -355,8 +405,20 @@ fn does() -> impl Strategy<Value = Does> {
     ]
 }
 
-fn each_message_is_there_or_back(all: &[Does]) -> Result<(), TestCaseError> {
+const FIRST_CHAT: NodeId = 1_000;
+
+fn chat(id: NodeId) -> Node {
+    crate::test_support::node(id, None, Role::User)
+}
+
+fn each_thing_is_done_once_or_told(all: &[Does]) -> Result<(), TestCaseError> {
     let mut daemon = StandIn::new();
+    daemon.nodes.extend((0..40).map(|i| chat(FIRST_CHAT + i)));
+    daemon.waiting = vec![asks("question 0")];
+    let mut asked = 1;
+    let mut answered = vec![];
+    let mut deleted = vec![];
+    let mut forgotten = vec![];
     let mut app = App::open(&mut daemon);
     let mut said: Vec<String> = vec![];
     let mut unsure: Vec<String> = vec![];
@@ -371,6 +433,23 @@ fn each_message_is_there_or_back(all: &[Does]) -> Result<(), TestCaseError> {
                     may_be_back.extend(said.last().cloned());
                 }
                 app.says(said.last().unwrap());
+            }
+            Does::Deletes => {
+                let node_id = FIRST_CHAT + deleted.len() as NodeId;
+                deleted.push(node_id);
+                clicks(&mut app, Call::NodeDelete { node_id });
+                app.told.push(app.live.model.status.clone());
+            }
+            Does::Answers if on && app.live.model.requests_read() => {
+                let shown = app.live.model.permissions.first();
+                if let Some(input) = shown.map(|p| p.input.clone()) {
+                    answered.push(input);
+                    clicks(&mut app, allow());
+                }
+            }
+            Does::AsksAnother if !on => {
+                daemon.waiting = vec![asks(&format!("question {asked}"))];
+                asked += 1;
             }
             Does::Arrives if on && app.is_waiting() > answers.len() => {
                 answers.push(app.arrives(&mut daemon));
@@ -390,6 +469,7 @@ fn each_message_is_there_or_back(all: &[Does]) -> Result<(), TestCaseError> {
             }
             Does::AppStarts if !on => {
                 may_be_back.extend(said.iter().cloned());
+                forgotten.extend(deleted.iter().copied());
                 app = app.starts_again(&mut daemon);
             }
             Does::Refuses => daemon.refuses_next = Some(ErrorCode::Busy),
@@ -406,6 +486,20 @@ fn each_message_is_there_or_back(all: &[Does]) -> Result<(), TestCaseError> {
         app.connects(&daemon);
     }
     app.settles(&mut daemon);
+    prop_assert!(daemon.answered.iter().all(|a| answered.contains(a)));
+    for (i, answer) in daemon.answered.iter().enumerate() {
+        prop_assert!(!daemon.answered[..i].contains(answer));
+    }
+    for (i, chat) in daemon.deleted.iter().enumerate() {
+        prop_assert!(!daemon.deleted[..i].contains(chat));
+    }
+    let is_told = app.told.iter().any(|told| {
+        told.contains("delete a branch") || told == "Words of the daemon" || told == "not connected"
+    });
+    for chat in deleted {
+        let is_done = daemon.deleted.contains(&chat);
+        prop_assert!(is_done || is_told || forgotten.contains(&chat), "{chat}");
+    }
     may_be_back.extend(daemon.refused.iter().chain(&unsure).cloned());
     let back = app.back_in_the_box();
     for text in &said {
@@ -435,6 +529,13 @@ proptest! {
     fn at_any_cut_each_message_is_there_once_or_back_in_the_box(
         all in prop::collection::vec(does(), 1..40)
     ) {
-        each_message_is_there_or_back(&all)?;
+        each_thing_is_done_once_or_told(&all)?;
+    }
+
+    #[test]
+    fn at_any_cut_each_click_and_answer_is_done_once_or_told(
+        all in prop::collection::vec(does_more(), 1..60)
+    ) {
+        each_thing_is_done_once_or_told(&all)?;
     }
 }

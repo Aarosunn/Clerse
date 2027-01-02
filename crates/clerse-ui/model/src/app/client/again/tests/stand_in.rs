@@ -28,15 +28,18 @@ pub(super) struct StandIn {
     pub(super) heard: Vec<Request>,
     pub(super) nodes: Vec<Node>,
     pub(super) waiting: Vec<PermissionRequest>,
-    pub(super) answered: Vec<(String, Decision)>,
+    pub(super) answered: Vec<Value>,
+    pub(super) deleted: Vec<NodeId>,
     pub(super) stopped: Vec<NodeId>,
     pub(super) refuses_next: Option<ErrorCode>,
     pub(super) replies_go_on: bool,
     pub(super) wrongly_marked: Vec<String>,
     pub(super) refused: Vec<String>,
     others_ids: HashSet<u64>,
+    turned_away: Vec<String>,
     takes_first_id: bool,
     known: HashMap<u64, (Call, Known)>,
+    mode: PermissionMode,
     run: u64,
     n: u64,
 }
@@ -49,14 +52,17 @@ impl StandIn {
             nodes: vec![node(1, None, Role::User), node(2, Some(1), Role::Assistant)],
             waiting: vec![],
             answered: vec![],
+            deleted: vec![],
             stopped: vec![],
             refuses_next: None,
             replies_go_on: false,
             wrongly_marked: vec![],
             refused: vec![],
             others_ids: HashSet::new(),
+            turned_away: vec![],
             takes_first_id: false,
             known: HashMap::new(),
+            mode: PermissionMode::Auto,
             run: 1,
             n: 10,
         }
@@ -150,6 +156,12 @@ impl StandIn {
         let is_new = !self.known.contains_key(&request.id);
         if is_new && std::mem::take(&mut self.takes_first_id) {
             self.others_ids.insert(request.id);
+            if let Call::TurnSend { prompt, .. } = &request.call {
+                match self.turned_away.contains(prompt) {
+                    true => self.refused.push(prompt.clone()),
+                    false => self.turned_away.push(prompt.clone()),
+                }
+            }
         }
         if self.others_ids.contains(&request.id) {
             return (false, Err(ErrorCode::UsedId));
@@ -220,6 +232,7 @@ impl StandIn {
                 Ok(next)
             }
             Call::NodeDelete { node_id } => {
+                self.deleted.push(*node_id);
                 let mut gone = vec![*node_id];
                 while let Some(at) = gone.pop() {
                     self.nodes.retain(|n| n.id != at);
@@ -236,14 +249,10 @@ impl StandIn {
                 }
                 Ok(0)
             }
-            Call::PermissionRespond {
-                request_id,
-                decision,
-                ..
-            } => {
+            Call::PermissionRespond { request_id, .. } => {
                 let i = (self.waiting.iter()).position(|r| r.request_id == *request_id);
-                self.waiting.remove(i.ok_or(ErrorCode::NotFound)?);
-                self.answered.push((request_id.clone(), *decision));
+                let request = self.waiting.remove(i.ok_or(ErrorCode::NotFound)?);
+                self.answered.push(request.input);
                 Ok(0)
             }
             Call::ChatUpdate { node_id, title, .. } => {
@@ -251,6 +260,10 @@ impl StandIn {
                 let n = n.ok_or(ErrorCode::NotFound)?;
                 n.content.title.clone_from(title);
                 n.content.title_by = Some(Author::Owner);
+                Ok(*node_id)
+            }
+            Call::ChatSetMode { node_id, mode, .. } => {
+                self.mode = *mode;
                 Ok(*node_id)
             }
             other => panic!("the stand-in does not know {other:?}"),
@@ -265,6 +278,7 @@ impl StandIn {
                 json!({"user_node": node(made), "assistant_node": reply})
             }
             Call::BranchCreate { .. } | Call::ChatUpdate { .. } => json!(node(made)),
+            Call::ChatSetMode { node_id, .. } => json!({"node_id": node_id, "mode": self.mode}),
             _ => Value::Null,
         }
     }
@@ -282,7 +296,7 @@ impl StandIn {
             | Call::SettingsGet { .. }
             | Call::TerminalWrite { .. }
             | Call::TerminalResize { .. } => Value::Null,
-            Call::ChatGetMode { node_id } => json!({"node_id": node_id, "mode": "auto"}),
+            Call::ChatGetMode { node_id } => json!({"node_id": node_id, "mode": self.mode}),
             _ => json!([]),
         }
     }
@@ -296,6 +310,7 @@ pub(super) struct Line {
 
 pub(super) struct App {
     pub(super) live: Live,
+    pub(super) told: Vec<String>,
     line: Option<Line>,
 }
 
@@ -303,6 +318,7 @@ impl App {
     pub(super) fn open(daemon: &mut StandIn) -> App {
         let mut app = App {
             live: Live::new("/w"),
+            told: vec![],
             line: None,
         };
         app.connects(daemon);
@@ -354,6 +370,7 @@ impl App {
         line.write.write_all(answer.as_bytes()).unwrap();
         let msg = futures::executor::block_on(line.said.next()).unwrap();
         self.live.on_incoming(msg);
+        self.told.push(self.live.model.status.clone());
     }
 
     pub(super) fn settles(&mut self, daemon: &mut StandIn) {
@@ -400,8 +417,10 @@ impl App {
         let m = &self.live.model;
         let sent = json!(self.live.sent_unanswered());
         let returned = m.returned.clone();
-        drop(self);
+        let told = self.told;
+        drop(self.live);
         let mut app = App::open(daemon);
+        app.told.splice(0..0, told);
         let sent: Vec<(NodeId, What)> = serde_json::from_value(sent).unwrap();
         for (_, what) in sent {
             app.live.sent_before(what);
