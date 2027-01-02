@@ -43,6 +43,8 @@ When the command returns, the keeper answers. 0: a keeper runs, this one or one 
 
 **When it ends.** 60 s after it last held a shell, living or ended **[C]**: so an update of Clerse reaches it as soon as no terminal is open, and closing one to open another starts nothing anew. Also one hour after the last living shell ended, if no daemon was there in that time **[C]**. It never ends a shell on its own account. When it ends while the daemon is connected, a call it had not read yet gets no answer and did nothing. Two arguments for tests shorten the times, `--empty-ms` and `--alone-ms`.
 
+**How the daemon goes about it.** It writes the card first, then asks the keeper for the shell, so no shell can run that no card names. If the answer is no for certain, the card goes again; if it stays open whether the shell runs, the card stays, and the next list shows which. Only `terminal.open` and `terminal.start` ever start a keeper, and only with `shells.lock` free; two at once make one start. A call that got no answer because the keeper just ended is asked again with the same `shell`, which opens nothing twice; `terminal.write` never is. The program is looked for beside the daemon's own. If it is missing, a sentence says so, and all else works. A connection of the daemon's own hears when a shell ends, so that `exit` closes the card with no window open. An ended shell that no card names is closed in the keeper; a living one is left alone.
+
 ## Who may come in
 
 **The daemon refuses what hangs below it** (ADR 0040), because that is an agent's shell. The user's shells hang below the keeper, and the keeper hangs below nobody. So `clerse` typed in a terminal works as in any other: it opens the canvas of that folder. This holds before and after a restart of the daemon.
@@ -114,7 +116,7 @@ Somebody may type a password. What is typed and what a shell shows stays in the 
 - Output is the answer to a call and never an event. `App::emit` logs events and sends them to every window, so what is no event reaches neither.
 - The type that carries these bytes shows only its length in `Debug`, and an error about it names no content. This holds in all three programs.
 - The recorder for developers (`dev/clerse-tape`) writes all that passes the socket to a file. It leaves out `data` and `start`.
-- The keeper has no log. What fails is said in the answer to a call.
+- The keeper has no log. What fails is said in the answer to a call. What it says that the daemon cannot read is skipped or answered with a fixed sentence, never quoted.
 - Keeper and daemon switch off their core dumps with `prctl(PR_SET_DUMPABLE, 0)`: no crash report then gets their memory, and programs of the same user cannot read it. Tried on 2026-12-30: no core is written, a program started from it is normal again, and the parents in `/proc/<pid>/stat`, by which ADR 0040 goes, can still be read. The app needs it too. The job that draws terminals must try it with the system's file dialog, which looks at the program that asks. Not tried.
 
 Once the user presses "Send to chat", the text is part of an unsent message: it is kept like any unsent text (ADR 0036). What the system does is not in our hands: swap, and hibernation.
@@ -129,7 +131,7 @@ Once the user presses "Send to chat", the text is part of an unsent message: it 
 | The keeper crashes | end: the system closes their terminals. What ignores SIGHUP goes on without one | the card stays: "This shell is gone: the process that kept it, or the computer, stopped." A click starts a new one in the same folder **[C]** |
 | The computer restarts | are gone, with their text | the cards in their places, empty, with the same words and the same click **[C]**. Nothing starts by itself |
 | The user logs out | as the system decides: it may end all that belongs to the login, as with tmux | then as after a restart |
-| The keeper does not answer | are not touched | "Clerse can't reach this terminal right now." The daemon tries again |
+| The keeper does not answer | are not touched | "Clerse can't reach this terminal right now." The daemon tries again with each call of a window, and a late answer counts as soon as it comes |
 
 ## Old and new meet
 
@@ -216,10 +218,11 @@ Nothing is readable by itself, because somebody may type a password. An agent ne
 | One shell in a terminal of its own, as a library (`crates/clerse-shells`) | built, on Linux; the keeper uses it |
 | The last bytes with their numbers and sizes (`Kept` in `crates/clerse-shells`) | built; the keeper uses it |
 | What held before the cut: the small reader, `start`, the cut outside sequences (`Kept::start` in `crates/clerse-shells`) | built; the keeper uses it |
-| The program `clerse-shells`: lock, socket, who may come in, all its calls, limits, its end, no core dump (`src/keeper.rs` in `crates/clerse-shells`) | built, on Linux; nothing starts it yet. On other systems it only says that it is not there yet |
-| The table `terminals` (a migration) | designed, not ordered |
-| The formats of all calls, between app and daemon and between daemon and keeper (`records/terminals.rs`, `messages.rs` and `keeper.rs` in `clerse-protocol`) | built; the daemon refuses each call |
-| What is behind these calls, the two events, and the daemon's side of the keeper | designed, not built |
+| The program `clerse-shells`: lock, socket, who may come in, all its calls, limits, its end, no core dump (`src/keeper.rs` in `crates/clerse-shells`) | built, on Linux; the daemon starts it. On other systems it only says that it is not there yet |
+| The table `terminals` (`migrations/0018_terminals.sql`, `data/store/terminals.rs` in `crates/clerse-daemon`) | built |
+| The formats of all calls, between app and daemon and between daemon and keeper (`records/terminals.rs`, `messages.rs` and `keeper.rs` in `clerse-protocol`) | built |
+| What is behind these calls, and the daemon's side of the keeper (`features/terminals.rs`; `keeper.rs`, `shell.rs` and `watch.rs` beside it in `terminals/`) | built |
+| The two events. Each change of a card already passes one function, `tell` in `features/terminals.rs`; it only wakes what waits for work in the daemon | designed, not built |
 | Terminals in the canvas layout, free ones too; `/wipe` with `keep_window` `false` counts them as cards | designed, not ordered |
 | The app starts the daemon in a session of its own | built |
 | The package installs `clerse-shells` beside the daemon | designed, not ordered |
