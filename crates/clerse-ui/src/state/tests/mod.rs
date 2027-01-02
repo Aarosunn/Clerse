@@ -104,6 +104,7 @@ fn att(name: &str) -> AttachmentInput {
         name: name.into(),
         media_type: None,
         data: "x".into(),
+        upload: None,
     }
 }
 

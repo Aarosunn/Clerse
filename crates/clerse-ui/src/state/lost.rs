@@ -514,6 +514,13 @@ impl Model {
             | Call::SessionList { .. }
             | Call::SessionLine { .. }
             | Call::SessionElsewhere { .. }
+            | Call::EventsResume { .. }
+            | Call::PictureRead { .. }
+            | Call::DirList { .. }
+            | Call::FileRead { .. }
+            | Call::UploadBegin { .. }
+            | Call::UploadPiece { .. }
+            | Call::UploadDrop { .. }
             | Call::WipeList {} => return None,
             Call::TurnSend { .. }
             | Call::TurnResend { .. }
@@ -551,6 +558,7 @@ impl Model {
             Call::RepoAdd { .. } => "add a folder",
             Call::RepoRemove { .. } => "remove a folder",
             Call::CopyMerge { .. } => "merge a copy",
+            Call::FileSave { .. } => "save a file",
             Call::MessagePost { .. } => "keep a message for later",
             Call::MessageDelete { .. } => "remove a waiting message",
             Call::MessageGoOn { .. } => "go on with the waiting messages",
@@ -709,6 +717,7 @@ impl Model {
                 unlink,
                 place,
                 tile,
+                seen: _,
             } => view(view_id).is_none_or(|v| {
                 state.is_none_or(|s| s == v.state)
                     && item.as_ref().is_none_or(|i| *i == v.item)

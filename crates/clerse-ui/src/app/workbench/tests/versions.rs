@@ -157,6 +157,7 @@ fn a_chat_does_not_unpin_the_file_of_a_branch_docked_into_it(cx: &mut TestAppCon
         media_type: None,
         data: None,
         versions: vec![],
+        data_bytes: None,
     };
     let mut pinned = a_view(9, item);
     (pinned.node_id, pinned.linked_id) = (Some(6), Some(5));
@@ -383,6 +384,7 @@ fn the_text_box_names_the_docked_branch_it_writes_to(cx: &mut TestAppContext) {
         media_type: None,
         data: None,
         versions: vec![],
+        data_bytes: None,
     };
     let mut card = a_view(9, item);
     card.node_id = Some(6);
@@ -420,6 +422,7 @@ fn a_branch_named_by_the_user_has_that_name_everywhere(cx: &mut TestAppContext) 
         media_type: None,
         data: None,
         versions: vec![],
+        data_bytes: None,
     };
     let mut card = a_view(9, item);
     card.node_id = Some(6);

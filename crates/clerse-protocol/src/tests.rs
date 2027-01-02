@@ -84,6 +84,7 @@ fn request_round_trips() {
             attachments: vec![],
             goes_on: false,
         },
+        once: None,
     };
     let line = encode(&r);
     assert!(line.ends_with('\n') && line.matches('\n').count() == 1);
@@ -98,6 +99,7 @@ fn server_messages_are_told_apart() {
         ok,
         ServerMsg::Response(Response {
             id: 1,
+            again: false,
             outcome: Outcome::Result(_)
         })
     ));
@@ -740,6 +742,7 @@ fn turn_resend_parses_with_and_without_prompt() {
             prompt: None,
             options: TurnOptions::default(),
         },
+        once: None,
     });
     assert_eq!(
         line.trim(),
@@ -792,7 +795,11 @@ fn turn_send_options_are_flat_optional_and_closed() {
         attachments: vec![],
         goes_on: false,
     };
-    let req = Request { id: 4, call };
+    let req = Request {
+        id: 4,
+        call,
+        once: None,
+    };
     let line = encode(&req);
     let v: Value = serde_json::from_str(&line).unwrap();
     assert_eq!(
@@ -1061,6 +1068,7 @@ fn view_calls_records_and_events_round_trip() {
         media_type: None,
         data: None,
         versions: vec![],
+        data_bytes: None,
     };
     for (v, want) in [
         (
@@ -1089,6 +1097,7 @@ fn view_calls_records_and_events_round_trip() {
                 unlink: true,
                 place: None,
                 tile: false,
+                seen: None,
             },
         ),
         (
@@ -1107,6 +1116,7 @@ fn view_calls_records_and_events_round_trip() {
                     h: 320.,
                 }),
                 tile: false,
+                seen: None,
             },
         ),
         (
@@ -1119,6 +1129,7 @@ fn view_calls_records_and_events_round_trip() {
                 unlink: false,
                 place: None,
                 tile: true,
+                seen: None,
             },
         ),
         (
@@ -1232,7 +1243,8 @@ fn canvas_get_set_and_layout_round_trip() {
         r.call,
         Call::CanvasSet {
             project_id: 2,
-            layout: layout.clone()
+            layout: layout.clone(),
+            seen: None
         }
     );
     assert_eq!(
@@ -1865,6 +1877,7 @@ fn usage_cost_and_turn_usage_round_trip() {
             tz: None,
             tz_offset_min: -300,
         },
+        once: None,
     };
     let v: Value = serde_json::from_str(&encode(&req)).unwrap();
     assert_eq!(
@@ -2188,7 +2201,12 @@ fn a_node_with_values_this_build_does_not_know_still_reads() {
 #[test]
 fn daemon_version_and_stop_round_trip() {
     let req = parse(json!({"id": 1, "method": "daemon.version", "params": {}}));
-    let asks = |key, tells_user| Call::DaemonVersion { key, tells_user };
+    let asks = |key, tells_user| Call::DaemonVersion {
+        key,
+        tells_user,
+        client: None,
+        lean: false,
+    };
     assert_eq!(req.call, asks(None, false));
     assert_eq!(serde_json::from_str::<Request>(&encode(&req)).unwrap(), req);
     let params = json!({"key": "k", "tells_user": true});
@@ -2392,6 +2410,7 @@ fn chat_describe_request_and_response_round_trip() {
         Request {
             id: 42,
             call: Call::ChatDescribe { node_id: 7 },
+            once: None
         }
     );
     assert_eq!(

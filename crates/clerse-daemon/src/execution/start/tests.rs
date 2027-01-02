@@ -491,6 +491,7 @@ async fn a_message_that_is_not_stored_leaves_no_attachment_behind() {
             name: "a.txt".into(),
             media_type: None,
             data: "what it says".into(),
+            upload: None,
         };
         let asked = Request {
             attachments: vec![new_attachment(file, None)],

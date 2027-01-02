@@ -32,6 +32,7 @@ fn project_files_request_and_response_round_trip() {
             query: "input".into(),
             limit: Some(25),
         },
+        once: None,
     };
     let encoded = encode(&full);
     assert_eq!(serde_json::from_str::<Request>(&encoded).unwrap(), full);
@@ -336,4 +337,232 @@ fn turn_restore_and_a_branch_beside_a_message_round_trip() {
         }
     );
     assert_eq!(serde_json::from_str::<Request>(&encode(&req)).unwrap(), req);
+}
+
+const RUN: &str = "c41a000000000000000000000000009e";
+const UPLOAD: &str = "0123456789abcdef0123456789abcdef";
+
+fn reads_and_writes<T: serde::de::DeserializeOwned + Serialize>(wire: &Value) -> T {
+    let read: T = serde_json::from_value(wire.clone()).unwrap_or_else(|e| panic!("{wire}: {e}"));
+    assert_eq!(&serde_json::to_value(&read).unwrap(), wire);
+    read
+}
+
+#[test]
+fn the_examples_for_another_machine_in_protocol_md_are_what_is_sent() {
+    let doc = include_str!("../../../../docs/spec/PROTOCOL.md");
+    let (_, rest) = doc.split_once("\n### Another machine\n").unwrap();
+    let section = rest.split("\n## ").next().unwrap();
+    let lines = section.lines().filter_map(|l| l.strip_prefix("    "));
+    let (mut asked, mut shown) = (None, std::collections::BTreeSet::new());
+    for line in lines {
+        let wire: Value = serde_json::from_str(line).unwrap();
+        if wire.get("event").is_some() {
+            assert_eq!(reads_and_writes::<EventMsg>(&wire).n, Some(88121));
+        } else if wire.get("method").is_some() {
+            let request: Request = reads_and_writes(&wire);
+            shown.insert(wire["method"].as_str().unwrap().to_owned());
+            asked = Some(request);
+        } else {
+            let (answer, asked) = (reads_and_writes::<Response>(&wire), asked.take().unwrap());
+            assert_eq!((answer.id, answer.again), (asked.id, asked.id == 53));
+            let Outcome::Result(result) = answer.outcome else {
+                continue;
+            };
+            match asked.call {
+                Call::DaemonVersion { .. } => {
+                    let version: crate::DaemonVersion = reads_and_writes(&result);
+                    let all = [Can::Numbers, Can::Once, Can::Files, Can::Terminals];
+                    assert_eq!(version.can, all);
+                }
+                Call::EventsResume { .. } => drop(reads_and_writes::<crate::Resumed>(&result)),
+                Call::PictureRead { .. } => drop(reads_and_writes::<crate::Piece>(&result)),
+                Call::DirList { .. } => drop(reads_and_writes::<crate::Dir>(&result)),
+                Call::FileRead { unless, .. } => {
+                    let read: crate::FileRead = reads_and_writes(&result);
+                    let is_same = read == crate::FileRead::Same { same: true };
+                    assert_eq!(is_same, unless.is_some(), "{result}");
+                }
+                Call::FileSave { .. } => drop(reads_and_writes::<crate::FileSaved>(&result)),
+                Call::UploadBegin { .. } | Call::UploadPiece { .. } => {
+                    reads_and_writes::<crate::Uploaded>(&result);
+                }
+                _ => assert_eq!(result, Value::Null),
+            }
+        }
+    }
+    let new = "daemon.version dir.list events.resume file.read file.save picture.read upload.begin \
+               upload.drop upload.piece";
+    for method in new.split_whitespace() {
+        assert!(
+            shown.contains(method),
+            "PROTOCOL.md has no example of {method}"
+        );
+    }
+}
+
+#[test]
+fn a_request_names_what_the_daemon_has_to_be_able_to_do() {
+    let place = json!({"run": RUN, "n": 1});
+    let file = json!({"kind": "file", "name": "a", "data": "", "upload": UPLOAD});
+    let plain = json!({"kind": "file", "name": "a", "data": "x"});
+    let picture = json!({"kind": "image", "title": "p", "data_bytes": 7});
+    let (numbers, files) = (vec![Can::Numbers], vec![Can::Files]);
+    let needs = [
+        ("events.resume", json!({}), numbers.clone()),
+        (
+            "picture.read",
+            json!({"view_id": 1, "from": 0, "most": 1}),
+            files.clone(),
+        ),
+        ("dir.list", json!({}), files.clone()),
+        (
+            "file.read",
+            json!({"project_id": 1, "path": "a", "from": 0, "most": 1}),
+            files.clone(),
+        ),
+        (
+            "file.save",
+            json!({"project_id": 1, "path": "a", "upload": UPLOAD, "mark": "m"}),
+            files.clone(),
+        ),
+        (
+            "upload.begin",
+            json!({"upload": UPLOAD, "bytes": 1}),
+            files.clone(),
+        ),
+        (
+            "upload.piece",
+            json!({"upload": UPLOAD, "from": 0, "data": ""}),
+            files.clone(),
+        ),
+        ("upload.drop", json!({"upload": UPLOAD}), files.clone()),
+        ("canvas.set", json!({"project_id": 1, "layout": {}}), vec![]),
+        (
+            "canvas.set",
+            json!({"project_id": 1, "layout": {}, "seen": place}),
+            numbers.clone(),
+        ),
+        ("view.update", json!({"view_id": 1, "seen": place}), numbers),
+        (
+            "view.update",
+            json!({"view_id": 1, "item": picture, "seen": place}),
+            vec![Can::Numbers, Can::Files],
+        ),
+        (
+            "view.create",
+            json!({"project_id": 1, "item": picture}),
+            files.clone(),
+        ),
+        (
+            "turn.send",
+            json!({"node_id": 1, "prompt": "a", "attachments": [plain]}),
+            vec![],
+        ),
+        (
+            "turn.send",
+            json!({"node_id": 1, "prompt": "a", "attachments": [plain, file]}),
+            files.clone(),
+        ),
+        (
+            "message.post",
+            json!({"node_id": 1, "text": "a", "attachments": [file]}),
+            files.clone(),
+        ),
+        (
+            "inbox.save",
+            json!({"node_id": 1, "text": "a", "attachments": [file]}),
+            files.clone(),
+        ),
+        (
+            "inbox.update",
+            json!({"saved_prompt_id": 1, "version": 1, "attachments": [file]}),
+            files,
+        ),
+        (
+            "daemon.version",
+            json!({"client": UPLOAD, "lean": true}),
+            vec![],
+        ),
+    ];
+    for (method, params, mut needs) in needs {
+        let mut wire = json!({"id": 1, "method": method, "params": params});
+        let request: Request = serde_json::from_value(wire.clone()).unwrap();
+        assert_eq!(request.needs(), needs, "{wire}");
+        wire["once"] = json!({"since": place});
+        let request: Request = serde_json::from_value(wire.clone()).unwrap();
+        needs.push(Can::Once);
+        assert_eq!(request.needs(), needs, "{wire}");
+    }
+}
+
+#[test]
+fn what_an_older_side_sends_reads_and_writes_as_before() {
+    for wire in [
+        json!({"id": 1, "method": "daemon.version", "params": {"key": "k", "tells_user": true}}),
+        json!({"id": 1, "method": "canvas.set", "params": {"project_id": 1, "layout": {}}}),
+        json!({"id": 1, "method": "view.update", "params": {"view_id": 1,
+            "item": {"kind": "image", "title": "p", "media_type": "image/png", "data": "aGk="}}}),
+        json!({"id": 1, "method": "inbox.save", "params": {"node_id": 1, "text": "a",
+            "attachments": [{"kind": "file", "name": "a", "data": "x"}]}}),
+    ] {
+        assert_eq!(reads_and_writes::<Request>(&wire).needs(), []);
+    }
+    reads_and_writes::<Response>(&json!({"id": 1, "result": null}));
+    reads_and_writes::<Response>(&json!({"id": 1, "error": {"code": "busy", "message": "x"}}));
+    reads_and_writes::<EventMsg>(&json!({"event": "node_deleted", "node_id": 1}));
+    let version = json!({"version": "0.2.2", "protocol": 5, "started_at": 1, "turns": 0,
+        "asides": 0, "descriptions": 0, "shells": 0, "agents": 0, "pid": 7});
+    assert_eq!(reads_and_writes::<crate::DaemonVersion>(&version).can, []);
+}
+
+#[test]
+fn an_older_client_skips_what_is_new_and_a_newer_word_is_unknown() {
+    #[derive(Deserialize)]
+    struct OldEvent {
+        from_agent: Option<AgentId>,
+        #[serde(flatten)]
+        event: Event,
+    }
+    #[derive(Deserialize)]
+    struct OldResponse {
+        id: u64,
+        #[serde(flatten)]
+        outcome: Outcome,
+    }
+    let event = json!({"event": "node_deleted", "n": 88121, "from_agent": 3, "node_id": 1});
+    let old: OldEvent = serde_json::from_value(event).unwrap();
+    assert_eq!(old.from_agent, Some(3));
+    assert_eq!(old.event, Event::NodeDeleted { node_id: 1 });
+    let again = json!({"id": 9, "again": true, "result": [1]});
+    let old: OldResponse = serde_json::from_value(again.clone()).unwrap();
+    assert_eq!((old.id, old.outcome), (9, Outcome::Result(json!([1]))));
+    let told: ServerMsg = serde_json::from_value(again).unwrap();
+    assert!(matches!(
+        told,
+        ServerMsg::Response(Response { again: true, .. })
+    ));
+
+    let words: Vec<Can> = serde_json::from_value(json!(["teleport", "files"])).unwrap();
+    assert_eq!(words, [Can::Unknown, Can::Files]);
+    let since: crate::Since = serde_json::from_value(json!("later")).unwrap();
+    assert_eq!(since, crate::Since::Unknown);
+}
+
+#[test]
+fn an_id_that_is_not_32_lowercase_hex_digits_is_refused() {
+    let read = |id: &str| serde_json::from_value::<UploadId>(json!(id));
+    assert_eq!(json!(read(UPLOAD).unwrap()), json!(UPLOAD));
+    for id in [
+        "",
+        &UPLOAD[1..],
+        &format!("{UPLOAD}0"),
+        &UPLOAD.to_uppercase(),
+        &UPLOAD.replace('0', "g"),
+        &"é".repeat(16),
+    ] {
+        assert!(read(id).is_err(), "{id}");
+    }
+    let bad = json!({"id": 1, "method": "daemon.version", "params": {"client": "me"}});
+    assert!(serde_json::from_value::<Request>(bad).is_err());
 }

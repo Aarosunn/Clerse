@@ -522,6 +522,7 @@ fn render(
         name: name.clone(),
         media_type: None,
         data: truncate(data, MAX_TEXT_BYTES as usize),
+        upload: None,
     };
     Ok(match t.kind {
         ViewKind::Unknown => None,
@@ -538,6 +539,7 @@ fn render(
                     name,
                     media_type: t.media_type.clone(),
                     data: data.to_owned(),
+                    upload: None,
                 })
         }
         kind @ (ViewKind::Diff | ViewKind::File | ViewKind::Output) => {
@@ -554,6 +556,7 @@ fn render(
                 name,
                 media_type: None,
                 data: truncate(text, MAX_TEXT_BYTES as usize),
+                upload: None,
             })
         }
     })

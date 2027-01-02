@@ -462,7 +462,15 @@ impl Model {
                 | Call::SessionList { .. }
                 | Call::SessionOpen { .. }
                 | Call::SessionLine { .. }
-                | Call::SessionElsewhere { .. } => {
+                | Call::SessionElsewhere { .. }
+                | Call::EventsResume { .. }
+                | Call::PictureRead { .. }
+                | Call::DirList { .. }
+                | Call::FileRead { .. }
+                | Call::FileSave { .. }
+                | Call::UploadBegin { .. }
+                | Call::UploadPiece { .. }
+                | Call::UploadDrop { .. } => {
                     self.menu.say(format!("Not sent: {}", method_name(&call)));
                     vec![]
                 }

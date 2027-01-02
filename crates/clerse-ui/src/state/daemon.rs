@@ -1411,7 +1411,9 @@ impl Model {
                 self.start_loaded(*project_id);
                 calls
             }
-            Call::CanvasSet { project_id, layout } if Some(*project_id) == self.project => {
+            Call::CanvasSet {
+                project_id, layout, ..
+            } if Some(*project_id) == self.project => {
                 self.layout_stored = Some(layout.clone());
                 (self.layout_derived).retain(|_, s| !layout.sections.contains(s));
                 vec![]

@@ -241,7 +241,11 @@ mod tests {
                 json!({"id": 1, "method": "context.refresh", "params": {"node_id": 5}}),
             ),
         ] {
-            let req = Request { id: 1, call };
+            let req = Request {
+                id: 1,
+                call,
+                once: None,
+            };
             assert_eq!(wire(&req), v);
             assert_eq!(serde_json::from_value::<Request>(v).unwrap(), req);
         }

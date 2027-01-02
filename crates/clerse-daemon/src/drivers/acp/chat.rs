@@ -880,6 +880,7 @@ fn from_the_app(about: &str, says: String) -> String {
         name: format!("Not from the user, but from the app: {about}"),
         media_type: None,
         data: says,
+        upload: None,
     })
 }
 

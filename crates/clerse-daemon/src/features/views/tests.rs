@@ -102,6 +102,7 @@ fn note_item(title: &str, text: Option<&str>) -> ViewItem {
         media_type: None,
         data: None,
         versions: vec![],
+        data_bytes: None,
     }
 }
 
@@ -149,6 +150,7 @@ fn self_made_tab_is_skipped_on_own_chain_sent_on_other_chat_and_after_clear() {
         media_type: None,
         data: None,
         versions: vec![],
+        data_bytes: None,
     };
     let views = [tool_tab, note_item("idea", Some("keep me"))].map(|item| {
         create(
@@ -199,6 +201,7 @@ fn progress_item_signature_includes_plan_items_and_user_items() {
         media_type: None,
         data: None,
         versions: vec![],
+        data_bytes: None,
     };
     let v = create(
         &f.app,
@@ -312,6 +315,7 @@ fn progress_item_is_skipped_on_its_own_chat_and_does_not_fall_back_to_linked_id(
         media_type: None,
         data: None,
         versions: vec![],
+        data_bytes: None,
     };
 
     let v_own = create(
@@ -394,6 +398,7 @@ fn empty_tabs_and_deleted_tool_tabs_are_skipped() {
             media_type: None,
             data: None,
             versions: vec![],
+            data_bytes: None,
         },
         ViewItem {
             kind: ViewKind::File,
@@ -405,6 +410,7 @@ fn empty_tabs_and_deleted_tool_tabs_are_skipped() {
             media_type: None,
             data: None,
             versions: vec![],
+            data_bytes: None,
         },
         ViewItem {
             kind: ViewKind::Image,
@@ -416,6 +422,7 @@ fn empty_tabs_and_deleted_tool_tabs_are_skipped() {
             media_type: None,
             data: None,
             versions: vec![],
+            data_bytes: None,
         },
         ViewItem {
             kind: ViewKind::File,
@@ -427,6 +434,7 @@ fn empty_tabs_and_deleted_tool_tabs_are_skipped() {
             media_type: None,
             data: None,
             versions: vec![],
+            data_bytes: None,
         },
         ViewItem {
             kind: ViewKind::File,
@@ -438,6 +446,7 @@ fn empty_tabs_and_deleted_tool_tabs_are_skipped() {
             media_type: None,
             data: None,
             versions: vec![],
+            data_bytes: None,
         },
     ];
     for item in items {
@@ -616,6 +625,7 @@ fn branch_window_progress_item_linked_to_main_window_is_sent_to_main() {
         media_type: None,
         data: None,
         versions: vec![],
+        data_bytes: None,
     };
 
     create(
@@ -688,6 +698,7 @@ fn a_draft_branchs_first_turn_receives_the_main_windows_progress_linked_to_it() 
             media_type: None,
             data: None,
             versions: vec![],
+            data_bytes: None,
         },
     )
     .unwrap();
@@ -712,6 +723,7 @@ mod blank_note {
             media_type: None,
             data: None,
             versions: vec![],
+            data_bytes: None,
         }
     }
 
@@ -759,6 +771,7 @@ fn file_edit(path: &str, call: &str, a1: NodeId) -> ViewItem {
         media_type: None,
         data: None,
         versions: vec![],
+        data_bytes: None,
     }
 }
 

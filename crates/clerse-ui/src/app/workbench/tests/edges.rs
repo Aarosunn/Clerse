@@ -52,6 +52,7 @@ fn everything_open(cx: &mut TestAppContext) -> (Entity<Workbench>, &mut VisualTe
             media_type: None,
             data: None,
             versions: vec![],
+            data_bytes: None,
         };
         view_answer(&wb, cx, a_view(id, item));
     }

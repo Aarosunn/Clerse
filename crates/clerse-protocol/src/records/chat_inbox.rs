@@ -138,7 +138,14 @@ mod tests {
         ];
         for (call, name, params) in all {
             let line = json!({"id": 1, "method": format!("message.{name}"), "params": params});
-            same(Request { id: 1, call }, line);
+            same(
+                Request {
+                    id: 1,
+                    call,
+                    once: None,
+                },
+                line,
+            );
         }
     }
 

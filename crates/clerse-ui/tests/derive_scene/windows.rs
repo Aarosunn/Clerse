@@ -411,6 +411,7 @@ fn a_held_section_moves_its_tiles_by_one_delta() {
                 media_type: None,
                 data: None,
                 versions: vec![],
+                data_bytes: None,
             },
             place: None,
             calls: vec![],
