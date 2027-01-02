@@ -294,3 +294,43 @@ fn the_picture_of_a_card_is_read_once_for_each_change_and_stays_while_it_is() {
 fn data_of_first(m: &Model) -> Option<String> {
     m.views.first().and_then(|v| v.item.data.clone())
 }
+
+#[test]
+fn a_pinned_file_of_a_server_is_read_there() {
+    let here = tempfile::tempdir().unwrap();
+    let path = here.path().join("a.md").display().to_string();
+    std::fs::write(&path, "of the laptop").unwrap();
+    let (mut m, line) = far_model();
+    let pin = super::super::plan_pin(&mut m, std::slice::from_ref(&path), |_| true);
+    let super::super::Pin::Read(reads) = pin else {
+        panic!("there is no card of it yet")
+    };
+    let mut server = Server::default();
+    server.files.insert(path.clone(), "of the server".into());
+    let read = super::super::read_pin(&line, reads);
+    let (_, item) = run(&mut m, &mut server, read.boxed()).ok().unwrap();
+    assert_eq!(item.text.as_deref(), Some("of the server"));
+    assert_eq!(item.path, Some(path));
+}
+
+#[test]
+fn where_a_copy_on_a_server_goes_is_read_there() {
+    let files = [
+        ("/srv/copy/.git", "gitdir: /srv/app/.git/worktrees/copy\n"),
+        ("/srv/app/.git/worktrees/copy/commondir", "../..\n"),
+        (
+            "/srv/app/.git/worktrees/copy/../../HEAD",
+            "ref: refs/heads/next\n",
+        ),
+    ];
+    let mut server = Server::default();
+    (server.files).extend(files.map(|(path, text)| (path.into(), text.into())));
+    let (mut m, line) = far_model();
+    let copy = FarFile {
+        path: "/srv/copy".into(),
+        ..file()
+    };
+    let branch = branch_of_main_folder(&line, &copy);
+    let branch = run(&mut m, &mut server, branch.boxed());
+    assert_eq!(branch, Some(Some("next".into())));
+}

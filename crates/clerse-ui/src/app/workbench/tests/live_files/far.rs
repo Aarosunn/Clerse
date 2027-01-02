@@ -645,6 +645,41 @@ fn an_answer_of_the_machine_before_is_not_shown_for_the_same_path_of_the_next(
 }
 
 #[gpui::test]
+fn a_message_brings_the_file_of_the_server_that_its_docked_card_shows(cx: &mut TestAppContext) {
+    let dir = tempfile::tempdir().unwrap();
+    let path = dir.path().join("a.md").display().to_string();
+    std::fs::write(&path, "of the laptop").unwrap();
+    let (wb, cx) = open_live(cx);
+    meets(&wb, cx, "a");
+    let card = clerse_protocol::View {
+        linked_id: Some(1),
+        state: ViewState::Minimised,
+        ..a_view(1, dropped(&path))
+    };
+    view_answer(&wb, cx, card);
+    let asked = sent_from_the_reply(&wb, cx);
+    let [look @ Call::FileRead { path: of, .. }] = &asked[..] else {
+        panic!("the file of the server is asked for first: {asked:?}");
+    };
+    assert_eq!(*of, path);
+    let text = "of the server";
+    let piece = json!({
+        "path": path, "mark": "m", "bytes": text.len(), "from": 0, "data": STANDARD.encode(text)
+    });
+    answers(&wb, cx, look, Ok(piece));
+    let calls = sent_but_the_layout(&wb, cx);
+    let [
+        Call::ViewUpdate {
+            item: Some(item), ..
+        },
+    ] = &calls[..]
+    else {
+        panic!("{calls:?}");
+    };
+    assert_eq!(item.text.as_deref(), Some(text));
+}
+
+#[gpui::test]
 fn a_sent_picture_of_a_server_is_read_in_pieces(cx: &mut TestAppContext) {
     let mut message = node(1, None, Role::User);
     message.content.attachments = vec![clerse_protocol::AttachmentRef {
