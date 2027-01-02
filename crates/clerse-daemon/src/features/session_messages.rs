@@ -289,6 +289,7 @@ fn picture(block: &Value, number: usize) -> Option<AttachmentInput> {
         name: format!("Image {number}"),
         media_type: Some(media_type.to_owned()),
         data: source["data"].as_str()?.to_owned(),
+        upload: None,
     })
 }
 
@@ -1031,6 +1032,7 @@ mod tests {
             name: "Image 1".into(),
             media_type: Some("image/png".into()),
             data: "AAAA".into(),
+            upload: None,
         };
         let said: Vec<SessionSaid> = (session.read_whole().into_iter()).map(|m| m.said).collect();
         let person = |text: &str, attachments| SessionSaid::Person {

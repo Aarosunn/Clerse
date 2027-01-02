@@ -210,9 +210,9 @@ fn new_collection_opens_the_name_field_enter_adds_and_esc_or_a_click_away_cancel
     assert_eq!((sb.focus, sb.nav[0].current), (None, true));
     assert_eq!(
         key(&mut st, &l, "enter"),
-        Some(Action::Send(Call::CollectionAdd {
+        Some(Action::Send(Box::new(Call::CollectionAdd {
             name: "Re[jd".into()
-        }))
+        })))
     );
     assert_eq!(field(&st), None);
     assert_eq!(sidebar_of(&l, &st).focus, Some(SideItem::AddCollection));

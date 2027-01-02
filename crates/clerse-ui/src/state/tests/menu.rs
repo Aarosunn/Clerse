@@ -563,7 +563,10 @@ fn menu_sends_only_answers_and_the_two_settings() {
         set("permission_timeout_secs", json!(95)),
         set("model", json!("haiku")),
     ] {
-        assert_eq!(m.perform(Action::Send(call.clone())), vec![call.clone()]);
+        assert_eq!(
+            m.perform(Action::Send(Box::new(call.clone()))),
+            vec![call.clone()]
+        );
         m.on_response(&call, Ok(Value::Null));
     }
     assert_eq!(
@@ -571,19 +574,19 @@ fn menu_sends_only_answers_and_the_two_settings() {
         (Some(95), Some("haiku"))
     );
     assert!(
-        m.perform(Action::Send(set("claude_bin", json!("/x"))))
+        m.perform(Action::Send(Box::new(set("claude_bin", json!("/x")))))
             .is_empty()
     );
     assert!(
-        m.perform(Action::Send(Call::SettingsSet {
+        m.perform(Action::Send(Box::new(Call::SettingsSet {
             scope: "project:1".into(),
             key: "model".into(),
             value: json!("x"),
-        }))
+        })))
         .is_empty()
     );
     assert!(
-        m.perform(Action::Send(Call::TurnCancel { node_id: None }))
+        m.perform(Action::Send(Box::new(Call::TurnCancel { node_id: None })))
             .is_empty()
     );
     assert_eq!(m.menu.toast_text(), Some("Not sent: turn.cancel"));
@@ -665,7 +668,10 @@ fn the_hub_loads_the_always_allowed_tools_and_the_timeout_choice() {
         key: "permission_on_timeout".into(),
         value: json!("continue"),
     };
-    assert_eq!(m.perform(Action::Send(set.clone())), vec![set.clone()]);
+    assert_eq!(
+        m.perform(Action::Send(Box::new(set.clone()))),
+        vec![set.clone()]
+    );
     m.on_response(&set, Ok(Value::Null));
     assert_eq!(m.menu_live(0).on_timeout.as_deref(), Some("continue"));
 }
@@ -684,7 +690,10 @@ fn the_hub_loads_whether_questions_wait() {
     assert_eq!(m.menu_live(0).questions_wait, Some(false));
     let value = json!(true);
     let set = Call::SettingsSet { scope, key, value };
-    assert_eq!(m.perform(Action::Send(set.clone())), vec![set.clone()]);
+    assert_eq!(
+        m.perform(Action::Send(Box::new(set.clone()))),
+        vec![set.clone()]
+    );
     m.on_response(&set, Ok(Value::Null));
     assert_eq!(m.menu_live(0).questions_wait, Some(true));
 }
@@ -898,7 +907,7 @@ fn the_menu_sends_project_and_owner_chat_updates_and_keeps_archived_ones() {
         state: None,
         rules_go: None,
     };
-    assert_eq!(m.perform(Action::Send(up.clone())), vec![up]);
+    assert_eq!(m.perform(Action::Send(Box::new(up.clone()))), vec![up]);
     let chat = |by| Call::ChatUpdate {
         node_id: 1,
         title: None,
@@ -909,10 +918,13 @@ fn the_menu_sends_project_and_owner_chat_updates_and_keeps_archived_ones() {
         state: None,
     };
     assert_eq!(
-        m.perform(Action::Send(chat(Author::Owner))),
+        m.perform(Action::Send(Box::new(chat(Author::Owner)))),
         vec![chat(Author::Owner)]
     );
-    assert!(m.perform(Action::Send(chat(Author::Agent))).is_empty());
+    assert!(
+        m.perform(Action::Send(Box::new(chat(Author::Agent))))
+            .is_empty()
+    );
     let n = m.projects.len();
     let mut p = m.projects[0].clone();
     let id = p.id;

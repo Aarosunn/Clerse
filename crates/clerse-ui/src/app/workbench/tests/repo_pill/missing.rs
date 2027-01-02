@@ -56,6 +56,7 @@ fn answer_to(id: u64, answer: Result<serde_json::Value, RpcError>) -> Incoming {
     Incoming::msg(ServerMsg::Response(clerse_protocol::Response {
         id,
         outcome,
+        again: false,
     }))
 }
 
@@ -408,6 +409,7 @@ fn file(name: &str) -> clerse_protocol::AttachmentInput {
         name: name.into(),
         media_type: None,
         data: "one line".into(),
+        upload: None,
     }
 }
 

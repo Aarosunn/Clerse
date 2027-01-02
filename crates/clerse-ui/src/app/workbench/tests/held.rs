@@ -367,6 +367,7 @@ fn a_new_view_is_shown_with_its_chats_section(cx: &mut TestAppContext) {
         media_type: None,
         data: None,
         versions: vec![],
+        data_bytes: None,
     };
     let view = clerse_protocol::View {
         id: 5,
@@ -575,6 +576,7 @@ pub(super) fn a_file() -> clerse_protocol::AttachmentInput {
         name: "a.txt".into(),
         media_type: None,
         data: "one".into(),
+        upload: None,
     }
 }
 
@@ -849,6 +851,7 @@ fn attach(wb: &Entity<Workbench>, cx: &mut VisualTestContext, name: &str) {
         name: name.into(),
         media_type: None,
         data: name.into(),
+        upload: None,
     };
     wb.update_in(cx, |t, w, cx| t.with_live(w, cx, |l| l.model.attach(a)));
     draw(cx);

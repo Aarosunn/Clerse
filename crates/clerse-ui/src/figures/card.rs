@@ -67,6 +67,7 @@ impl Model {
                 unlink: false,
                 place: None,
                 tile: true,
+                seen: None,
             };
             return self.act(TAKE_OUT, vec![undo], vec![open]);
         }
@@ -88,6 +89,7 @@ impl Model {
                 media_type: None,
                 data: None,
                 versions: vec![],
+                data_bytes: None,
             },
         }]
     }

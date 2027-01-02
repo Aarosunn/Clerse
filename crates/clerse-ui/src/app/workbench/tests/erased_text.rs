@@ -88,6 +88,7 @@ fn attaches(wb: &Entity<Workbench>, cx: &mut VisualTestContext, name: &str) {
         name: name.into(),
         media_type: None,
         data: format!("what stands in {name}"),
+        upload: None,
     };
     on_model(wb, cx, |m| m.attach(file));
 }

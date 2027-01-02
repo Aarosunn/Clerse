@@ -206,6 +206,7 @@ impl Model {
                 media_type: None,
                 data: None,
                 versions: vec![],
+                data_bytes: None,
             };
             has_a_chat &= self.note_beside(project, file.card, card.as_ref(), note);
         }

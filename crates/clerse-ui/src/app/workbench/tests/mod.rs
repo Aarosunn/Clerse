@@ -279,7 +279,11 @@ fn incoming(wb: &Entity<Workbench>, cx: &mut VisualTestContext, msg: Incoming) {
 }
 
 fn sent_all(wb: &Entity<Workbench>, cx: &mut VisualTestContext) -> Vec<Call> {
-    wb.update(cx, |t, _| std::mem::take(&mut t.live_mut().unwrap().outbox))
+    let calls = wb.update(cx, |t, _| std::mem::take(&mut t.live_mut().unwrap().outbox));
+    for call in &calls {
+        assert_eq!(call.needs(), [], "no daemon says it can do that: {call:?}");
+    }
+    calls
 }
 
 fn sent(wb: &Entity<Workbench>, cx: &mut VisualTestContext) -> Vec<Call> {
@@ -475,6 +479,7 @@ fn open_with_viewer(cx: &mut TestAppContext) -> (Entity<Workbench>, &mut VisualT
         media_type: None,
         data: None,
         versions: vec![],
+        data_bytes: None,
     };
     view_answer(&wb, cx, a_view(1, item));
     windows::stand_free(&wb, cx, FILE_CARD, 1100., 124.);

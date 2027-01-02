@@ -68,6 +68,7 @@ impl Conn {
         let line = encode(&Request {
             id,
             call: call.clone(),
+            once: None,
         });
         if matches!(call, Call::NodeList { .. })
             && let Ok(mut lists) = self.lists.lock()
@@ -399,6 +400,8 @@ pub(crate) fn store_text_on_its_own_connection(
     link.ask(Call::DaemonVersion {
         key,
         tells_user: false,
+        client: None,
+        lean: false,
     })?
     .map_err(said)?;
     for _ in 0..STORE_TRIES {
@@ -453,7 +456,11 @@ impl Link {
         let failed = |e: std::io::Error| format!("clerse-daemon does not answer: {e}");
         self.next_id += 1;
         let id = self.next_id;
-        let line = encode(&Request { id, call });
+        let line = encode(&Request {
+            id,
+            call,
+            once: None,
+        });
         self.writer.write_all(line.as_bytes()).map_err(failed)?;
         let mut line = String::new();
         loop {
@@ -479,6 +486,8 @@ impl Link {
         let asks = Call::DaemonVersion {
             key,
             tells_user: true,
+            client: None,
+            lean: false,
         };
         let answer = match self.ask(asks).map_err(Down)? {
             Ok(v) => {

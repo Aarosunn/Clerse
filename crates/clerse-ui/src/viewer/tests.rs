@@ -471,6 +471,7 @@ fn closing_and_minimising_are_undoable() {
         unlink,
         place: None,
         tile: false,
+        seen: None,
     };
     assert_eq!(
         set_state(&mut m, 5, ViewState::Closed, "close view"),
@@ -490,6 +491,7 @@ fn item_of_kind(kind: ViewKind, text: Option<&str>, data: Option<&str>) -> ViewI
         media_type: data.map(|_| "image/png".into()),
         data: data.map(Into::into),
         versions: vec![],
+        data_bytes: None,
     }
 }
 
@@ -898,6 +900,7 @@ fn progress_item() -> ViewItem {
         media_type: None,
         data: None,
         versions: vec![],
+        data_bytes: None,
     }
 }
 

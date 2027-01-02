@@ -267,6 +267,7 @@ async fn nothing_changes_a_branch_before_its_restore_was_told_in_full() {
         media_type: None,
         data: None,
         versions: vec![],
+        data_bytes: None,
     };
     let shown = clerse_protocol::ViewState::Open;
     (app.store)

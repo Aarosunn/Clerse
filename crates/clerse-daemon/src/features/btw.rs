@@ -60,6 +60,7 @@ fn note(name: &str, data: String) -> AttachmentInput {
         name: name.into(),
         media_type: None,
         data,
+        upload: None,
     }
 }
 

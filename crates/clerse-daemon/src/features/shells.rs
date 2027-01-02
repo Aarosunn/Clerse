@@ -396,7 +396,14 @@ fn emit(app: &App, shell: Shell) {
     match app.store.agent_of_shell(&shell) {
         Ok(from_agent) => {
             let (project, event) = (shell.project_id, Event::ShellUpdated { shell });
-            app.emit(project, EventMsg { from_agent, event });
+            app.emit(
+                project,
+                EventMsg {
+                    from_agent,
+                    event,
+                    n: None,
+                },
+            );
         }
         Err(e) => eprintln!(
             "clerse-daemon: could not read whose shell {} is: {e}",

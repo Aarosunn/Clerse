@@ -35,6 +35,7 @@ fn dropped(path: &str) -> ViewItem {
         media_type: None,
         data: None,
         versions: vec![],
+        data_bytes: None,
     }
 }
 

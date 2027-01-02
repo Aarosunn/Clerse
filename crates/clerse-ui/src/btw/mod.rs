@@ -237,6 +237,7 @@ pub(crate) fn pin_item(a: &Aside) -> ViewItem {
         media_type: None,
         data: None,
         versions: vec![],
+        data_bytes: None,
     }
 }
 

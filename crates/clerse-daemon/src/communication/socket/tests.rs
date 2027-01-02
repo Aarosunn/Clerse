@@ -1160,3 +1160,35 @@ fn a_chat_that_is_made_during_a_slow_look_is_looked_at_too() {
         assert_eq!(said, json!({"id": 1, "result": want}));
     });
 }
+
+#[test]
+fn what_reads_or_uploads_for_another_machine_holds_up_no_permission_and_a_saved_file_does() {
+    let id = "0123456789abcdef0123456789abcdef";
+    let piece = json!({"project_id": 1, "path": "a", "from": 0, "most": 1});
+    for (method, params, harmless) in [
+        ("events.resume", json!({}), true),
+        (
+            "picture.read",
+            json!({"view_id": 1, "from": 0, "most": 1}),
+            true,
+        ),
+        ("dir.list", json!({}), true),
+        ("file.read", piece, true),
+        ("upload.begin", json!({"upload": id, "bytes": 1}), true),
+        (
+            "upload.piece",
+            json!({"upload": id, "from": 0, "data": ""}),
+            true,
+        ),
+        ("upload.drop", json!({"upload": id}), true),
+        (
+            "file.save",
+            json!({"project_id": 1, "path": "a", "upload": id, "mark": "m"}),
+            false,
+        ),
+    ] {
+        let call = json!({"method": method, "params": params});
+        let call: Call = serde_json::from_value(call).unwrap();
+        assert_eq!(changes_no_answer(&call), harmless, "{method}");
+    }
+}
