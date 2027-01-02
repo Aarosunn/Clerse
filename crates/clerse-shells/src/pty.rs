@@ -40,28 +40,40 @@ impl Pty {
             .stdin(self.shell_side.try_clone()?)
             .stdout(self.shell_side.try_clone()?)
             .stderr(self.shell_side.try_clone()?);
-        // SAFETY: after the fork only system calls and what signal-safety(7) allows; `none` is plain memory.
-        unsafe {
-            command.pre_exec(|| {
-                for signal in 1..=LAST_SIGNAL {
-                    libc::signal(signal, libc::SIG_DFL);
-                }
-                let mut none = std::mem::zeroed();
-                libc::sigemptyset(&raw mut none);
-                if libc::sigprocmask(libc::SIG_SETMASK, &raw const none, std::ptr::null_mut()) != 0
-                {
-                    return Err(io::Error::last_os_error());
-                }
-                let close_at_exec = libc::SYS_close_range;
-                let (first, last) = (libc::STDERR_FILENO + 1, libc::c_uint::MAX);
-                if libc::syscall(close_at_exec, first, last, libc::CLOSE_RANGE_CLOEXEC) != 0 {
-                    return Err(io::Error::last_os_error());
-                }
-                setsid()?;
-                Ok(ioctl_tiocsctty(rustix::stdio::stdin())?)
-            });
-        }
+        clean_in_its_own_session(&mut command, Terminal::IsStdin);
         command.spawn()
+    }
+}
+
+#[derive(Clone, Copy, PartialEq, Eq)]
+pub(crate) enum Terminal {
+    IsStdin,
+    None,
+}
+
+pub(crate) fn clean_in_its_own_session(command: &mut Command, terminal: Terminal) {
+    // SAFETY: after the fork only system calls and what signal-safety(7) allows; `none` is plain memory.
+    unsafe {
+        command.pre_exec(move || {
+            for signal in 1..=LAST_SIGNAL {
+                libc::signal(signal, libc::SIG_DFL);
+            }
+            let mut none = std::mem::zeroed();
+            libc::sigemptyset(&raw mut none);
+            if libc::sigprocmask(libc::SIG_SETMASK, &raw const none, std::ptr::null_mut()) != 0 {
+                return Err(io::Error::last_os_error());
+            }
+            let close_at_exec = libc::SYS_close_range;
+            let (first, last) = (libc::STDERR_FILENO + 1, libc::c_uint::MAX);
+            if libc::syscall(close_at_exec, first, last, libc::CLOSE_RANGE_CLOEXEC) != 0 {
+                return Err(io::Error::last_os_error());
+            }
+            setsid()?;
+            match terminal {
+                Terminal::IsStdin => Ok(ioctl_tiocsctty(rustix::stdio::stdin())?),
+                Terminal::None => Ok(()),
+            }
+        });
     }
 }
 

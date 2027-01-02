@@ -14,7 +14,7 @@ pub use shown::*;
 use std::ffi::OsString;
 use std::os::fd::OwnedFd;
 use std::path::PathBuf;
-use std::process::Child;
+use std::process::{Child, Command};
 use std::sync::Arc;
 use std::{fmt, io};
 use tokio::io::Interest;
@@ -128,6 +128,10 @@ pub fn open_with_args(start: &Start, args: &[String]) -> io::Result<(Shell, Outp
         stage: Stage::Runs,
     };
     Ok((Shell(terminal), output))
+}
+
+pub fn clean_in_its_own_session(command: &mut Command) {
+    pty::clean_in_its_own_session(command, pty::Terminal::None);
 }
 
 impl Shell {

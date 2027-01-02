@@ -5,19 +5,21 @@ use rustix::process::umask;
 use std::fs::{File, TryLockError};
 use std::io::{self, ErrorKind, Read, Write};
 use std::os::unix::ffi::OsStrExt;
-use std::os::unix::fs::OpenOptionsExt;
+use std::os::unix::fs::{MetadataExt, OpenOptionsExt};
 use std::os::unix::net::{UnixListener, UnixStream};
 use std::path::{Path, PathBuf};
 use std::thread::sleep;
 use std::time::{Duration, Instant};
 
+pub(super) const SOCKET: &str = "shells.sock";
+const LOCK: &str = "shells.lock";
 const FIRST_ONE_WAIT: Duration = Duration::from_secs(10);
 const AGAIN: Duration = Duration::from_millis(20);
 const LONGEST_SOCKET_PATH: usize = 107;
 const ONLY_THE_USER: Mode = Mode::from_raw_mode(0o177);
 
 pub(super) fn socket(folder: &Path) -> io::Result<PathBuf> {
-    let socket = folder.join("shells.sock");
+    let socket = folder.join(SOCKET);
     if socket.as_os_str().as_bytes().len() > LONGEST_SOCKET_PATH {
         return Err(io::Error::other(format!(
             "The path {} is too long: a socket's path has {LONGEST_SOCKET_PATH} bytes at most.",
@@ -28,7 +30,7 @@ pub(super) fn socket(folder: &Path) -> io::Result<PathBuf> {
 }
 
 pub(super) fn take(folder: &Path, socket: &Path) -> io::Result<Option<File>> {
-    let path = folder.join("shells.lock");
+    let path = folder.join(LOCK);
     let lock = File::options()
         .create(true)
         .append(true)
@@ -53,6 +55,12 @@ pub(super) fn take(folder: &Path, socket: &Path) -> io::Result<Option<File>> {
         }
         sleep(AGAIN);
     }
+}
+
+pub(super) fn is_taken_with(lock: &File, folder: &Path) -> io::Result<bool> {
+    let (given, there) = (lock.metadata()?, std::fs::metadata(folder.join(LOCK))?);
+    let is_the_same = (given.dev(), given.ino()) == (there.dev(), there.ino());
+    Ok(is_the_same && lock.try_lock().is_ok())
 }
 
 fn answers(socket: &Path, until: Instant) -> bool {

@@ -152,9 +152,8 @@ impl Data {
     }
 
     fn keeper(&self) -> i32 {
-        let keepers = self.keepers();
-        assert_eq!(keepers.len(), 1);
-        keepers[0]
+        wait_until("a single keeper", || self.keepers().len() == 1);
+        self.keepers()[0]
     }
 
     fn connects(&self) -> Daemon {
@@ -394,8 +393,9 @@ impl Reader {
                 self.unread = after.into();
                 return before.into();
             }
-            let shown = self.goes_on(daemon);
-            assert!(shown.ended.is_none(), "the end before {mark:?}: {seen:?}");
+            let has_ended = self.goes_on(daemon).ended.is_some();
+            let is_there = String::from_utf8_lossy(&self.unread).contains(mark);
+            assert!(is_there || !has_ended, "the end before {mark:?}: {seen:?}");
         }
     }
 
@@ -498,6 +498,24 @@ fn only_the_holder_of_the_data_folder_can_start_it() {
     assert!(!data.socket().exists());
     data.name_holder(std::process::id());
     data.starts();
+}
+
+#[test]
+fn nobody_gets_around_the_first_process() {
+    let data = Data::held();
+    let around = || {
+        let mut command = data.command();
+        command.arg("--second-process");
+        command
+    };
+    let only = "Only this program itself";
+    refuses(&around().output().unwrap(), only);
+    let lock = || File::create(data.file("shells.lock")).unwrap();
+    refuses(&around().stdin(lock()).output().unwrap(), only);
+    assert!(!data.socket().exists());
+    data.starts();
+    refuses(&around().stdin(lock()).output().unwrap(), only);
+    data.keeper();
 }
 
 fn is_refused(mut connection: Daemon) {

@@ -129,7 +129,7 @@ GitHub's machines do the same in `dev/scripts/ci/tools.sh`. On any other machine
 - **The shell is reaped only when both `Shell` and `Output` are dropped.** Its process number names the session, and until then the system gives it to nobody else, so `close` reaches nothing foreign. If the shell still runs then, it is killed; only `close` also ends what runs in it.
 - **`close` cannot signal a program of another user**, such as `sudo`. When the shell ends, the system hangs up what has the foreground. What still runs after the 3 s makes `close` fail.
 - **Where `/proc` hides processes** (`hidepid`, a security module), sessions are still found, because `getsid` tells them and not a file. A program in the background whose state may not be read counts as stopped, so `is_busy` says yes. With `hidepid=2` the system does not even list a program of another user, or one that lets nobody look into it: `close` then does not wait for it. The shell itself is always waited for.
-- Unsafe code is only in `src/pty.rs`, where between fork and exec there are only system calls and what signal-safety(7) allows, and in `src/keeper/leave.rs`, where the keeper closes what it inherited and forks before it has a second thread.
+- Only `src/pty.rs` holds unsafe code. Between fork and exec it makes only system calls and what signal-safety(7) allows.
 
 ### The keeper
 
@@ -138,13 +138,14 @@ The program `clerse-shells` (`src/keeper.rs`) holds these shells for the daemon.
 | File in `src/keeper/` | |
 |---|---|
 | `lock.rs` | `shells.lock`, the wait for a keeper that is there already, the socket |
-| `leave.rs` | the fork, the session of its own, and the pipe on which the first process hears that the second one is ready |
+| `leave.rs` | the second process: what the first one hands it, and the pipe on which the first one hears that it is ready, or why not |
 | `door.rs` | who holds `canvas.db.lock`. It asks for the lock shared and gives it back at once, so a daemon that starts in that moment gets it with its next try, 20 ms later |
 | `shells.rs` | which shells there are, the limit of 32, and when the keeper ends |
 | `held.rs` | one shell: its last bytes, its size, whether something runs in it, what is typed |
 | `connection.rs` | one connection: its calls, its answers, the changes it is told |
 
-- **The lock outlives the first process** because `flock` belongs to the open file and both processes have it. So nothing may unlock it by hand before the end.
+- **The lock outlives the first process** because `flock` belongs to the open file, and the second process gets that same open file as its stdin; the socket comes as its stdout. So nothing may unlock it by hand. It is a fresh start of the program and not a bare fork: then no thread, signal setting or descriptor of the first one is left in it. Who starts the program with `--second-process` by hand is refused, because he has no such lock.
+- **The system names the first process, which is gone, as the one that listens.** So who connects cannot learn the keeper's number from the connection.
 - **One thread runs all of it.** Only the start of a shell gets a thread of its own, because a folder on a network that hangs would stop all others. State is changed between two `await`s, never across one, so two calls never see it half changed.
 - **A shell that is being opened has its place already.** It counts for the limit and keeps the keeper alive, and a call that names it waits until it is open.
 - **When the keeper itself cannot read a terminal any more**, its shell is told as ended without a reason.

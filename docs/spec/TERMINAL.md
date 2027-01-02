@@ -32,10 +32,10 @@ The engine runs only in the app. So keeper and daemon build without Zig, and a f
 
 **Who starts it.** The daemon, with the first terminal that is opened: `clerse-shells <data folder>`. The program lies beside the daemon's own **[C]**: a name and a file of its own, so `pkill -x clerse-daemon`, which Clerse itself tells the user to run, does not end the shells. A start goes like this **[C]**:
 1. It looks whether its parent holds the data folder (see "Who may come in"). If not, it ends with a sentence.
-2. It takes the lock `shells.lock` in the data folder, for as long as it lives. The lock file is never removed.
-3. With the lock it removes a leftover `shells.sock`, listens there (0600), then leaves its parent: a second process in a session of its own (`setsid`), with `/` as its folder, no output anywhere, and no descriptor it was started with. The first process ends once the second one says that it is ready.
+2. It takes the lock `shells.lock` in the data folder. The lock file is never removed.
+3. With the lock it removes a leftover `shells.sock`, listens there (0600), then leaves its parent: it starts itself once more in a session of its own (`setsid`), with `/` as its folder, and hands it the lock and the socket. This second process is the keeper and holds the lock for as long as it lives. It has no output anywhere, and no descriptor and no signal setting the first one was started with. The first process ends once the second one says that it is ready.
 
-When the command returns, the keeper answers. 0: a keeper runs, this one or one before it. 1: none was started, and one sentence on stderr says why. 2: wrong arguments. So the keeper hangs on no process of ours: not on the daemon, the app, or the terminal Clerse was started from.
+When the command returns, the keeper answers. 0: a keeper runs, this one or one before it. 1: this start made none, and one sentence on stderr says why; one that is silent may still be there. 2: wrong arguments. So the keeper hangs on no process of ours: not on the daemon, the app, or the terminal Clerse was started from.
 
 **One for each data folder.** Whoever cannot get the lock waits up to 10 s until the first one answers, and leaves. The daemon then uses that one. Lock and socket lie in the data folder and not in the runtime folder **[C]**: the system may empty that one at logout while the shells live on, and then nobody could reach them. A path too long for a socket (107 bytes on Linux) is refused with a sentence.
 
