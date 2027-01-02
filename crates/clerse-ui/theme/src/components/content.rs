@@ -1049,6 +1049,51 @@ mod tests {
         }
     }
 
+    struct Denied(String, f32);
+
+    impl gpui::Render for Denied {
+        fn render(&mut self, _: &mut Window, _: &mut gpui::Context<Self>) -> impl IntoElement {
+            let note = format!("denied with a reply\nyou: \u{201c}{}\u{201d}", self.0);
+            let text = ToolText {
+                lead: "$",
+                rest: "ls",
+                note: &note,
+                ..Default::default()
+            };
+            let look = (TOOL_ROW_TYPE, AgentLook::Claude);
+            let row = tool_row_warned(look, None, text, None, ToolMark::Failed, None);
+            let column = div().w(gpui::px(self.1)).flex().flex_col();
+            div()
+                .flex()
+                .items_start()
+                .child(column.child(row).debug_selector(|| "column".into()))
+        }
+    }
+
+    #[gpui::test]
+    fn a_long_reason_for_a_no_wraps_inside_its_column(cx: &mut gpui::TestAppContext) {
+        cx.use_text_system(gpui_platform::headless().text_system());
+        cx.update(crate::fonts::register);
+        let (view, cx) = cx.add_window_view(|_, _| Denied(String::new(), 0.));
+        let mut height = |reason: &str, width: f32| {
+            view.update(cx, |view, cx| {
+                *view = Denied(reason.into(), width);
+                cx.notify();
+            });
+            cx.run_until_parked();
+            cx.debug_bounds("column").unwrap().size.height
+        };
+        let one_line = height("Use rg.", 420.);
+        let sentence = "Use rg and leave the build folder out, it is large. ".repeat(3);
+        let path = "crates/clerse-ui/".repeat(9);
+        for long in [sentence.trim(), &path] {
+            assert_eq!(height(long, 4000.), one_line, "room for all of {long}");
+            let wrapped = height(long, 420.);
+            assert!(wrapped > one_line, "cut at 420 px: {long}");
+            assert!(height(long, 210.) > wrapped, "cut at 210 px: {long}");
+        }
+    }
+
     #[test]
     fn a_text_that_ends_in_a_count_of_lines_has_the_mark_of_a_terminal() {
         let of_a_terminal = [
