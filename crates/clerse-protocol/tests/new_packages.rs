@@ -253,12 +253,17 @@ fn packages_a_fault_that_was_there_before_the_job_is_only_told() {
 
 #[test]
 fn packages_a_job_that_brings_a_version_with_a_known_fault_is_stopped() {
-    for severity in ["error", "note"] {
-        for code in ["vulnerability", "unsound", "yanked"] {
-            let repo = takes(&[("old", "1.0.0"), ("bad", "1.0.0")]);
-            repo.fault(&format!("bad 1.0.0 {code} {severity} -\n"));
-            repo.job().stopped("bad 1.0.0");
-        }
+    for found in [
+        "vulnerability error",
+        "vulnerability note",
+        "unsound error",
+        "unsound note",
+        "yanked error",
+        "yanked-ignored note",
+    ] {
+        let repo = takes(&[("old", "1.0.0"), ("bad", "1.0.0")]);
+        repo.fault(&format!("bad 1.0.0 {found} -\n"));
+        repo.job().stopped("bad 1.0.0");
     }
 }
 
