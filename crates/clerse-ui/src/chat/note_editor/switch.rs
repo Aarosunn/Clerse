@@ -1,47 +1,25 @@
-use clerse_math::edit::{Kind, can_be_math};
 use gpui::{AvailableSpace, ClickEvent, canvas, deferred};
 
 use super::*;
 
 const GAP: f32 = 5.;
 
-struct Rows {
-    start: Point<Pixels>,
-    bottom: Pixels,
-}
-
 impl NoteEditor {
-    pub(super) fn switch_math(&mut self, _: &SwitchMath, _: &mut Window, cx: &mut Context<Self>) {
-        if self.marked().is_none() && !self.change_math(cx, Editor::toggle) {
-            self.change_if_math(cx, Editor::toggle);
-        }
-    }
-
-    pub(super) fn selection_turns_into(&self) -> Option<Kind> {
+    pub(super) fn selection_turns_into(&self) -> Option<Button> {
         if let Some(field) = &self.math {
-            return field.editor.selection_turns_into();
+            return field.button();
         }
         let takes_math = self.field.is_some_and(|f| f.math) && self.marked().is_none();
         let selection = self.buf.selection();
         if !takes_math || selection.is_empty() {
             return None;
         }
-        let text = self.buf.text();
-        let count = |at: usize| text[..at].chars().count();
-        let range = count(selection.start)..count(selection.end);
-        let chars: Vec<char> = text.chars().collect();
-        can_be_math(&chars, &range).then_some(Kind::Math)
+        typings().find_map(|typing| (typing.button)(self.buf.text(), &selection))
     }
 
     fn selected_rows(&self) -> Option<Rows> {
         if let Some(field) = &self.math {
-            let (path, range) = field.editor.selection()?;
-            let areas = field.drawn()?.page.areas(&path, &range);
-            let (first, last) = (areas.first()?, areas.last()?);
-            return Some(Rows {
-                start: field.origin + point(px(first.x), px(first.y)),
-                bottom: field.origin.y + px(last.y + last.h),
-            });
+            return field.selected_rows();
         }
         let layout = self.layout.as_ref()?;
         let Range { start, end } = self.buf.selection();
@@ -65,12 +43,9 @@ impl NoteEditor {
         if self.selecting || !self.focus.is_focused(window) {
             return None;
         }
-        let name = match self.selection_turns_into()? {
-            Kind::Math => "Math",
-            Kind::Text => "Text",
-        };
-        let press = cx.listener(|e, _: &ClickEvent, w, cx| e.switch_math(&SwitchMath, w, cx));
-        let button = ui::switch_button(name, self.agent).on_click(press);
+        let Button { label, action } = self.selection_turns_into()?;
+        let press = cx.listener(move |e, _: &ClickEvent, w, cx| e.act(&Act(action), w, cx));
+        let button = ui::switch_button(label, self.agent).on_click(press);
         let editor = cx.entity();
         let place = move |_, window: &mut Window, cx: &mut App| {
             let rows = editor.read(cx).selected_rows()?;

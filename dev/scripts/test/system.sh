@@ -16,7 +16,7 @@ One line a step:  LINUX <system> <wayland|x11|-> <step> ok|fail|untried <why>
   picture    <out-dir>/<display>.png; after a failed step there is <display>-failed.png instead, when a window was open
   clean      nothing it started still runs; what does is named, then ended
 A missing tool is untried, and so is a machine with a graphics chip: use a container without one. Logs: <out-dir>/<display>/logs.
-Needs jq, python3 (3.10), socat, pgrep, awk, lavapipe; for Wayland sway and grim; for X11 Xvfb, libXtst and the folder
+Needs jq, python3 (3.10), socat, flock, awk, lavapipe; for Wayland sway and grim; for X11 Xvfb, libXtst and the folder
 /tmp/.X11-unix, which in a container the caller makes first (as root: mkdir -m 1777 /tmp/.X11-unix). Fedora's sway has a
 file capability that a container refuses ("Operation not permitted"): there, as root, setcap -r /usr/bin/sway.
 Exits 1 when a step failed, 2 when called wrongly, else 0. Each display has three minutes.
@@ -40,7 +40,7 @@ last_line() { grep -v '^[[:space:]]*$' "$1" 2>/dev/null | tail -n 1; }
 lavapipe() { compgen -G '/usr/share/vulkan/icd.d/lvp_icd*.json' || compgen -G '/etc/vulkan/icd.d/lvp_icd*.json'; }
 
 lacks() {
-  local tool tools=(jq python3 socat pgrep awk) none=()
+  local tool tools=(jq python3 socat flock awk) none=()
   if compgen -G '/dev/dri/renderD*' >/dev/null || compgen -G '/dev/nvidia[0-9]*' >/dev/null; then
     echo "there is a graphics chip, and this draws in software only: run it in a container without the chip"
     return
@@ -124,6 +124,7 @@ try_steps() {
   trap 'exit 143' TERM INT
   mkdir -p "$top/$display"
   live_init "$top/$display" 2>"$top/$display/init.log" || { line "$display" window fail "$(<"$top/$display/init.log")"; exit 1; }
+  echo "$live_work" >"$top/$display/work"
   mkdir -m 700 "$live_work/run" && export XDG_RUNTIME_DIR=$live_work/run
   for step in "${steps[@]}"; do
     log=$live_work/step-$step.log
@@ -137,12 +138,19 @@ try_steps() {
   done
 }
 
-started_by() { grep -lzxF "SYSTEM_RUN=$1" /proc/[0-9]*/environ 2>/dev/null | cut -d/ -f3; }
+started_by() {
+  grep -lzxF "SYSTEM_RUN=$1" /proc/[0-9]*/environ 2>/dev/null | cut -d/ -f3
+  [ ! -e "$top/$display/work" ] || daemon_of "$(<"$top/$display/work")/data"
+}
 
 clean_step() {
-  local i pid left=
-  for i in $(seq 30); do [ -n "$(started_by "$1")" ] || break; sleep 0.1; done
-  for pid in $(started_by "$1"); do
+  local i pid pids left=
+  for i in $(seq 30); do
+    pids=$(started_by "$1") || { left=" a daemon that nobody can name,"; break; }
+    [ -n "$pids" ] || break
+    sleep 0.1
+  done
+  for pid in $pids; do
     left+=" $(cat "/proc/$pid/comm" 2>/dev/null) ($pid),"
     kill -KILL "$pid" 2>/dev/null
   done
@@ -153,7 +161,7 @@ clean_step() {
 child= stopped=
 try_display() {
   local display=$1 run=$1-$$-$RANDOM missing step rc=0
-  rm -f "${top:?}/${display:?}.txt" "${top:?}/${display:?}.png" "${top:?}/${display:?}-failed.png" "${top:?}/${display:?}/leftover.txt"
+  rm -f "${top:?}/${display:?}.txt" "${top:?}/${display:?}.png" "${top:?}/${display:?}-failed.png" "${top:?}/${display:?}/leftover.txt" "${top:?}/${display:?}/work"
   missing=$(lacks "$display")
   if [ -n "$missing" ]; then
     for step in "${steps[@]}" clean; do line "$display" "$step" untried "$missing"; done

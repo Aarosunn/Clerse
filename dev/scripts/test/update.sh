@@ -33,7 +33,11 @@ put_in() {
 }
 version() { q daemon.version '{}' | jq -r .version; }
 version_is() { [ "$(version)" = "$1" ]; }
-daemons() { local p; for p in $(pgrep -u "$(id -u)" -x clerse-daemon); do tr '\0' '\n' <"/proc/$p/environ" 2>/dev/null | grep -qx "CLERSE_SOCKET=$CLERSE_SOCKET" && echo "$p"; done; }
+daemon() { daemon_of "$CLERSE_DATA_DIR"; }
+took_over_from() {
+  local now; now=$(daemon)
+  [ -n "$1" ] && [ -n "$now" ] && [ "$now" != "$1" ] && [[ $(ps -o stat= -p "$1") != [!Z]* ]] || bad "daemons: $1, now $now"
+}
 start() {
   sway_start "$live_work" 1600 1000 1 live "$live_bin/clerse" || return
   LIVE_ARGS=$live_work/project live_launch_ui || return
@@ -47,12 +51,12 @@ says() { reads canvas-no-daemon "$1" || bad "the notice does not say: $1"; }
 
 run_idle() {
   start || return
-  local was; was=$(daemons)
+  local was; was=$(daemon)
   put_in "$new"; again || bad "no window" || return
   until_ok 8 version_is "$newer" || bad "daemon $(version)"
   until_ok 8 live_canvas_ready || bad "no canvas"
   live_shot "after.png"
-  [ "$(daemons | wc -l)" = 1 ] && [ "$(daemons)" != "$was" ] || bad "daemons: $was, now $(daemons)"
+  took_over_from "$was"
 }
 run_reply() {
   slow; start || return
@@ -96,10 +100,10 @@ run_window() {
 }
 run_same() {
   start || return
-  local was; was=$(daemons)
+  local was; was=$(daemon)
   put_in "$built"; again || return
   until_ok 8 live_canvas_ready || bad "no canvas"
-  [ "$(daemons | wc -l)" = 1 ] && [ "$(daemons)" != "$was" ] || bad "daemons: $was, now $(daemons)"
+  took_over_from "$was"
 }
 run_dev() {
   put_in "$new"

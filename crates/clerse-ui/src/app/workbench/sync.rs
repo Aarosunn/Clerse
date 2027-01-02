@@ -118,6 +118,7 @@ impl Workbench {
         {
             d = derive(&l.model, &l.ui, l.model.unix_ms());
         }
+        l.model.save_dock_pick(&l.ui.dock_pick);
         l.was_selected = l.model.selected;
         l.ui.keep_homes(&d);
         l.ui.view_owners

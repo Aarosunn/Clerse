@@ -135,9 +135,6 @@ impl UiState {
         if let Some(size) = self.win_size.remove(&(from as WinId)) {
             self.win_size.insert(to as WinId, size);
         }
-        if let Some(pick) = self.dock_pick.remove(&from) {
-            self.dock_pick.insert(to, pick);
-        }
         if self.folded_chats.remove(&from) {
             self.folded_chats.insert(to);
         }
@@ -193,7 +190,6 @@ impl UiState {
         self.context_tokens.retain(|id, _| live.contains(id));
         self.folded_chats.retain(|id| live.contains(id));
         self.plan_hidden.retain(|id| live.contains(id));
-        self.dock_pick.retain(|id, _| live.contains(id));
         self.unsent.retain(|id, _| live.contains(id));
         self.reply_show_orig.retain(|id| live.contains(id));
         (self.formulas_as_written).retain(|(id, _)| live.contains(id));
