@@ -71,8 +71,28 @@ impl Turn {
                 Err(RpcError::new(code, why))
             }
         };
-        let typed = done.as_ref().map(|()| ()).map_err(|why| why.code);
+        let typed = done.as_ref().copied().map_err(|why| why.code);
         let _nobody_is_behind = self.tells.send(typed);
         done
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn many_single_keys_have_a_limit_too_and_each_terminal_its_own() {
+        let mut keys = Keys::default();
+        let [one, other] = ["1", "2"].map(|name| ShellName(name.into()));
+        let most = MOST_TYPED / COUNTS_AT_LEAST;
+        let waiting: Vec<_> = (0..most).map(|_| keys.next_turn(&one, 1)).collect();
+        assert!(waiting.iter().all(Result::is_ok));
+        let too_many = keys.next_turn(&one, 1).err().map(|why| why.code);
+        assert_eq!(too_many, Some(ErrorCode::Busy));
+        assert!(keys.next_turn(&other, MOST_TYPED).is_ok());
+        drop(waiting);
+        assert!(keys.next_turn(&one, MOST_TYPED).is_ok());
+        assert_eq!(keys.0.len(), 1, "a row that is over is forgotten");
     }
 }

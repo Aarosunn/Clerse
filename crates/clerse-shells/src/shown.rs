@@ -125,11 +125,11 @@ impl Kept {
 
     fn read(&self, before: &mut Before, range: Range<u64>) {
         for (size, stretch) in self.at_each_size() {
+            if range.start < stretch.start && stretch.start <= range.end {
+                before.resized();
+            }
             for bytes in self.slices(common(&stretch, &range)) {
                 before.read(bytes, size);
-            }
-            if range.start < stretch.end && stretch.end <= range.end && stretch.end < self.next {
-                before.resized();
             }
         }
     }

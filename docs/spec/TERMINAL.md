@@ -89,7 +89,7 @@ The keeper holds the last 2 MB that each shell showed, as raw bytes. Each byte h
 | Terminals at once | 32 in one data folder **[C]**. One more is refused: "32 terminals are open, the most Clerse can hold. Close one first." |
 | Kept output | 2 MB each, so 64 MB for all **[C]**. When it is full, a terminal's own oldest bytes go. None ever takes room from another, and no shell is ended for room |
 | Typed and not yet read by the program | 1 MB each **[C]**. A longer paste goes in pieces; the keeper drops nothing. What goes over it is refused with `busy`, and nothing of it is typed |
-| Typed and not yet handed to the keeper | 1 MB for each connection and terminal, a `write` counted as 256 bytes at least **[C]**. What goes over it is refused with `busy` |
+| Typed and not yet confirmed by the keeper | 1 MB for each connection and terminal, a `write` counted as 256 bytes at least **[C]**. What goes over it is refused with `busy` |
 | One answer with output | 256 KB **[C]** |
 | Answers with output that a client has not read | 32 for each connection, and the one being sent **[C]**: 11 MB as base64 |
 
@@ -231,7 +231,7 @@ Nothing is readable by itself, because somebody may type a password. An agent ne
 | The program `clerse-shells`: lock, socket, who may come in, all its calls, limits, its end, no core dump (`src/keeper.rs` in `crates/clerse-shells`) | built, on Linux; the daemon starts it. On other systems it only says that it is not there yet |
 | The table `terminals` (`migrations/0018_terminals.sql`, `data/store/terminals.rs` in `crates/clerse-daemon`) | built |
 | The formats of all calls, between app and daemon and between daemon and keeper (`records/terminals.rs`, `messages.rs` and `keeper.rs` in `clerse-protocol`) | built |
-| What is behind these calls, and the daemon's side of the keeper (`features/terminals.rs`; `keeper.rs`, `shell.rs` and `watch.rs` beside it in `terminals/`) | built |
+| What is behind these calls, and the daemon's side of the keeper (`features/terminals.rs`; `keeper.rs`, `keys.rs`, `shell.rs` and `watch.rs` beside it in `terminals/`) | built |
 | The two events (`take_news` in `features/terminals/watch.rs`) | built: the daemon sends them and the app reads them, but does nothing with them yet |
 | Keeper and daemon together, with the real programs (`tests/with_daemon.rs` in `crates/clerse-shells`) | tested, on Linux |
 | Terminals in the canvas layout, free ones too, checked by the daemon and kept by the app (`records/canvas.rs` in `clerse-protocol`) | built; nothing of them is drawn |
