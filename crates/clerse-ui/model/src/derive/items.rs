@@ -105,7 +105,7 @@ fn mark(s: &str, is_marked: impl Fn(char) -> bool) -> String {
         .collect()
 }
 
-pub(crate) fn plain_line(s: &str) -> String {
+pub fn plain_line(s: &str) -> String {
     mark(s, is_hidden)
 }
 

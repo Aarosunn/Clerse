@@ -385,3 +385,6 @@ pub async fn branch_of_main_folder(line: &FarLine, copy: &FarFile) -> Option<Opt
     let branch = head.trim_end().strip_prefix("ref: refs/heads/");
     Some(branch.map(str::to_owned))
 }
+
+#[cfg(test)]
+mod tests;
