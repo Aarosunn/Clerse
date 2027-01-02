@@ -17,8 +17,10 @@ use crate::viewer::far;
 
 const LIST_H: f32 = 320.;
 
+type Then = Box<dyn FnOnce(&mut Live, String)>;
+
 pub(crate) struct FarFolders {
-    then: Box<dyn FnOnce(&mut Live, String)>,
+    then: Then,
     shown: Option<Dir>,
     why: Option<String>,
     asked: u64,

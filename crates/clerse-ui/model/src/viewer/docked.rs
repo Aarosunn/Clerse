@@ -83,8 +83,8 @@ impl Look {
             FileAt::Far(file) => far::text_if_changed(line, file, self.seen).await,
         }?;
         let known = Known {
-            stamp: found.stamp_if_read,
             shows: shown_by(&found),
+            stamp: found.stamp_if_read,
         };
         Some((self.view, known))
     }
