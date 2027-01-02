@@ -187,11 +187,15 @@ impl Store {
             .map_err(io::Error::other)?;
         let synced = std::fs::File::open(self.log_file()).and_then(|log| log.sync_data());
         if synced.is_err() {
-            let unsaid = "DELETE FROM requests WHERE id = ?1 AND state = 'begun'";
-            let unsaid = self.db().execute(unsaid, [noted.asked.id as i64]);
-            unsaid.map_err(io::Error::other)?;
+            self.note_not_begun(noted).map_err(io::Error::other)?;
         }
         synced
+    }
+
+    pub(crate) fn note_not_begun(&self, noted: &Noted) -> DbResult<()> {
+        let begun = "DELETE FROM requests WHERE id = ?1 AND state = 'begun'";
+        self.db().execute(begun, [noted.asked.id as i64])?;
+        Ok(())
     }
 
     pub(crate) fn note_done(&self, noted: &Noted, made: &[i64]) -> DbResult<()> {

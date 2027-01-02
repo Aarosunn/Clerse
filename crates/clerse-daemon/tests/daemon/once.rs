@@ -879,3 +879,48 @@ async fn nothing_is_noted_for_who_has_not_shown_the_key() {
     assert_eq!(env.db().all_rows(), before);
     is_new(&add.by(&mut env.client().await).await);
 }
+
+#[tokio::test]
+async fn what_names_nothing_is_refused_with_the_same_code_twice() {
+    let env = Env::new("allow").await;
+    let mut c = env.client().await;
+    c.setup(&env.proj()).await;
+    let node = json!({"node_id": 999});
+    let when = json!({"kind": "hours", "hours": 5});
+    let all = [
+        ("allow_rule.delete", json!({"rule_id": 999})),
+        ("allow_rule.restore", json!({"rule_id": 999})),
+        ("aside.delete", json!({"aside_id": 999})),
+        ("aside.restore", json!({"aside_id": 999})),
+        ("branch.dock", json!({"node_id": 999, "docked": true})),
+        ("canvas.pin", json!({"node_id": 999, "pinned": true})),
+        ("chat.clear", node.clone()),
+        ("chat.unwipe", json!({"wipe_id": 999})),
+        ("chat.wipe", node.clone()),
+        ("collection.delete", json!({"collection_id": 999})),
+        ("collection.restore", json!({"collection_id": 999})),
+        ("inbox.delete", json!({"saved_prompt_id": 999})),
+        ("inbox.restore", json!({"saved_prompt_id": 999})),
+        ("message.delete", json!({"message_id": 999})),
+        ("message.go_on", node.clone()),
+        ("node.delete", node.clone()),
+        ("node.restore", node.clone()),
+        ("repo.remove", json!({"node_id": 999, "path": env.proj()})),
+        (
+            "schedule.change",
+            json!({"schedule_id": 999, "text": "x", "when": when}),
+        ),
+        ("schedule.delete", json!({"schedule_id": 999})),
+        ("schedule.send", json!({"schedule_id": 999})),
+        ("shell.stop", json!({"shell_id": 999})),
+        ("turn.cancel", node.clone()),
+        ("turn.restore", node),
+        ("view.delete", json!({"view_id": 999})),
+        ("view.restore", json!({"view_id": 999})),
+    ];
+    for (id, (method, params)) in (ID..).zip(all) {
+        let asked = Asked::new(&c, id, method, params);
+        is_error(&asked.by(&mut c).await, ErrorCode::NotFound, false);
+        is_error(&asked.by(&mut c).await, ErrorCode::NotFound, true);
+    }
+}

@@ -89,6 +89,7 @@ fn answers_late(call: &Call) -> bool {
             | Call::ChatRemoteControl { .. }
             | Call::ChatWipe { .. }
             | Call::CopyMerge { .. }
+            | Call::FileSave { .. }
             | Call::NodeDelete { .. }
             | Call::NodeRestore { .. }
             | Call::RepoAdd { .. }
@@ -305,6 +306,7 @@ impl Working {
         let noted = match &said.outcome {
             Outcome::Result(made) => store.note_done(&self.noted, &again::made_in(made)),
             Outcome::Error(e) if e.code == ErrorCode::Internal => Ok(()),
+            Outcome::Error(e) if e.code == ErrorCode::NoUpload => store.note_not_begun(&self.noted),
             Outcome::Error(e) => store.note_refused(&self.noted, e.code),
         };
         if let Err(e) = noted {
