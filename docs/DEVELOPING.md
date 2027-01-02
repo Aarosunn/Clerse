@@ -62,7 +62,7 @@ So a fault that becomes known today turns no job red that has nothing to do with
   [workspace.metadata.young]
   "some-package@1.2.3" = "RUSTSEC-2027-0001: a message could stop the app"
   ```
-- **The owner's yes** is a line in `YES` in the script. No job may change that file without him, so nobody gives the yes to himself. It also lets through a young version or one with a known fault.
+- **The owner's yes** is a line in `OWNER_SAID_YES` in the script. No job may change that file without him, so nobody gives the yes to himself. It also lets through a young version or one with a known fault.
 
 Each exception that is used is told in the run. Not covered: what `dev/scripts/test/gpui.sh` adds for gpui's own tests, for cargo picks those versions anew.
 

@@ -6,6 +6,9 @@
 It compares the commit at HEAD with the newest commit of `dock` under it. The rules, and what to do when one
 stops you, are in docs/DEVELOPING.md, "Packages from outside". Exits with 1 when something is not as it should
 be, and also when it cannot find out.
+
+Only the owner adds to OWNER_SAID_YES: {"clerse-daemon some-package": "date: why"} for a new package in a core crate,
+{"some-package@1.2.3": "date: why"} for a version that is too young or has a known fault.
 """
 import json
 import os
@@ -24,11 +27,7 @@ BEFORE_A_RELEASE = os.environ.get("GITHUB_REF_NAME", "").startswith("ci/ready-")
 CRATES_IO = "registry+https://github.com/rust-lang/crates.io-index"
 AGE = timedelta(days=14)
 
-# The yes of the owner, and only he adds one: {"clerse-daemon some-package": "date: why"} for a new package in a core
-# crate, {"some-package@1.2.3": "date: why"} for a version that is too young or has a known fault.
-YES = {}
-
-# Our crates that are not core (docs/spec/SPRIGS.md). Every other one is, also one that is new.
+OWNER_SAID_YES = {}
 NOT_CORE = {"clerse-genui", "clerse-math", "clerse-shells", "clerse-tape", "clerse-term", "genui"}
 VENDORED = "crates/vendor/"
 
@@ -187,8 +186,8 @@ def main():
             continue
         problem = f"it is from {day:%Y-%m-%d}, less than {AGE.days} days old"
         given = re.fullmatch(r"(RUSTSEC-\d{4}-\d{4}): *(\S.*)", str(young.get(key, "")))
-        if key in YES:
-            tells.append(f"{what}: {problem}. The owner said yes: {YES[key]}")
+        if key in OWNER_SAID_YES:
+            tells.append(f"{what}: {problem}. The owner said yes: {OWNER_SAID_YES[key]}")
             continue
         if given and fixed is None:
             fixed = mended(old, now)
@@ -201,8 +200,8 @@ def main():
 
     for (crate, name), (elsewhere, why) in sorted(begun.items()):
         what = f"{crate} {name}"
-        if what in YES:
-            tells.append(f"{what}: a new package. The owner said yes: {YES[what]}")
+        if what in OWNER_SAID_YES:
+            tells.append(f"{what}: a new package. The owner said yes: {OWNER_SAID_YES[what]}")
         elif not elsewhere:
             stops.append(f"{what}: a new package in a core crate needs the owner's yes")
         elif why:
@@ -214,8 +213,8 @@ def main():
     for code, severity, those, text in deny(ROOT):
         if code in FAULTS:
             own = [p for p in those if p in new or p[0] in brought]
-            if own and all("@".join(p) in YES for p in own):
-                tells.append(f"{text}. The owner said yes: {YES['@'.join(own[0])]}")
+            if own and all("@".join(p) in OWNER_SAID_YES for p in own):
+                tells.append(f"{text}. The owner said yes: {OWNER_SAID_YES['@'.join(own[0])]}")
             elif own or not those:
                 stops.append(f"{text}: this job brings it")
             elif severity == "error":

@@ -182,8 +182,11 @@ impl Repo {
 
     fn yes(&self, entry: &str) {
         let script = in_the_repo(CHECKER);
-        assert_eq!(script.matches("\nYES = {}\n").count(), 1);
-        let given = script.replace("\nYES = {}\n", &format!("\nYES = {{{entry}}}\n"));
+        assert_eq!(script.matches("\nOWNER_SAID_YES = {}\n").count(), 1);
+        let given = script.replace(
+            "\nOWNER_SAID_YES = {}\n",
+            &format!("\nOWNER_SAID_YES = {{{entry}}}\n"),
+        );
         self.write(CHECKER, &given);
     }
 
