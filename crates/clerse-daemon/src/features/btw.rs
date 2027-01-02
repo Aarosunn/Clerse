@@ -250,6 +250,12 @@ pub(crate) fn running(app: &App) -> Vec<(AsideId, Arc<Notify>)> {
     running.collect()
 }
 
+pub(crate) fn get(app: &App, id: AsideId) -> Result<Aside, RpcError> {
+    let aside = app.store.get_aside(id).map_err(internal)?;
+    let is_there = !app.store.aside_deleted(id).map_err(internal)?;
+    (aside.filter(|_| is_there)).ok_or_else(|| not_found(format!("no aside {id}")))
+}
+
 pub(crate) fn cancel(app: &App, id: AsideId) {
     let n = app
         .asides

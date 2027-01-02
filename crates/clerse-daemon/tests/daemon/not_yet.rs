@@ -9,16 +9,20 @@ fn place() -> Value {
     json!({"run": RUN, "n": 88120})
 }
 
-async fn is_refused(c: &mut Client, mut asked: Value) {
+async fn is_refused(c: &mut Client, asked: Value) {
+    let says = is_refused_as(c, asked.clone(), ErrorCode::BadRequest).await;
+    assert_eq!(says, "This daemon cannot do that yet.", "{asked}");
+}
+
+async fn is_refused_as(c: &mut Client, mut asked: Value, code: ErrorCode) -> String {
     asked["id"] = json!(3_921_740_012_345_678_u64);
     let answer = c.raw(&format!("{asked}\n")).await;
     assert_eq!(json!(answer.id), asked["id"]);
     match answer.outcome {
-        Outcome::Error(e) => assert_eq!(
-            (e.code, e.message.as_str()),
-            (ErrorCode::BadRequest, "This daemon cannot do that yet."),
-            "{asked}"
-        ),
+        Outcome::Error(e) => {
+            assert_eq!(e.code, code, "{asked}");
+            e.message
+        }
         Outcome::Result(done) => panic!("{asked} was carried out: {done}"),
     }
 }
@@ -112,7 +116,7 @@ async fn an_old_call_with_a_new_field_is_refused_and_changes_nothing() {
         json!({"since": place(), "drop": true}),
     ] {
         let add = json!({"method": "collection.add", "params": {"name": "Work"}, "once": once});
-        is_refused(&mut c, add).await;
+        is_refused_as(&mut c, add, ErrorCode::Unsure).await;
     }
     assert_eq!(all_of(&mut c, project, root).await, before);
 }
@@ -127,7 +131,7 @@ async fn a_stop_that_may_only_be_looked_up_is_refused_and_the_reply_runs_on() {
     let asked = c.control_request().await;
     let stop = json!({"method": "turn.cancel", "params": {"node_id": asked.node_id},
         "once": {"since": place(), "drop": true}});
-    is_refused(&mut c, stop).await;
+    is_refused_as(&mut c, stop, ErrorCode::Unsure).await;
     let inbox = c.ask("inbox.list", json!({})).await;
     assert_eq!(inbox["pending"][0]["request_id"], json!(asked.request_id));
     let no = json!({"request_id": asked.request_id, "decision": "deny"});
@@ -145,6 +149,7 @@ async fn a_client_that_says_who_it_is_gets_in_and_hears_of_nothing_that_is_not_d
     assert_eq!(refused.0, "bad_request", "{}", refused.1);
     let who = json!({"key": env.key(), "client": UPLOAD, "lean": true});
     let version = c.ask("daemon.version", who).await;
+    assert_eq!(version["can"], json!(["numbers", "once"]));
     for new in ["machine", "now", "lean", "locked"] {
         assert_eq!(version.get(new), None, "{version}");
     }

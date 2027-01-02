@@ -298,7 +298,7 @@ fn refuse_while_last_waits(app: &App, head: NodeId, id: ScheduleId) -> Result<()
     }
 }
 
-fn one(app: &App, id: ScheduleId) -> Result<Schedule, RpcError> {
+pub(crate) fn one(app: &App, id: ScheduleId) -> Result<Schedule, RpcError> {
     let found = app.store.schedule(id).map_err(internal)?;
     let schedule = found.ok_or_else(|| no_schedule(id))?;
     not_hidden(app, schedule.node_id)?;

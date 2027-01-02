@@ -1,8 +1,8 @@
 //! Attempts at one message: ADR 0024.
 
 use super::{
-    DbResult, NewAttachment, Store, asides, attachments, insert_node_on, mark_head_on, messages,
-    now_ms, reports, repos, save_node_on, saved_prompts, shells,
+    DbResult, NewAttachment, Store, asides, attachments, done_on, insert_node_on, mark_head_on,
+    messages, now_ms, reports, repos, save_node_on, saved_prompts, shells,
 };
 use clerse_protocol::{
     AccountId, AgentId, AsideId, MessageId, Node, NodeContent, NodeId, NodeStatus, PermissionMode,
@@ -152,6 +152,8 @@ impl Store {
         }
         along.store_on(&tx, message.id)?;
         let reply = reply_on(&tx, &message, reply)?;
+        let asked_by = ["turn.send", "turn.resend", "inbox.send", "aside.branch"];
+        done_on(&tx, &asked_by, &[message.id, reply.id])?;
         tx.commit()?;
         self.to_disk.notify_one();
         Ok((message, reply))
@@ -176,6 +178,7 @@ impl Store {
         save_node_on(&tx, &message)?;
         along.store_on(&tx, id)?;
         let reply = reply_on(&tx, &message, reply)?;
+        done_on(&tx, &["turn.send", "inbox.send"], &[message.id, reply.id])?;
         tx.commit()?;
         self.to_disk.notify_one();
         self.live().remove(&id);
@@ -191,6 +194,7 @@ impl Store {
             let mut db = self.db();
             let tx = db.transaction()?;
             stand_on(&tx, id)?;
+            done_on(&tx, &["turn.restore"], &[])?;
             tx.commit()?;
         }
         let nodes = [self.get_node(before)?, self.get_node(id)?];

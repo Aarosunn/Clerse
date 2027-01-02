@@ -232,6 +232,24 @@ impl Db {
         rows.collect::<Result<_, _>>().unwrap()
     }
 
+    pub(crate) fn all_rows(&self) -> Vec<String> {
+        let tables = "SELECT name FROM sqlite_schema WHERE type = 'table' ORDER BY name";
+        let mut all = vec![];
+        for (table,) in self.rows::<(String,)>(tables, ()) {
+            let mut stmt = self.0.prepare(&format!("SELECT * FROM {table}")).unwrap();
+            let columns = stmt.column_count();
+            let read = stmt.query_map((), |r| {
+                let values = (0..columns).map(|i| r.get::<_, rusqlite::types::Value>(i));
+                Ok(format!(
+                    "{table} {:?}",
+                    values.collect::<Result<Vec<_>, _>>()?
+                ))
+            });
+            all.extend(read.unwrap().map(Result::unwrap));
+        }
+        all
+    }
+
     pub(crate) fn events(&self, kind: &str) -> Vec<Value> {
         let sql = "SELECT payload_json FROM events WHERE kind = ?1 ORDER BY id";
         let rows = self.rows::<(String,)>(sql, [kind]).into_iter();

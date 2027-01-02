@@ -34,6 +34,7 @@ impl Store {
             lists_sessions_at: Some(at),
         };
         let gone = self.erase_in(&tx, to_erase)?;
+        moved.done_on(&tx)?;
         tx.commit()?;
         self.forget_unsaved(&gone.nodes, &gone.asides);
         wiped.extend(gone.asides);
