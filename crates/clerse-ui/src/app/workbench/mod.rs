@@ -627,6 +627,10 @@ impl Workbench {
         }
     }
 
+    pub(crate) fn on_late(&mut self, window: &mut Window, cx: &mut Context<Self>) {
+        self.with_live(window, cx, |l| l.model.on_late());
+    }
+
     pub fn view(&self) -> View {
         self.live_ref().map_or(View::Canvas, |l| l.model.view)
     }

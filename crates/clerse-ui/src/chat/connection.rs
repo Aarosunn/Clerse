@@ -130,7 +130,7 @@ pub fn run_connection(window: &Window, cx: &mut Context<Workbench>) -> Task<()> 
                     _late = cx.spawn(async move |cx| {
                         cx.background_executor().timer(SECOND).await;
                         let late = |v: &mut Workbench, window: &mut Window, cx: &mut Context<_>| {
-                            v.with_live(window, cx, |l| l.model.on_late());
+                            v.on_late(window, cx);
                         };
                         this.update_in(cx, late).ok();
                     });
