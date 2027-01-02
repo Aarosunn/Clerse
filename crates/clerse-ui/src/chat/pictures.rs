@@ -2,7 +2,7 @@ use std::collections::HashMap;
 use std::rc::Rc;
 use std::sync::Arc;
 
-use clerse_protocol::{AttachmentId, AttachmentKind, AttachmentRef, Call};
+use clerse_protocol::{AttachmentId, AttachmentKind, AttachmentRef, Call, MachineId};
 use clerse_theme::Icon;
 use clerse_theme::components::{self as ui, PanelText, TextPanel};
 use gpui::prelude::*;
@@ -16,6 +16,8 @@ use super::thumbs::AT_ONCE;
 use super::window::ThreadWindow;
 use crate::app::workbench::{Source, Workbench};
 use crate::state::Fetched;
+use crate::state::far_files::FarLine;
+use crate::viewer::far;
 
 #[derive(Default)]
 pub(crate) struct SentPictures {
@@ -131,12 +133,12 @@ impl SentPictures {
         self.make_next(cx);
     }
 
-    fn take_wanted(&mut self) -> Vec<AttachmentId> {
+    fn take_wanted(&mut self) -> Vec<(AttachmentId, AttachmentKind)> {
         (self.list.iter_mut())
             .filter(|(_, s)| matches!(s.state, State::Wanted))
             .map(|(id, s)| {
                 s.state = State::Asked;
-                *id
+                (*id, s.kind)
             })
             .collect()
     }
@@ -219,10 +221,44 @@ impl Workbench {
             }
             if connected { p.take_wanted() } else { vec![] }
         });
-        if !ask.is_empty() {
-            let get = |id| Call::AttachmentGet { id };
-            l.send_all(ask.into_iter().map(get).collect());
+        let machine = l.model.far_machine().cloned();
+        let in_pieces = |kind| machine.is_some() && kind == AttachmentKind::Image;
+        let (pictures, whole): (Vec<_>, Vec<_>) =
+            ask.into_iter().partition(|(_, kind)| in_pieces(*kind));
+        if !whole.is_empty() {
+            let get = |(id, _)| Call::AttachmentGet { id };
+            l.send_all(whole.into_iter().map(get).collect());
         }
+        let line = l.model.far_line();
+        for (id, _) in pictures {
+            if let Some(machine) = machine.clone() {
+                Self::read_sent_picture(id, machine, line.clone(), cx);
+            }
+        }
+    }
+
+    fn read_sent_picture(
+        id: AttachmentId,
+        machine: MachineId,
+        line: FarLine,
+        cx: &mut Context<Self>,
+    ) {
+        let of = machine.clone();
+        let read = (cx.background_executor())
+            .spawn(async move { far::sent_picture(&line, &of, id).await });
+        cx.spawn(async move |t, cx| {
+            let got = read.await;
+            t.update(cx, |t, cx| {
+                if let Some(l) = t.live_mut() {
+                    let is_of_it = l.model.far_machine() == Some(&machine);
+                    let got = if is_of_it { got } else { Fetched::Lost };
+                    l.model.fetched.push((id, got));
+                }
+                t.sync_pictures(cx);
+            })
+            .ok();
+        })
+        .detach();
     }
 
     pub fn show_sent_files(&mut self, cx: &mut Context<Self>) {
