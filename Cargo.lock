@@ -1028,6 +1028,7 @@ dependencies = [
 name = "clerse-shells"
 version = "0.2.3"
 dependencies = [
+ "clerse-daemon",
  "clerse-protocol",
  "clerse-term",
  "libc",

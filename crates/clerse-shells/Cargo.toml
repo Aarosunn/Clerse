@@ -22,3 +22,7 @@ tokio = { workspace = true, features = ["io-util", "macros", "net", "rt", "sync"
 clerse-term.workspace = true
 tempfile.workspace = true
 tokio = { workspace = true, features = ["test-util"] }
+
+[target.'cfg(target_os = "linux")'.dev-dependencies]
+clerse-daemon = { path = "../clerse-daemon" }
+tokio = { workspace = true, features = ["rt-multi-thread"] }

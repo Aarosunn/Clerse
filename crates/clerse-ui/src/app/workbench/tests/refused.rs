@@ -2,7 +2,11 @@ use super::attempts::open_said;
 use super::clear::{later, show_view};
 use super::*;
 use clerse_protocol::{EndReason, MAX_ATTACHMENTS, MAX_IMAGE_BYTES, MAX_TEXT_BYTES};
-use clerse_theme::tokens::{DANGER, SUGGEST_CLOSE_MS, TEXT, TEXT_SECONDARY, TYPE_LABEL};
+use clerse_theme::fonts::{MONO_FAMILY, UI_FAMILY};
+use clerse_theme::tokens::{
+    DANGER, SUGGEST_CLOSE_MS, TEXT, TEXT_SECONDARY, TYPE_LABEL, WEIGHT_BOLD, WEIGHT_MEDIUM,
+    WEIGHT_REGULAR, WEIGHT_SEMIBOLD,
+};
 use gpui::{ExternalPaths, FileDropEvent};
 use std::path::{Path, PathBuf};
 use tempfile::TempDir;
@@ -357,26 +361,29 @@ fn an_error_longer_than_the_box_is_wide_is_told_to_its_end(cx: &mut TestAppConte
 pub(super) fn read(cx: &mut VisualTestContext, sel: &'static str) -> Vec<String> {
     let scale = cx.update(|w, _| w.scale_factor());
     let within = cx.debug_bounds(sel).unwrap();
-    let style = gpui::TextStyle {
-        font_family: clerse_theme::fonts::UI_FAMILY.into(),
-        ..Default::default()
-    };
     let system = cx.update(|w, _| w.text_system().clone());
-    let names: std::collections::HashMap<_, _> = (' '..='~')
-        .chain(['\u{2026}', '\u{fc}'])
-        .map(String::from)
-        .chain(["tt".to_string()])
-        .map(|c| {
-            let run = [style.to_run(c.len())];
-            let line = system.shape_line(c.clone().into(), px(TYPE_LABEL), &run, None);
-            (line.runs[0].glyphs[0].id, c)
-        })
-        .collect();
+    let mut names = std::collections::HashMap::new();
+    for (family, ligature) in [(UI_FAMILY, Some("tt")), (MONO_FAMILY, None)] {
+        for font_weight in [WEIGHT_REGULAR, WEIGHT_MEDIUM, WEIGHT_SEMIBOLD, WEIGHT_BOLD] {
+            let style = gpui::TextStyle {
+                font_family: family.into(),
+                font_weight,
+                ..Default::default()
+            };
+            let letters = (' '..='~').chain(['\u{2026}', '\u{fc}', '\u{b7}']);
+            for c in letters.map(String::from).chain(ligature.map(String::from)) {
+                let run = [style.to_run(c.len())];
+                let line = system.shape_line(c.clone().into(), px(TYPE_LABEL), &run, None);
+                let run = &line.runs[0];
+                names.insert((run.font_id, run.glyphs[0].id), c);
+            }
+        }
+    }
     let mut rows: std::collections::BTreeMap<i32, Vec<(f32, &str)>> = Default::default();
     for g in cx.glyphs() {
         if within.contains(&g.at.map(|v| px(v / scale))) {
             let row = rows.entry(g.at.y.round() as i32).or_default();
-            row.push((g.at.x, &names[&g.glyph.1]));
+            row.push((g.at.x, &names[&g.glyph]));
         }
     }
     (rows.into_values())

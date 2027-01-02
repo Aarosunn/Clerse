@@ -325,7 +325,20 @@ fn a_tool_summary_line_unfolds_and_a_single_line_opens_its_window(cx: &mut TestA
 }
 
 pub(super) fn add_plan(wb: &Entity<Workbench>, cx: &mut VisualTestContext) {
-    tool_runs(wb, cx, "p", "TaskCreate", json!({"subject": "b"}));
+    add_plan_to(wb, cx, 2);
+}
+
+fn add_plan_to(wb: &Entity<Workbench>, cx: &mut VisualTestContext, node_id: NodeId) {
+    let run = Event::ToolUse {
+        node_id,
+        id: "p".into(),
+        name: "TaskCreate".into(),
+        kind: crate::fixtures::kind_of("TaskCreate"),
+        input: json!({"subject": "b"}),
+        started_at: None,
+        text_offset: None,
+    };
+    incoming(wb, cx, Incoming::msg(ServerMsg::event(run)));
     let task = |id: &str, status| clerse_protocol::PlanTask {
         id: id.into(),
         subject: id.into(),
@@ -337,7 +350,7 @@ pub(super) fn add_plan(wb: &Entity<Workbench>, cx: &mut VisualTestContext) {
         wb,
         cx,
         Incoming::msg(ServerMsg::event(Event::PlanUpdated {
-            node_id: 2,
+            node_id,
             tasks: vec![
                 task("a", clerse_protocol::TaskStatus::Completed),
                 task("b", clerse_protocol::TaskStatus::Pending),
@@ -413,6 +426,73 @@ fn the_plan_card_under_a_long_reply_is_drawn_when_scrolled_to(cx: &mut TestAppCo
         float.right() - card.unwrap().right(),
     );
     assert!((left - right).abs() < px(1.), "{left:?} {right:?}");
+}
+
+const NEXT_IS_B: &str = "1/2 Next: b";
+const PAUSED: &str = "1/2 Paused \u{b7} picks up next turn";
+
+fn reply_ends(wb: &Entity<Workbench>, cx: &mut VisualTestContext, node_id: NodeId) {
+    let ended = Event::Result {
+        node_id,
+        text: "ok".into(),
+        cost_usd: None,
+        usage: json!(null),
+        is_error: false,
+        reason: None,
+    };
+    incoming(wb, cx, Incoming::msg(ServerMsg::event(ended)));
+}
+
+fn reply_runs(wb: &Entity<Workbench>, cx: &mut VisualTestContext, node_id: NodeId) {
+    let writes = Event::AssistantDelta {
+        node_id,
+        text: " and more".into(),
+        offset: None,
+    };
+    incoming(wb, cx, Incoming::msg(ServerMsg::event(writes)));
+}
+
+fn pill_says(cx: &mut VisualTestContext, words: &str) {
+    super::clear::later(cx, 2000);
+    super::inbox::says_so(cx, "plan-pill", words);
+}
+
+#[gpui::test]
+fn the_plan_pill_says_paused_only_while_no_reply_runs(cx: &mut TestAppContext) {
+    super::zoom_places::with_fonts(cx);
+    let (wb, cx) = open_live(cx);
+    cx.simulate_resize(gpui::size(px(1600.), px(1000.)));
+    add_plan(&wb, cx);
+    reply_runs(&wb, cx, 2);
+    pill_says(cx, NEXT_IS_B);
+
+    incoming(&wb, cx, request("in the reply", 1));
+    pill_says(cx, NEXT_IS_B);
+    resolved(&wb, cx, "in the reply", true);
+
+    reply_ends(&wb, cx, 2);
+    pill_says(cx, PAUSED);
+    incoming(&wb, cx, request("after the reply", 1));
+    pill_says(cx, PAUSED);
+}
+
+#[gpui::test]
+fn the_plan_pill_of_a_docked_branch_goes_by_the_reply_of_the_branch(cx: &mut TestAppContext) {
+    super::zoom_places::with_fonts(cx);
+    let (wb, cx) = super::versions::open_versions(cx);
+    super::versions::docked(&wb, cx, true);
+    wb.update(cx, |t, _| {
+        let l = t.live_mut().unwrap();
+        l.ui.dock_pick.insert(3, 5);
+        l.dirty = true;
+    });
+    add_plan_to(&wb, cx, 6);
+    reply_runs(&wb, cx, 6);
+    pill_says(cx, NEXT_IS_B);
+
+    reply_ends(&wb, cx, 6);
+    reply_runs(&wb, cx, 4);
+    pill_says(cx, PAUSED);
 }
 
 #[gpui::test]

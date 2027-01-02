@@ -141,6 +141,7 @@ const PLAN_PILL_DROP: f32 = 6.;
 pub struct PlanFloat {
     pub agent: AgentLook,
     pub steps: Vec<(String, PlanMark)>,
+    pub reply_runs: bool,
     pub open: bool,
     pub on_toggle: PlanDismiss,
     pub on_pin: PlanDismiss,
@@ -154,10 +155,12 @@ pub fn plan_float(id: impl Into<ElementId>, p: PlanFloat) -> AnyElement {
     let total = p.steps.len();
     let done = p.steps.iter().filter(|s| s.1 == PlanMark::Done).count();
     let all = total > 0 && done == total;
-    let current = match p.steps.iter().find(|s| s.1 == PlanMark::Doing) {
-        Some(s) => s.0.clone(),
-        None if all => "All done".into(),
-        None => "Paused \u{b7} picks up next turn".into(),
+    let first = |mark| p.steps.iter().find(|s| s.1 == mark).map(|s| &s.0);
+    let current = match (first(PlanMark::Doing), first(PlanMark::Todo)) {
+        (Some(doing), _) => doing.clone(),
+        (None, None) => "All done".into(),
+        (None, Some(next)) if p.reply_runs => format!("Next: {next}"),
+        (None, Some(_)) => "Paused \u{b7} picks up next turn".into(),
     };
     let frac = done as f32 / total.max(1) as f32;
     let toggle = p.on_toggle.clone();
