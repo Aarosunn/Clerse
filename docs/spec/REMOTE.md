@@ -12,7 +12,7 @@
 9. No laptop is connected and an agent asks for permission: it is denied after 60 s as today, and the agent goes on. A question waits.
 10. A server's canvas has no terminals until their missing part is built, which is done now, in v0.2.7. Not yet: the phone, one waiting list for all machines, moving a chat; whether chats of laptop and server may share a canvas stays open.
 
-Design of 2027-01-02, approved by the owner that day. The decision is ADR 0052. Of it the daemon's half of `files` is built (§6 pictures, §7), and the store of the copy here (§5, `state/copy.rs` in `clerse-model`), which nothing uses yet. **[C]** marks a choice by Claude; the owner decided: `ssh` carries it, Tailscale at most as a network below (Clerse neither needs nor installs it), Clerse installs and updates its daemon there, small now on a base that stays.
+Design of 2027-01-02, approved by the owner that day. The decision is ADR 0052. Of it the daemon's half of `numbers` (§3), `once` (§4) and `files` (§6 pictures, §7) is built, and the store of the copy here (§5, `state/copy.rs` in `clerse-model`), which nothing uses yet. **[C]** marks a choice by Claude; the owner decided: `ssh` carries it, Tailscale at most as a network below (Clerse neither needs nor installs it), Clerse installs and updates its daemon there, small now on a base that stays.
 
 Where code of today is named, paths are short: `app/`, `state/`, `viewer/`, `chat/` and `hub/` lie in `crates/clerse-ui/src` and `crates/clerse-ui/model/src`, `communication/`, `execution/`, `features/`, `data/`, `lib.rs`, `lock.rs`, `program.rs` and `main.rs` in `crates/clerse-daemon/src`, `key.rs`, `paths.rs`, `events.rs`, `messages.rs` and `records.rs` in `crates/clerse-protocol/src`.
 
@@ -326,7 +326,7 @@ Today the daemon lists names (`project.files`, `features/files.rs`) and opens no
 
 ### Terminals: `terminals`
 
-**Not there yet:** of `TERMINAL.md` the shell, the kept bytes, the engine and the card are built; the program `clerse-shells`, the table, all calls `terminal.*` and the windows are not (its last table), and no `remote-*` job builds them. They come before the two terminal jobs. Nothing else waits for them: installing works with the daemon alone, the final test has its terminal part only when the daemon names `terminals`, and the far features are opened without it. Terminals then open by themselves when a daemon names them; until then a far canvas offers none. This page adds to those calls, and replaces one rule:
+**Not there yet:** of `TERMINAL.md` the shell, the kept bytes, the engine, the card, the program `clerse-shells`, the table and all calls `terminal.*` are built; the two events and the windows are not (its last table), and no `remote-*` job builds them. Nothing else waits for them: installing works with the daemon alone, the final test has its terminal part only when the daemon names `terminals`, and the far features are opened without it. Terminals then open by themselves when a daemon names them; until then a far canvas offers none. This page adds to those calls, and replaces one rule:
 
 | | |
 |---|---|
