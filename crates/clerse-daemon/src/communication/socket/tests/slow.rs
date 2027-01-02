@@ -2,6 +2,8 @@ use super::*;
 use crate::execution::reply as writes;
 use clerse_protocol::{NodeStatus, ServerMsg};
 
+mod any_order;
+
 const PIECES: usize = 40 * EVENTS_KEPT;
 
 struct Reply {
@@ -154,6 +156,28 @@ async fn a_slow_client_is_cut_when_too_much_waits_that_is_no_text() {
     app.emit(NO_PROJECT, Event::NodeDeleted { node_id: -1 });
     tokio::time::timeout(LONG, serving).await.unwrap().unwrap();
     assert_eq!(app.events.receiver_count(), 0, "nothing is held for it");
+}
+
+#[tokio::test]
+async fn a_connection_ends_when_text_that_was_left_out_of_it_cannot_be_read() {
+    let dir = tempfile::tempdir().unwrap();
+    let (app, project, message, _) = with_chat(&dir);
+    let mut client = resumes(&app, project).await;
+    stands_still(&app).await;
+    let mut reply = Reply::begins(&app, project, message);
+    for _ in 0..EVENTS_KEPT {
+        reply.says("word ");
+        all_taken_in(&app).await;
+    }
+    app.emit(project, Event::NodeDeleted { node_id: -1 });
+    all_taken_in(&app).await;
+    let db = rusqlite::Connection::open(dir.path().join("clerse.db")).unwrap();
+    db.execute_batch("ALTER TABLE nodes RENAME TO away")
+        .unwrap();
+    let mut line = async || tokio::time::timeout(LONG, client.lines.next_line()).await;
+    while let Some(line) = line().await.expect("in time").unwrap() {
+        assert!(!line.contains("node_deleted"), "something lacks before it");
+    }
 }
 
 #[tokio::test]
