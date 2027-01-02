@@ -1,7 +1,8 @@
 use crate::harness::*;
+use crate::once::{Asked, ID, is_again, is_error, is_new};
 use base64::Engine;
 use base64::engine::general_purpose::STANDARD;
-use clerse_protocol::{Event, Outcome};
+use clerse_protocol::{ErrorCode, Event, Outcome};
 use serde_json::{Value, json};
 use std::os::unix::fs::{PermissionsExt, symlink};
 use std::path::{Path, PathBuf};
@@ -798,4 +799,62 @@ async fn a_lean_connection_gets_a_cards_picture_only_when_it_asks_and_a_change_k
     let note = lean.ask("view.create", note).await["id"].clone();
     let read = json!({"view_id": note, "from": 0, "most": 4});
     assert_eq!(code(lean.try_ask("picture.read", read).await), "not_found");
+}
+
+#[tokio::test]
+async fn a_file_is_saved_once_and_a_repeat_writes_nothing_over_what_came_after() {
+    let env = Env::new("allow").await;
+    let (_, project, proj) = env.at_proj().await;
+    let mut c = env.client_with(json!({"client": CLIENT})).await;
+    std::fs::write(proj.join("a.md"), "start").unwrap();
+    let mark = c.mark(project, "a.md").await;
+    let save = json!({"project_id": project, "path": "a.md", "upload": id(1), "mark": mark});
+    let save = Asked::new(&c, ID, "file.save", save);
+    is_error(&save.by(&mut c).await, ErrorCode::NoUpload, false);
+    is_error(&save.by(&mut c).await, ErrorCode::NoUpload, false);
+    c.upload(&id(1), b"mine").await;
+    assert!(is_new(&save.by(&mut c).await)["mark"].is_string());
+    std::fs::write(proj.join("a.md"), "theirs").unwrap();
+    c.upload(&id(1), b"again").await;
+    let mut other = env.client_with(json!({"client": CLIENT})).await;
+    assert_eq!(is_again(&save.by(&mut other).await), &Value::Null);
+    let now = std::fs::read_to_string(proj.join("a.md"));
+    assert_eq!(now.unwrap(), "theirs");
+}
+
+#[tokio::test]
+async fn a_repeated_message_gets_its_first_answer_and_uses_up_no_upload() {
+    let env = Env::new("allow").await;
+    let (mut c, _, _) = env.at_proj().await;
+    let nodes = c.ask("project.list", json!({})).await;
+    let project = nodes[0]["id"].as_i64().unwrap();
+    let root = c.nodes(project).await[0].id;
+    let mut c = env.client_with(json!({"client": CLIENT})).await;
+    let file = json!([{"kind": "file", "name": "a.txt", "data": "", "upload": id(1)}]);
+    let text = json!({"node_id": root, "text": "look", "attachments": file});
+    for (nth, method) in (0..).zip(["inbox.save", "message.post"]) {
+        let asked = Asked::new(&c, ID + nth, method, text.clone());
+        is_error(&asked.by(&mut c).await, ErrorCode::NoUpload, false);
+        c.upload(&id(1), b"hi").await;
+        let made = is_new(&asked.by(&mut c).await)["id"].clone();
+        assert_eq!(is_again(&asked.by(&mut c).await)["id"], made);
+        c.upload(&id(1), b"ho").await;
+        assert_eq!(is_again(&asked.by(&mut c).await)["id"], made);
+        let begin = json!({"upload": id(1), "bytes": 2});
+        assert_eq!(c.ask("upload.begin", begin).await, json!({"have": 2}));
+        c.ask("upload.drop", json!({"upload": id(1)})).await;
+    }
+}
+
+#[tokio::test]
+async fn a_repeat_sends_no_picture_to_a_lean_connection() {
+    let env = Env::new("allow").await;
+    let (_, project, _) = env.at_proj().await;
+    let mut c = env.client_with(json!({"lean": true})).await;
+    let item = json!({"kind": "image", "title": "p", "media_type": "image/png", "data": PNG_B64});
+    let view = json!({"project_id": project, "item": item});
+    let view = Asked::new(&c, ID, "view.create", view);
+    let first = is_new(&view.by(&mut c).await).clone();
+    assert_eq!(first["item"].get("data"), None);
+    assert_eq!(is_again(&view.by(&mut c).await), &first);
 }
