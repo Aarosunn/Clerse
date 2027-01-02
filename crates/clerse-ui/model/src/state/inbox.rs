@@ -1,8 +1,8 @@
 use std::collections::{HashMap, HashSet};
 
 use clerse_protocol::{
-    Call, ChatInbox, ChatMessage, ErrorCode, MessageId, Node, NodeId, Pause, ProjectId, RpcError,
-    ScheduleId, Writer,
+    Call, ChatInbox, ChatMessage, ErrorCode, FolderAsked, MessageId, Node, NodeId, Pause,
+    ProjectId, RpcError, ScheduleId, Writer,
 };
 use serde_json::Value;
 
@@ -13,8 +13,18 @@ use crate::derive::{KeptThreads, agent_look, name_of_window, tip_line, title_of}
 #[derive(Debug, Default)]
 pub(crate) struct Inboxes {
     of: HashMap<NodeId, Inbox>,
+    pub(super) asking: Vec<AskingChat>,
     asked: HashSet<NodeId>,
     senders: HashMap<NodeId, Home>,
+}
+
+#[derive(Debug, Clone, PartialEq)]
+pub struct AskingChat {
+    pub chat: NodeId,
+    pub project: ProjectId,
+    pub about: FolderAsked,
+    pub says: String,
+    pub since: i64,
 }
 
 #[derive(Debug, Default, Clone, PartialEq)]
@@ -62,6 +72,19 @@ impl From<&ChatInbox> for Inbox {
     }
 }
 
+impl AskingChat {
+    fn of(inbox: &ChatInbox) -> Option<Self> {
+        let message = inbox.waiting.iter().find(|m| !m.goes_along)?;
+        Some(AskingChat {
+            chat: inbox.node_id,
+            project: inbox.project_id,
+            about: inbox.asks_about.clone()?,
+            says: Waiting::from(message).says,
+            since: message.created_at,
+        })
+    }
+}
+
 impl From<&ChatMessage> for Waiting {
     fn from(m: &ChatMessage) -> Self {
         let line = m.text.lines().find(|l| !l.trim().is_empty());
@@ -105,7 +128,19 @@ impl Model {
         self.inboxes.of.get(&head)
     }
 
+    pub(crate) fn asking_chats(&self) -> &[AskingChat] {
+        &self.inboxes.asking
+    }
+
+    pub fn asks_about_folder(&self, chat: NodeId) -> bool {
+        self.asking_chats().iter().any(|a| a.chat == chat)
+    }
+
     pub(super) fn inbox_is(&mut self, inbox: &ChatInbox) {
+        let asking = &mut self.inboxes.asking;
+        asking.retain(|a| a.chat != inbox.node_id);
+        asking.extend(AskingChat::of(inbox));
+        asking.sort_by_key(|a| (a.since, a.chat));
         let was = self.inboxes.of.insert(inbox.node_id, inbox.into());
         let before = was.map_or_default(|i| i.scheduled);
         self.scheduled_waits_changed(inbox.node_id, &before);
@@ -153,6 +188,7 @@ impl Model {
                     (inbox.halted, inbox.waiting) = (None, vec![]);
                     inbox.scheduled.clear();
                 }
+                self.inboxes.asking.clear();
                 all.iter().for_each(|inbox| self.inbox_is(inbox));
                 Some(vec![])
             }

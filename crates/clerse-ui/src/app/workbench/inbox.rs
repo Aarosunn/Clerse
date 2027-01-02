@@ -18,7 +18,12 @@ impl Workbench {
             says: m.says.clone(),
         });
         let (rows, halted) = (rows.collect::<Vec<_>>(), inbox.halted.clone());
-        (halted.is_some() || !rows.is_empty()).then_some(Waits { chat, halted, rows })
+        (halted.is_some() || !rows.is_empty()).then_some(Waits {
+            chat,
+            halted,
+            asks: l.model.asks_about_folder(chat),
+            rows,
+        })
     }
 
     pub(super) fn senders_in(&self, body: &Body) -> HashMap<NodeId, Sender> {
