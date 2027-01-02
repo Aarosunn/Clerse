@@ -138,12 +138,12 @@ Once the user presses "Send to chat", the text is part of an unsent message: it 
 After an update a new daemon meets an old keeper, and after a step back an old daemon a new one. The shells are never ended for that.
 - The keeper's first answer, to `hello`, names its protocol number and release.
 - **Calls are only added.** A call or field that exists keeps its meaning. An unknown call gets an error and the connection stays; the daemon then does without.
-- **`hello`, `list` and `close` never change** **[C]**. Should the rest ever have to, the number goes up, and a daemon that does not know it shows the cards with "This terminal belongs to another version of Clerse and goes on running." It can still name and close them, when the user says so.
+- **`hello`, `list` and `close` never change** **[C]**. Should the rest ever have to, the number goes up, and a daemon that does not know it shows the cards with "This terminal belongs to another version of Clerse and goes on running." It can still name and close them, when the user says so. A new terminal cannot be opened until they are closed and that keeper has ended, and a sentence says so.
 - A new terminal goes to the keeper that runs, also an old one. A new keeper comes when the old one has ended by itself.
 
 ## Calls between app and daemon
 
-The formats are in `clerse-protocol` and `PROTOCOL.md`; nothing is behind them yet, and the daemon refuses each call with `bad_request`, "This daemon cannot do that yet." The protocol number goes up later, with terminals in the canvas layout, because an older app cannot read one.
+The formats are in `clerse-protocol` and `PROTOCOL.md`. The protocol number goes up later, with terminals in the canvas layout, because an older app cannot read one.
 
 | Call | Params | Result |
 |---|---|---|
@@ -159,7 +159,7 @@ The formats are in `clerse-protocol` and `PROTOCOL.md`; nothing is behind them y
 - **Terminal**: `id, project_id, folder, name?, shell, state` (`open` \| `ended` \| `lost` \| `away`: not reached now \| `other_version`; else `unknown`)`, busy` (something runs in it)`, cols?, rows?` (its size now; left out when nobody knows it, as with `lost` and `away` after a start of the daemon **[C]**)`, exit_code?, opened_at`.
 - **TerminalOutput**: `from, end, start?, pieces: {cols, rows, data}[], answers` (this window answers questions)`, skipped?, ended?`. `end` is the number behind the last byte of this answer. A `from` larger than asked: what is between is gone, begin anew with `start`; `skipped`: so many bytes were left out because `skip` was asked. `ended {code?, signal?, typed}` comes only with the answer that reaches the last byte kept **[C]**, so nobody stops reading too early.
 - `data` and `start` are base64, because keys and output are not always text.
-- `terminal.read` and `terminal.write` answer when done and do not hold up the connection.
+- All of them answer when done and do not hold up the connection.
 - Whoever names a `shell` that is no longer the card's gets `not_found`.
 
 | Event | Fields | |
@@ -222,7 +222,7 @@ Nothing is readable by itself, because somebody may type a password. An agent ne
 | The table `terminals` (`migrations/0018_terminals.sql`, `data/store/terminals.rs` in `crates/clerse-daemon`) | built |
 | The formats of all calls, between app and daemon and between daemon and keeper (`records/terminals.rs`, `messages.rs` and `keeper.rs` in `clerse-protocol`) | built |
 | What is behind these calls, and the daemon's side of the keeper (`features/terminals.rs`; `keeper.rs`, `shell.rs` and `watch.rs` beside it in `terminals/`) | built |
-| The two events. Each change of a card already passes one function, `tell` in `features/terminals.rs`; it only wakes what waits for work in the daemon | designed, not built |
+| The two events. Each change of a card already passes one function, `tell` in `features/terminals.rs`; it only tells the daemon that it worked, after which memory is given back | designed, not built |
 | Terminals in the canvas layout, free ones too; `/wipe` with `keep_window` `false` counts them as cards | designed, not ordered |
 | The app starts the daemon in a session of its own | built |
 | The package installs `clerse-shells` beside the daemon | designed, not ordered |

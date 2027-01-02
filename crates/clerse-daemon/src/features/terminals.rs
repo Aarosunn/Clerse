@@ -308,7 +308,17 @@ async fn open_shell(
                 may_run |= fail == Fail::NotAnswered;
                 why = fail.to_the_user();
             }
-            Fail::NotInTime | Fail::NotReached | Fail::OtherVersion | Fail::Said(_) => {
+            Fail::OtherVersion => {
+                let why = internal(
+                    "The terminals that are open belong to another version of Clerse. A new one \
+                     can be opened once they are closed.",
+                );
+                return Err(NotOpened {
+                    why,
+                    may_run: false,
+                });
+            }
+            Fail::NotInTime | Fail::NotReached | Fail::Said(_) => {
                 let was_refused = matches!(fail, Fail::Said(_));
                 may_run = !was_refused && (may_run || fail == Fail::NotInTime);
                 why = fail.to_the_user();

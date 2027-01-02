@@ -22,10 +22,10 @@ fn the_real_program() -> PathBuf {
     program.last().expect("cargo names the program")
 }
 
-fn that_ends_at_once_when_empty(program: &Path, folder: &Path) -> PathBuf {
+fn that_ends_soon_when_empty(program: &Path, folder: &Path) -> PathBuf {
     let start = folder.join("start");
     let text = format!(
-        "#!/bin/sh\nexec '{}' \"$@\" --empty-ms 1\n",
+        "#!/bin/sh\nexec '{}' \"$@\" --empty-ms 200\n",
         program.display()
     );
     std::fs::write(&start, text).unwrap();
@@ -57,9 +57,10 @@ async fn the_real_keeper_starts_opens_shows_and_ends() {
     let dir = tempfile::tempdir().unwrap();
     let data = dir.path().join("data");
     std::fs::create_dir(&data).unwrap();
-    let claimed = crate::lock::claim_data(&data.join("canvas.db"), &data.join("s"));
+    let (database, socket) = (data.join("canvas.db"), data.join("s"));
+    let claimed = crate::lock::claim_data(&database, &socket);
     let _holds_the_data = claimed.await.unwrap();
-    let start = that_ends_at_once_when_empty(&program, dir.path());
+    let start = that_ends_soon_when_empty(&program, dir.path());
     let keeper = Arc::new(Keeper::new(data.clone(), Some(start)));
     let (hears, mut news) = mpsc::unbounded_channel();
     let (line, serves) = Line::to(keeper.clone(), Hears::All(hears));
@@ -112,6 +113,7 @@ async fn the_real_keeper_starts_opens_shows_and_ends() {
         shell,
         anyway: true,
     };
+    while news.try_recv().is_ok() {}
     line.asks(close, WAIT).await.map(drop).unwrap();
     let ended = async { while !matches!(news.recv().await, Some(News::Ended) | None) {} };
     timeout(WAIT, ended).await.expect("the keeper ends");

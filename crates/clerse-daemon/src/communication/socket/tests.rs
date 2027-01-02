@@ -409,7 +409,7 @@ fn terminal_calls() -> [(&'static str, Value); 8] {
 }
 
 #[tokio::test]
-async fn each_terminal_call_is_refused_with_the_same_words() {
+async fn each_terminal_call_about_what_is_not_there_is_not_found() {
     let dir = tempfile::tempdir().unwrap();
     let store = crate::data::store::Store::open(&dir.path().join("clerse.db")).unwrap();
     let app = App::for_test(store);
@@ -419,8 +419,8 @@ async fn each_terminal_call_is_refused_with_the_same_words() {
         let line = tokio::time::timeout(LONG, client.lines.next_line()).await;
         let line = line.expect("in time").unwrap().expect("it is served");
         let said: Value = serde_json::from_str(&line).unwrap();
-        let no = json!({"code": "bad_request", "message": "This daemon cannot do that yet."});
-        assert_eq!(said, json!({"id": 1, "error": no}), "{method}");
+        assert_eq!(said["id"], 1, "{method}");
+        assert_eq!(said["error"]["code"], "not_found", "{method}: {said}");
     }
 }
 

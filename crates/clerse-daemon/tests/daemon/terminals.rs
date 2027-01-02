@@ -322,7 +322,9 @@ async fn a_terminal_of_another_version_can_be_named_and_closed() {
     let keys = sent(&there.shell.0, b"word");
     let typed = window.client.try_ask("terminal.write", keys).await;
     assert_eq!(code(typed), "internal");
-    assert_eq!(code(window.try_open(None).await), "internal");
+    let (code, why) = window.try_open(None).await.unwrap_err();
+    assert_eq!(code, "internal");
+    assert!(why.contains("once they are closed"), "{why}");
     assert_eq!(window.try_close(there.id, false).await, Ok(Value::Null));
     assert_eq!(window.list().await, []);
     assert_eq!(stage.keeper.names(), [""; 0]);
