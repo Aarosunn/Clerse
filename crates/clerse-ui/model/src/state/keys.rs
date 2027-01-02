@@ -4,7 +4,6 @@ use crate::hub::model::Section;
 use clerse_protocol::{Agent, AgentStatus, RulesGo};
 use lost::Of;
 use std::borrow::Cow;
-use std::path::Path;
 
 fn own_words_in(answers: &Map<String, Value>, req: &PermissionRequest) -> Vec<String> {
     let own = |q: Question| own_words_to(&q, answers.get(&q.question)?);
@@ -206,15 +205,20 @@ impl Model {
             Some(a) => self.perform(a),
             None => vec![],
         };
-        menu_live::look_for_folder(&mut self.menu, Path::is_dir);
+        self.look_for_account_folder();
         self.save_prefs();
         self.close_alone_sheet();
         calls
     }
 
+    fn look_for_account_folder(&mut self) {
+        let is_elsewhere = !self.is_of_this_machine();
+        menu_live::look_for_folder(&mut self.menu, |folder| is_elsewhere || folder.is_dir());
+    }
+
     pub fn menu_paste(&mut self, text: &str) -> bool {
         let taken = menu_live::paste_text(&mut self.menu, text);
-        menu_live::look_for_folder(&mut self.menu, Path::is_dir);
+        self.look_for_account_folder();
         taken
     }
 

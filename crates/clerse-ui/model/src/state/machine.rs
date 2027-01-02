@@ -59,7 +59,7 @@ impl Model {
         &self.of.key
     }
 
-    pub(super) fn is_of_this_machine(&self) -> bool {
+    pub fn is_of_this_machine(&self) -> bool {
         self.of.key == MachineKey::Here
     }
 
@@ -79,6 +79,10 @@ impl Model {
                 path: path.to_string_lossy().into_owned(),
             }),
         }
+    }
+
+    pub fn file_is_elsewhere(&self) -> String {
+        format!("This file is on {}.", self.of.name)
     }
 
     pub fn folders_are_elsewhere(&self) -> Option<String> {
