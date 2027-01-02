@@ -616,9 +616,8 @@ impl Workbench {
     fn select_landed(&mut self, key: WinKey, cx: &mut Context<Self>) {
         if let Some(l) = self.live_mut()
             && l.selected_section() != Some(key.0)
-            && let Some(n) = l.model.chat_newest(key.0)
         {
-            l.model.select(Some(n));
+            l.model.select_newest_shown(key.0);
         }
         self.light_views(key);
         cx.notify();

@@ -363,7 +363,7 @@ impl Workbench {
         let hidden_sel = (l.model.selected)
             .filter(|s| d.hidden.contains(s))
             .and_then(|s| l.win_of_node.get(&s).copied());
-        l.hidden = d.hidden;
+        l.model.hidden = d.hidden;
         let mut asks: Vec<clerse_protocol::Call> = (scene.windows.iter())
             .filter(|w| w.mode.is_some())
             .filter_map(|w| l.daemon_window.get(&w.id))
