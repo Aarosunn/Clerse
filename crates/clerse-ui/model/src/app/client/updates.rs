@@ -15,3 +15,6 @@ impl Told {
         }
     }
 }
+
+#[cfg(test)]
+mod tests;
