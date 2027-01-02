@@ -1,5 +1,5 @@
 use super::messages::{NewMessage, add_message_on, pass_over_on};
-use super::{DbResult, Store, is_hidden_db, now_ms, to_json};
+use super::{DbResult, Store, done_on, is_hidden_db, now_ms, to_json};
 use clerse_protocol::{MessageId, NodeId, Schedule, ScheduleId, Weekday, When};
 use jiff::civil::{self, Weekday as Day};
 use jiff::{Timestamp, tz::TimeZone};
@@ -96,8 +96,9 @@ impl Store {
     }
 
     pub(crate) fn add_schedule(&self, new: &NewSchedule) -> DbResult<Schedule> {
-        let db = self.db();
-        db.execute(
+        let mut db = self.db();
+        let tx = db.transaction()?;
+        tx.execute(
             "INSERT INTO schedules (window_head, text, when_json, zone, next_at, created_at)
              VALUES (?1, ?2, ?3, ?4, ?5, ?6)",
             params![
@@ -109,7 +110,10 @@ impl Store {
                 now_ms()
             ],
         )?;
-        let added = one_on(&db, db.last_insert_rowid())?;
+        let id = tx.last_insert_rowid();
+        let added = one_on(&tx, id)?;
+        done_on(&tx, &["schedule.add"], &[id])?;
+        tx.commit()?;
         self.to_disk.notify_one();
         added.ok_or(rusqlite::Error::QueryReturnedNoRows)
     }
@@ -128,13 +132,19 @@ impl Store {
             params![id, new.text, to_json(new.when), new.zone, new.next_at],
         )?;
         let changed = one_on(&tx, id)?;
+        if changed.is_some() {
+            done_on(&tx, &["schedule.change"], &[])?;
+        }
         tx.commit()?;
         self.to_disk.notify_one();
         Ok(changed)
     }
 
     pub(crate) fn delete_schedule(&self, id: ScheduleId) -> DbResult<bool> {
-        delete_on(&self.db(), id)
+        self.in_one(|db| {
+            done_on(db, &["schedule.delete"], &[])?;
+            delete_on(db, id)
+        })
     }
 
     pub(crate) fn send_schedule_now(&self, id: ScheduleId) -> DbResult<Option<MessageId>> {
@@ -149,6 +159,7 @@ impl Store {
             _ => schedule.next_at,
         };
         goes_on_at(&tx, id, next_at, None)?;
+        done_on(&tx, &["schedule.send"], &[message])?;
         tx.commit()?;
         self.to_disk.notify_one();
         Ok(Some(message))

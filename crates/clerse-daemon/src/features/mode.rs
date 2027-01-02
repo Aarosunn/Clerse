@@ -239,13 +239,11 @@ fn put(
     let prev = get_for_head(&app.store, head)?;
     let prev = (prev, bypass_cli(&app.store, head, prev));
     let idle = idle_in(app, head)?;
-    if let Some(cli) = cli {
-        (app.store.set_setting(&scope(head), CLI_KEY, &json!(cli))).map_err(internal)?;
-    }
-    let val = serde_json::to_value(mode).map_err(internal)?;
-    app.store
-        .set_setting(&scope(head), SETTING_KEY, &val)
-        .map_err(internal)?;
+    let (its_cli, mode_now) = (cli.map(|cli| json!(cli)), json!(mode));
+    let all = (its_cli.iter().map(|cli| (CLI_KEY, cli))).chain([(SETTING_KEY, &mode_now)]);
+    (app.store
+        .set_settings(&scope(head), &all.collect::<Vec<_>>()))
+    .map_err(internal)?;
 
     expire_others(app, &idle, mode);
     if prev != (mode, cli) {

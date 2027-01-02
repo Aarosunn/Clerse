@@ -1,5 +1,5 @@
 use super::wipe::WIPED_WITH_WINDOW;
-use super::{DbResult, Store, now_ms};
+use super::{DbResult, Store, done_on, now_ms};
 use clerse_protocol::{CanvasChat, CanvasChats, NodeId, ProjectId};
 use rusqlite::{Connection, OptionalExtension, params};
 
@@ -103,13 +103,15 @@ impl Store {
     }
 
     pub(crate) fn pin_on_canvas(&self, chat: NodeId, pinned: bool) -> DbResult<()> {
-        self.db().execute(
-            "INSERT INTO canvas_chats (chat_id, project_id, pinned)
-             SELECT id, project_id, ?2 FROM nodes WHERE id = ?1
-             ON CONFLICT (chat_id) DO UPDATE SET pinned = ?2",
-            params![chat, pinned],
-        )?;
-        Ok(())
+        self.in_one(|db| {
+            db.execute(
+                "INSERT INTO canvas_chats (chat_id, project_id, pinned)
+                 SELECT id, project_id, ?2 FROM nodes WHERE id = ?1
+                 ON CONFLICT (chat_id) DO UPDATE SET pinned = ?2",
+                params![chat, pinned],
+            )?;
+            done_on(db, &["canvas.pin"], &[])
+        })
     }
 }
 

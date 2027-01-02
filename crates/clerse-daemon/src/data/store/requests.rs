@@ -1,16 +1,19 @@
-use super::{DbResult, Store};
+use super::{DbResult, Store, enum_from_row, enum_str, now_ms, settings::set_setting_on, to_json};
 use clerse_protocol::{ErrorCode, Place};
+use rusqlite::{Connection, OptionalExtension, params};
+use serde::{Deserialize, Serialize};
+use serde_json::json;
 use std::io;
+use std::sync::Arc;
 
-#[cfg(test)]
-use super::now_ms;
-#[cfg(test)]
-use rusqlite::params;
-
-#[cfg(test)]
 const KEPT_MS: i64 = 30 * 24 * 60 * 60 * 1000;
-#[cfg(test)]
 const KEPT_AT_MOST: i64 = 100_000;
+const FLOOR: &str = "requests_floor";
+const SECRET: &str = "requests_secret";
+
+pub(crate) fn is_of_the_requests(key: &str) -> bool {
+    key == FLOOR || key == SECRET
+}
 
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub(crate) struct Asked {
@@ -36,21 +39,181 @@ pub(crate) enum Known {
     TooLongAgo,
 }
 
+#[derive(Serialize, Deserialize, Clone, Copy, PartialEq, Eq)]
+#[serde(rename_all = "snake_case")]
+enum State {
+    Begun,
+    Done,
+    Refused,
+    Dropped,
+}
+
+tokio::task_local! {
+    static AT_WORK: Arc<Noted>;
+}
+
+pub(crate) fn while_at<T>(noted: &Arc<Noted>, work: impl FnOnce() -> T) -> T {
+    AT_WORK.sync_scope(noted.clone(), work)
+}
+
+pub(crate) fn still_at<F: Future>(work: F) -> impl Future<Output = F::Output> {
+    let noted = AT_WORK.try_with(Arc::clone).ok();
+    async move {
+        match noted {
+            Some(noted) => AT_WORK.scope(noted, work).await,
+            None => work.await,
+        }
+    }
+}
+
+pub(super) fn done_on(db: &Connection, methods: &[&str], made: &[i64]) -> DbResult<()> {
+    let noted = AT_WORK.try_with(Arc::clone).ok();
+    match noted.filter(|n| methods.contains(&n.asked.method.as_str())) {
+        Some(noted) => note_on(db, &noted, State::Done, None, made),
+        None => Ok(()),
+    }
+}
+
+fn note_on(
+    db: &Connection,
+    noted: &Noted,
+    state: State,
+    code: Option<ErrorCode>,
+    made: &[i64],
+) -> DbResult<()> {
+    let Noted { asked, n } = noted;
+    let now = now_ms();
+    db.execute(
+        "INSERT INTO requests (id, method, what, state, code, made, n, at)
+         VALUES (?1, ?2, ?3, ?4, ?5, ?6, ?7, ?8)
+         ON CONFLICT (id) DO UPDATE
+         SET state = excluded.state, code = excluded.code, made = excluded.made
+         WHERE state = 'begun'",
+        params![
+            asked.id as i64,
+            asked.method,
+            asked.what,
+            enum_str(&state),
+            code.as_ref().map(enum_str),
+            (!made.is_empty()).then(|| to_json(&made)),
+            *n as i64,
+            now
+        ],
+    )?;
+    forget_old_on(db, now)
+}
+
+fn forget_old_on(db: &Connection, now: i64) -> DbResult<()> {
+    let too_old = "SELECT max(n) FROM requests WHERE at < ?1";
+    let too_old: Option<i64> = db.query_row(too_old, [now - KEPT_MS], |r| r.get(0))?;
+    let too_many = "SELECT n FROM requests ORDER BY n DESC LIMIT 1 OFFSET ?1";
+    let too_many = db.query_row(too_many, [KEPT_AT_MOST], |r| r.get(0));
+    let Some(up_to) = too_old.max(too_many.optional()?) else {
+        return Ok(());
+    };
+    db.execute("DELETE FROM requests WHERE n <= ?1", [up_to])?;
+    let floor = floor_on(db)?.max(up_to);
+    set_setting_on(db, "global", FLOOR, &json!(floor))
+}
+
+fn floor_on(db: &Connection) -> DbResult<i64> {
+    let floor = "SELECT value_json FROM settings WHERE scope = 'global' AND key = ?1";
+    let floor: Option<String> = db.query_row(floor, [FLOOR], |r| r.get(0)).optional()?;
+    Ok(floor.and_then(|n| n.parse().ok()).unwrap_or(0))
+}
+
 impl Store {
-    pub(crate) fn known_request(&self, _: &Asked, _: &Place) -> DbResult<Known> {
-        Ok(Known::New)
+    pub(super) fn in_one<T>(&self, change: impl FnOnce(&Connection) -> DbResult<T>) -> DbResult<T> {
+        let mut db = self.db();
+        let tx = db.transaction()?;
+        let changed = change(&tx)?;
+        tx.commit()?;
+        Ok(changed)
     }
 
-    pub(crate) fn note_begun(&self, _: &Noted) -> io::Result<()> {
-        Ok(())
+    pub(crate) fn requests_secret(&self) -> DbResult<String> {
+        let secret = "SELECT value_json FROM settings WHERE scope = 'global' AND key = ?1";
+        let new = "INSERT INTO settings (scope, key, value_json)
+                   VALUES ('global', ?1, json_quote(lower(hex(randomblob(32)))))
+                   RETURNING value_json";
+        let db = self.db();
+        match db.query_row(secret, [SECRET], |r| r.get(0)).optional()? {
+            Some(secret) => Ok(secret),
+            None => db.query_row(new, [SECRET], |r| r.get(0)),
+        }
     }
 
-    pub(crate) fn note_done(&self, _: &Noted, _: &[i64]) -> DbResult<()> {
-        Ok(())
+    pub(crate) fn known_request(&self, asked: &Asked, since: &Place) -> DbResult<Known> {
+        let db = self.db();
+        let row = db
+            .query_row(
+                "SELECT method, what, state, code, made FROM requests WHERE id = ?1",
+                [asked.id as i64],
+                |r| {
+                    let is_it = asked.method == r.get::<_, String>(0)?
+                        && asked.what == r.get::<_, [u8; 32]>(1)?;
+                    if !is_it {
+                        return Ok(Known::AnotherRequest);
+                    }
+                    Ok(match enum_from_row(r, 2)? {
+                        State::Begun => Known::Begun,
+                        State::Dropped => Known::Dropped,
+                        State::Refused => Known::Refused(enum_from_row(r, 3)?),
+                        State::Done => {
+                            let made: Option<String> = r.get(4)?;
+                            let made = made.and_then(|ids| serde_json::from_str(&ids).ok());
+                            Known::Done(made.unwrap_or_default())
+                        }
+                    })
+                },
+            )
+            .optional()?;
+        if let Some(known) = row {
+            return Ok(known);
+        }
+        let run = String::from(since.run.0.clone());
+        let is_known = "SELECT EXISTS (SELECT 1 FROM event_runs WHERE run = ?1)";
+        let is_known: bool = db.query_row(is_known, [run], |r| r.get(0))?;
+        let floor = floor_on(&db)?;
+        let is_kept = i64::try_from(since.n).is_ok_and(|n| n > floor);
+        Ok(match is_known && is_kept {
+            true => Known::New,
+            false => Known::TooLongAgo,
+        })
     }
 
-    pub(crate) fn note_refused(&self, _: &Noted, _: ErrorCode) -> DbResult<()> {
-        Ok(())
+    pub(crate) fn note_begun(&self, noted: &Noted) -> io::Result<()> {
+        self.note(noted, State::Begun, None, &[])
+            .map_err(io::Error::other)?;
+        let synced = std::fs::File::open(self.log_file()).and_then(|log| log.sync_data());
+        if synced.is_err() {
+            let unsaid = "DELETE FROM requests WHERE id = ?1 AND state = 'begun'";
+            let unsaid = self.db().execute(unsaid, [noted.asked.id as i64]);
+            unsaid.map_err(io::Error::other)?;
+        }
+        synced
+    }
+
+    pub(crate) fn note_done(&self, noted: &Noted, made: &[i64]) -> DbResult<()> {
+        self.note(noted, State::Done, None, made)
+    }
+
+    pub(crate) fn note_refused(&self, noted: &Noted, code: ErrorCode) -> DbResult<()> {
+        self.note(noted, State::Refused, Some(code), &[])
+    }
+
+    pub(crate) fn note_dropped(&self, noted: &Noted) -> DbResult<()> {
+        self.note(noted, State::Dropped, None, &[])
+    }
+
+    fn note(
+        &self,
+        noted: &Noted,
+        state: State,
+        code: Option<ErrorCode>,
+        made: &[i64],
+    ) -> DbResult<()> {
+        self.in_one(|db| note_on(db, noted, state, code, made))
     }
 }
 
