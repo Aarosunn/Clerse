@@ -70,22 +70,22 @@ pub struct ReadUpTo {
 pub struct Resumed {
     pub at: Place,
     #[serde(default, skip_serializing_if = "Option::is_none")]
-    pub common: Option<Since>,
+    pub common: Option<CatchUp>,
     #[serde(default, skip_serializing_if = "Vec::is_empty")]
-    pub projects: Vec<ProjectSince>,
+    pub projects: Vec<ProjectCatchUp>,
     pub missed: u32,
     pub permissions: Vec<PermissionRequest>,
 }
 
 #[derive(Serialize, Deserialize, Debug, Clone, Copy, PartialEq, Eq)]
-pub struct ProjectSince {
+pub struct ProjectCatchUp {
     pub project_id: ProjectId,
-    pub is: Since,
+    pub is: CatchUp,
 }
 
 #[derive(Serialize, Deserialize, Debug, Clone, Copy, PartialEq, Eq)]
 #[serde(rename_all = "snake_case")]
-pub enum Since {
+pub enum CatchUp {
     Missed,
     Old,
     Other,

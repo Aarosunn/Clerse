@@ -545,8 +545,8 @@ fn an_older_client_skips_what_is_new_and_a_newer_word_is_unknown() {
 
     let words: Vec<Can> = serde_json::from_value(json!(["teleport", "files"])).unwrap();
     assert_eq!(words, [Can::Unknown, Can::Files]);
-    let since: crate::Since = serde_json::from_value(json!("later")).unwrap();
-    assert_eq!(since, crate::Since::Unknown);
+    let common: crate::CatchUp = serde_json::from_value(json!("later")).unwrap();
+    assert_eq!(common, crate::CatchUp::Unknown);
 }
 
 #[test]
