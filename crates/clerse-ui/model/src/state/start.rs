@@ -31,7 +31,7 @@ impl Model {
 
     pub fn select_window(&mut self, head: NodeId) -> bool {
         let shown: Vec<NodeId> = self.shown().iter().map(|&i| self.nodes[i].id).collect();
-        let tip = self.own_line(head).map(|l| l.tip);
+        let tip = self.line_of(head).map(|l| l.tip);
         let to = (tip.into_iter().chain([head])).find(|id| shown.contains(id));
         self.select(to);
         to.is_some()
