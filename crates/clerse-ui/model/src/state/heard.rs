@@ -224,7 +224,9 @@ impl Model {
             | Event::ProjectActivity { .. }
             | Event::ChatCommandsUpdated { .. }
             | Event::SavedPromptsUpdated { .. }
-            | Event::CanvasChatsUpdated { .. } => Some(vec![]),
+            | Event::CanvasChatsUpdated { .. }
+            | Event::TerminalUpdated { .. }
+            | Event::TerminalClosed { .. } => Some(vec![]),
             Event::SchedulesUpdated { schedules } => {
                 let all = self.schedules.list.iter().chain(schedules);
                 Some(all.map(|s| s.node_id).collect())

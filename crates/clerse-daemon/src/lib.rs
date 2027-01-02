@@ -212,7 +212,7 @@ impl App {
             msg.from_agent = node.content.agent_id;
         }
         let event = &msg.event;
-        // Text deltas (ADR 0021) and the link of remote control (ADR 0051) are not logged.
+        // Not logged: text deltas (ADR 0021), terminals (0050), the link of remote control (0051).
         if !matches!(
             event,
             Event::AssistantDelta { .. }
@@ -221,6 +221,8 @@ impl App {
                 | Event::ToolOutput { .. }
                 | Event::AsideDelta { .. }
                 | Event::ChatRemoteControlUpdated { .. }
+                | Event::TerminalUpdated { .. }
+                | Event::TerminalClosed { .. }
         ) {
             self.log_event(event);
             self.worked.notify_one();

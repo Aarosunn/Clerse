@@ -1972,7 +1972,9 @@ impl Model {
                 }
                 self.settle_lost_answers();
             }
-            Event::ToolOutput { .. } => {}
+            Event::ToolOutput { .. }
+            | Event::TerminalUpdated { .. }
+            | Event::TerminalClosed { .. } => {}
             Event::ControlRequest(req) => {
                 self.push_permission(req);
             }
