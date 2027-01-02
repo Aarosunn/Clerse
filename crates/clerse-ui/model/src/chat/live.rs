@@ -315,6 +315,7 @@ impl Live {
     pub fn ask(&mut self, calls: Vec<Call>) -> Vec<u64> {
         let mut written = vec![];
         let calls = self.model.hold_for_docked_files(calls);
+        calls.iter().for_each(|call| self.is_answered_anew(call));
         let outbox = cfg!(any(test, feature = "test-support"))
             && self.conn.is_none()
             && self.model.connected;

@@ -780,6 +780,7 @@ pub(super) fn deny_why(st: &mut MenuState, live: &Live) -> Option<Action> {
 
 fn leave(st: &mut MenuState, live: &Live, held: Held, said: String, row: Option<usize>) {
     st.say(format!("{said} · u undoes"));
+    st.answered_anew.push(held.request.request_id.clone());
     st.held.push(held);
     st.unheld = None;
     st.row = row.unwrap_or(st.row);

@@ -616,6 +616,7 @@ impl Workbench {
         if self.live_ref().is_none() {
             return;
         }
+        self.takes_back_answers();
         let mut goes = None;
         for msg in said {
             goes = self.hear_one(msg).or(goes);
@@ -628,7 +629,15 @@ impl Workbench {
     }
 
     pub(crate) fn on_late(&mut self, window: &mut Window, cx: &mut Context<Self>) {
+        self.takes_back_answers();
         self.with_live(window, cx, |l| l.model.on_late());
+    }
+
+    fn takes_back_answers(&mut self) {
+        let typing_on = self.perm_reply.as_ref().map(|r| r.request_id.clone());
+        if let Some(l) = self.live_mut() {
+            l.takes_back_answers(typing_on.as_deref());
+        }
     }
 
     pub fn view(&self) -> View {

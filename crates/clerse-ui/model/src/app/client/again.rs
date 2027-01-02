@@ -293,7 +293,11 @@ impl Live {
                 AfterALoss::IfStillAsked if is_ours => {
                     let asked = self.model.asked_in(&open.call).cloned();
                     self.is_lost(&open);
-                    self.unsettled.answers.extend(asked.map(|a| (open, a)));
+                    if let Some(asked) = asked {
+                        let answers = &mut self.unsettled.answers;
+                        answers.retain(|(_, older)| older.request_id != asked.request_id);
+                        answers.push((open, asked));
+                    }
                 }
                 _ => self.is_lost(&open),
             }
@@ -302,6 +306,22 @@ impl Live {
         let held: Vec<_> = held.map(|open| (open.id, &open.call)).collect();
         self.model.closes(why);
         self.model.in_flight_ends(&held);
+    }
+
+    pub(crate) fn is_answered_anew(&mut self, call: &Call) {
+        if let Call::PermissionRespond { request_id, .. } = call {
+            let answers = &mut self.unsettled.answers;
+            answers.retain(|(_, asked)| asked.request_id != *request_id);
+            let in_the_hub = &mut self.model.menu.answered_anew;
+            in_the_hub.retain(|id| id != request_id);
+        }
+    }
+
+    pub fn takes_back_answers(&mut self, typing_on: Option<&str>) {
+        let menu = &self.model.menu;
+        let is_typed = |id: &str| typing_on == Some(id) || menu.answers(id);
+        let answers = &mut self.unsettled.answers;
+        answers.retain(|(_, asked)| !is_typed(&asked.request_id));
     }
 
     pub(crate) fn was_sent(&mut self, id: u64, call: &Call) {
@@ -367,10 +387,9 @@ impl Live {
         };
         let answers = std::mem::take(&mut self.unsettled.answers).into_iter();
         let still = answers.filter(|(_, asked)| {
-            let newer = self
-                .conn
-                .as_ref()
-                .is_some_and(|c| c.answers(&asked.request_id));
+            let id = &asked.request_id;
+            let newer = self.model.menu.answered_anew.contains(id)
+                || (self.conn.as_ref()).is_some_and(|conn| conn.answers(id));
             !newer && waiting.iter().any(|now| same_request(now, asked))
         });
         let still: Vec<Open> = still.map(|(open, _)| open).collect();
@@ -382,6 +401,9 @@ impl Live {
 
     pub(crate) fn stops_again(&mut self) {
         for (call, reply) in std::mem::take(&mut self.unsettled.stops_lost) {
+            if self.unsettled.stops.values().any(|again| *again == reply) {
+                continue;
+            }
             match self.model.reply_runs(reply) {
                 Some(true) => _ = self.ask(vec![call]),
                 Some(false) => self.model.click_did_not_arrive(&call),

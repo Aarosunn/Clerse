@@ -199,6 +199,7 @@ pub struct MenuState {
     pub armed: Option<char>,
     pub ws_next: Option<ProjectId>,
     pub held: Vec<Held>,
+    pub answered_anew: Vec<String>,
     pub unheld: Option<Held>,
     pub toast: Option<Toast>,
     pub deleting: Option<Deleting>,
