@@ -11,7 +11,7 @@ use clerse_theme::components::EditMode;
 use gpui::Keystroke;
 use serde_json::Value;
 
-use crate::app::client::{Conn, Incoming};
+use crate::app::client::{Conn, Incoming, updates};
 use crate::app::stats::FrameStats;
 use crate::canvas::scene::{Rect, WinId};
 use crate::canvas::section::{self, Drawn};
@@ -302,8 +302,8 @@ impl Live {
     }
 
     pub fn connected(&mut self, conn: Conn) {
+        let calls = self.model.connects(conn.told.clone());
         self.conn = Some(conn);
-        let calls = self.model.on_connected();
         self.send_all(calls);
     }
 
@@ -318,6 +318,7 @@ impl Live {
     pub fn ask(&mut self, calls: Vec<Call>) -> Vec<u64> {
         let mut written = vec![];
         let calls = self.model.hold_for_docked_files(calls);
+        let calls = self.model.updates.holds_back(calls);
         let outbox = cfg!(any(test, feature = "test-support"))
             && self.conn.is_none()
             && self.model.connected;
@@ -333,13 +334,17 @@ impl Live {
                 continue;
             }
             let res = match self.conn.as_mut() {
-                Some(conn) => conn.send(call.clone()),
+                Some(conn) => {
+                    let line = self.model.with_seen(&call);
+                    conn.send_as(call.clone(), line)
+                }
                 None => Err(ErrorKind::NotConnected.into()),
             };
             match res {
                 Ok(req) => {
                     written.push(req);
                     self.model.on_sent(req, token);
+                    self.model.updates.sent(req, &call);
                     #[cfg(any(test, feature = "test-support"))]
                     self.outbox.push(call);
                 }
@@ -364,8 +369,16 @@ impl Live {
 
     pub fn on_incoming_at(&mut self, msg: Incoming, now_ms: i64) {
         let mut touched = None;
+        let told = match &msg {
+            Incoming::Msg(m) => match &**m {
+                ServerMsg::Event(event) => Some(event.n),
+                ServerMsg::Response(_) => None,
+            },
+            _ => None,
+        };
         match msg {
             Incoming::Msg(m) => match *m {
+                ServerMsg::Event(msg) if !self.model.takes(&msg) => touched = Some(vec![]),
                 ServerMsg::Event(msg) => {
                     touched = self.model.touches(&msg);
                     self.model.hear(&msg, now_ms);
@@ -425,7 +438,9 @@ impl Live {
                         Outcome::Error(e) => Err(e),
                     };
                     let read = result.is_ok();
+                    let reads = (result.as_ref()).is_ok_and(|v| updates::reads(&call, v));
                     let next = self.model.on_answer(r.id, &call, result);
+                    self.model.list_answered(r.id, &call, reads);
                     self.model.hear_running(now_ms);
                     if read && next.is_empty() {
                         touched = answer_touches(&call);
@@ -438,6 +453,7 @@ impl Live {
                     return;
                 };
                 let next = self.model.on_nodes(id, &call, nodes);
+                self.model.list_answered(id, &call, true);
                 self.model.hear_running(now_ms);
                 self.ask(next);
             }
@@ -454,6 +470,16 @@ impl Live {
                 self.looks = Default::default();
                 self.model.on_closed(&why);
             }
+        }
+        if let Some(n) = told {
+            self.model.updates.taken(n);
+        }
+        if let Some(next) = self.model.all_in() {
+            self.ask(next);
+            touched = None;
+        }
+        while let Some(call) = self.model.updates.next_large() {
+            self.ask(vec![call]);
         }
         self.sync_guard();
         self.model.drop_outdated_refusals();

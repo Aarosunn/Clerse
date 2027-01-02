@@ -481,6 +481,7 @@ pub struct Model {
     menu_list_pending: bool,
     refused: Vec<Call>,
     pub(super) subscribed: Option<ProjectId>,
+    pub updates: crate::app::client::updates::Updates,
     pub views_made: Vec<clerse_protocol::ViewId>,
     pub first_texts: Vec<(NodeId, String)>,
     pub reply_notes: Vec<(NodeId, String)>,
@@ -681,6 +682,7 @@ impl Model {
             menu_list_pending: false,
             refused: vec![],
             subscribed: None,
+            updates: Default::default(),
             views_made: vec![],
             first_texts: vec![],
             reply_notes: Vec::new(),
@@ -1077,6 +1079,7 @@ mod answer;
 pub mod away;
 pub use about::DESCRIPTION_MAX;
 pub(crate) mod canvas;
+mod caught_up;
 mod chat_read;
 mod chats;
 pub use chats::ADD_VIEWS_WINDOW;

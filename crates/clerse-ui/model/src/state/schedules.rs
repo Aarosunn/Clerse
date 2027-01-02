@@ -544,6 +544,10 @@ impl Model {
         });
     }
 
+    pub(super) fn schedules_stand(&mut self) -> Vec<Call> {
+        self.all_schedules(self.schedules.list.clone())
+    }
+
     fn all_schedules(&mut self, list: Vec<Schedule>) -> Vec<Call> {
         self.schedules_are(list);
         let calls = self.removals_after_a_break();

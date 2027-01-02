@@ -124,6 +124,12 @@ impl Model {
         }
     }
 
+    pub(super) fn inbox_not_read(&mut self, head: NodeId) {
+        self.inboxes.asked.remove(&head);
+        let senders = &mut self.inboxes.senders;
+        senders.retain(|id, home| *id != head || *home != Home::Asked);
+    }
+
     pub fn inbox_request(&mut self, head: NodeId) -> Option<Call> {
         let known = self.inbox(head).is_some_and(|i| i.receives.is_some());
         let asks = !known && self.listens() && self.inboxes.asked.insert(head);

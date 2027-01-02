@@ -38,6 +38,10 @@ impl Canvas {
         self.sent_in.retain(|_, chat| *chat != from);
     }
 
+    pub(super) fn chats(&self) -> Option<&CanvasChats> {
+        self.chats.as_ref()
+    }
+
     fn now(&self) -> Option<&CanvasChats> {
         self.chats.as_ref().filter(|_| !self.stale)
     }
@@ -178,6 +182,12 @@ impl Model {
         match &self.canvas.left {
             left if self.says_wiped() && !left.is_empty() => format!("{}\n{left}", self.status),
             _ => self.status.clone(),
+        }
+    }
+
+    pub(super) fn canvas_stands(&mut self) {
+        if let Some(canvas) = self.canvas.chats.clone() {
+            self.canvas_read(canvas);
         }
     }
 

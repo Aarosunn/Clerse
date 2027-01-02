@@ -381,6 +381,15 @@ impl Model {
         }
     }
 
+    pub(super) fn show_theirs(&mut self, which: impl Fn(&Of) -> bool) {
+        let all: Vec<_> = (self.again.iter().filter(|a| which(&a.of)))
+            .map(|a| (a.of.clone(), a.theirs.clone()))
+            .collect();
+        for (of, theirs) in all {
+            self.put(&of, &theirs);
+        }
+    }
+
     pub(super) fn forget_names(&mut self, gone: &erase::Parts) {
         (self.again).retain(|a| !matches!(&a.of, Of::Chat(id, _) if gone.has(*id)));
     }

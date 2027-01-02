@@ -61,6 +61,12 @@ impl AgentChats {
             chat.asked = false;
         }
     }
+
+    pub(super) fn ask_again(&mut self, id: AgentId) {
+        if let Some(chat) = self.0.get_mut(&id) {
+            chat.asked = false;
+        }
+    }
 }
 
 impl Model {

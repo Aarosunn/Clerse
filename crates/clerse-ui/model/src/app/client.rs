@@ -65,11 +65,16 @@ type Lists = Arc<Mutex<HashSet<u64>>>;
 
 impl Conn {
     pub fn send(&mut self, call: Call) -> std::io::Result<u64> {
+        let line = call.clone();
+        self.send_as(call, line)
+    }
+
+    pub fn send_as(&mut self, call: Call, line: Call) -> std::io::Result<u64> {
         self.next_id += 1;
         let id = self.next_id;
         let line = encode(&Request {
             id,
-            call: call.clone(),
+            call: line,
             once: None,
         });
         if matches!(call, Call::NodeList { .. })
