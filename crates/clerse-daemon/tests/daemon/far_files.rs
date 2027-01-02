@@ -734,6 +734,14 @@ async fn a_permission_is_answered_within_a_second_while_a_large_upload_runs() {
         assert!(matches!(piece.outcome, Outcome::Result(_)), "{piece:?}");
         pieces += 1;
     }
+    let begin = json!({"upload": id(1), "bytes": bytes});
+    let mut have = c.ask("upload.begin", begin).await["have"].as_u64().unwrap() as usize;
+    assert!(have >= PIECE, "{have}");
+    while have < bytes {
+        let piece = json!({"upload": id(1), "from": have, "data": data});
+        have = c.ask("upload.piece", piece).await["have"].as_u64().unwrap() as usize;
+    }
+    assert_eq!(have, bytes);
 }
 
 #[tokio::test]
