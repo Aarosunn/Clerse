@@ -639,12 +639,82 @@ pub enum Call {
 impl Request {
     pub fn needs(&self) -> Vec<Can> {
         let mut needs = self.call.needs();
-        needs.extend(self.once.as_ref().map(|_| Can::Once));
+        if self.once.is_some() && !(self.call.only_reads() || self.call.may_happen_twice()) {
+            needs.push(Can::Once);
+        }
         needs
     }
 }
 
 impl Call {
+    fn only_reads(&self) -> bool {
+        matches!(
+            self,
+            Call::ProjectList { .. }
+                | Call::CollectionList { .. }
+                | Call::NodeList { .. }
+                | Call::ChatNodes { .. }
+                | Call::AsideList { .. }
+                | Call::CanvasGet { .. }
+                | Call::CanvasChats { .. }
+                | Call::RepoList { .. }
+                | Call::ViewList { .. }
+                | Call::AttachmentGet { .. }
+                | Call::ContextUsage { .. }
+                | Call::PlanGet { .. }
+                | Call::InboxList { .. }
+                | Call::InboxListSaved { .. }
+                | Call::MessageInbox { .. }
+                | Call::MessageWaiting { .. }
+                | Call::MessageSent { .. }
+                | Call::ScheduleList { .. }
+                | Call::AllowRuleList { .. }
+                | Call::FolderGet { .. }
+                | Call::FolderList { .. }
+                | Call::SettingsGet { .. }
+                | Call::AccountList { .. }
+                | Call::UsageLimits { .. }
+                | Call::UsageCost { .. }
+                | Call::AgentList { .. }
+                | Call::AgentNodes { .. }
+                | Call::AgentWaiting { .. }
+                | Call::ShellList { .. }
+                | Call::ShellRunning { .. }
+                | Call::ShellOutput { .. }
+                | Call::ToolOutput { .. }
+                | Call::ChatGetMode { .. }
+                | Call::ChatGetRemoteControl { .. }
+                | Call::ProjectFiles { .. }
+                | Call::CopyList { .. }
+                | Call::CopyDiff { .. }
+                | Call::SessionList { .. }
+                | Call::SessionLine { .. }
+                | Call::SessionElsewhere { .. }
+                | Call::WipeList { .. }
+                | Call::PictureRead { .. }
+                | Call::DirList { .. }
+                | Call::FileRead { .. }
+        )
+    }
+
+    fn may_happen_twice(&self) -> bool {
+        matches!(
+            self,
+            Call::DaemonVersion { .. }
+                | Call::DaemonStop { .. }
+                | Call::EventsSubscribe { .. }
+                | Call::EventsResume { .. }
+                | Call::UploadBegin { .. }
+                | Call::UploadPiece { .. }
+                | Call::UploadDrop { .. }
+                | Call::CanvasShow { .. }
+                | Call::AccountModels { .. }
+                | Call::ChatCommands { .. }
+                | Call::ContextRefresh { .. }
+                | Call::UsageRefresh { .. }
+        )
+    }
+
     pub fn needs(&self) -> Vec<Can> {
         let uploaded = |files: &[AttachmentInput]| files.iter().any(|f| f.upload.is_some());
         let left_out = |item: &ViewItem| item.data_bytes.is_some();
