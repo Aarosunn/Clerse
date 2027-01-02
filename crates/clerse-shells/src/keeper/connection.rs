@@ -58,7 +58,11 @@ fn id_of(line: &[u8]) -> u64 {
 
 fn answer(id: u64, answer: Result<Value, RpcError>) -> String {
     let outcome = answer.map_or_else(Outcome::Error, Outcome::Result);
-    encode(&Said::Response(Response { id, outcome }))
+    encode(&Said::Response(Response {
+        id,
+        outcome,
+        again: false,
+    }))
 }
 
 pub(super) async fn refuse(stream: UnixStream) {
