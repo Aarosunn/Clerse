@@ -159,3 +159,59 @@ fn an_empty_chat_shows_when_its_message_goes_or_why_not(cx: &mut TestAppContext)
     assert_eq!(boxed(&wb, cx), "");
     stands_under_the_box(&wb, cx, "Goes tomorrow at 9:00 AM");
 }
+
+const MOVED: &str = "api is not there any more. Put it back or remove it.";
+
+fn its_folder_is_moved(wb: &Entity<Workbench>, cx: Cx) {
+    let repos = json!([{"chat_id": 1, "repos": [{"path": "/w/api", "there": false}]}]);
+    answers(wb, cx, &Call::RepoList { project_id: 1 }, Ok(repos));
+    assert_eq!(said(wb, cx), MOVED);
+}
+
+#[gpui::test]
+fn a_moved_folder_hides_no_answer_of_the_clock_and_is_told_again_after_it(cx: &mut TestAppContext) {
+    for empty in [true, false] {
+        let (wb, cx) = match empty {
+            true => a_new_chat(cx),
+            false => a_chat(cx),
+        };
+        its_folder_is_moved(&wb, cx);
+        press(cx, "later-clock");
+        assert_eq!(said(&wb, cx), "Write the message first");
+        cx.executor()
+            .advance_clock(std::time::Duration::from_secs(6));
+        assert_eq!(said(&wb, cx), MOVED);
+
+        let when = When::Once {
+            at: utc("2027-01-05T14:00:00Z"),
+        };
+        let call = add(WORDS, when);
+        opens_later(&wb, cx, WORDS);
+        press(cx, "later-kind: Tomorrow");
+        press(cx, "later-go");
+        assert_eq!(asked(&wb, cx), std::slice::from_ref(&call));
+        let new = schedule(1, when, utc("2027-01-05T14:00:00Z"));
+        hears(&wb, cx, std::slice::from_ref(&new));
+        answers(&wb, cx, &call, Ok(json!(new)));
+        opened(cx);
+        assert_eq!(boxed(&wb, cx), "");
+        match empty {
+            true => stands_under_the_box(&wb, cx, "Goes tomorrow at 9:00 AM"),
+            false => assert_eq!(said(&wb, cx), "Goes tomorrow at 9:00 AM"),
+        }
+        cx.executor()
+            .advance_clock(std::time::Duration::from_secs(6));
+        assert_eq!(said(&wb, cx), MOVED);
+    }
+}
+
+#[gpui::test]
+fn the_clock_answers_right_after_a_refused_drop(cx: &mut TestAppContext) {
+    let (wb, cx) = a_new_chat(cx);
+    let folder = tempfile::tempdir().unwrap();
+    let paths = [folder.path().to_path_buf()];
+    wb.update_in(cx, |t, w, cx| t.attach_paths(&paths, false, w, cx));
+    assert!(said(&wb, cx).starts_with("Folders can't"));
+    press(cx, "later-clock");
+    stands_under_the_box(&wb, cx, "Write the message first");
+}
