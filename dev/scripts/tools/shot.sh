@@ -30,7 +30,7 @@ source "$root/dev/scripts/lib/sway.sh"
 cleanup() {
   local rc=$?
   sway_stop "$rc" || rc=$?
-  stop_daemon_at "$work/clerse.sock"
+  stop_daemon_of "$work/data" || rc=$((rc > 0 ? rc : 1))
   rm -rf "$work"
   exit "$rc"
 }

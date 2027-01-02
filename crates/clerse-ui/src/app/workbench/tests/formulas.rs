@@ -15,7 +15,11 @@ impl gpui::Render for Page {
     }
 }
 
-fn page<'a>(cx: &'a mut TestAppContext, text: &str, w: f32) -> &'a mut VisualTestContext {
+pub(super) fn page<'a>(
+    cx: &'a mut TestAppContext,
+    text: &str,
+    w: f32,
+) -> &'a mut VisualTestContext {
     let blocks = crate::markdown::parse(text, false);
     let (_, cx) = cx.add_window_view(|_, _| Page { blocks, w });
     cx.run_until_parked();
@@ -122,7 +126,7 @@ fn a_formula_grows_with_the_zoom_and_is_drawn_for_it(cx: &mut TestAppContext) {
     assert_ne!(tile(&one), tile(&other), "a picture for each size");
 }
 
-fn with_reply<'a>(
+pub(super) fn with_reply<'a>(
     cx: &'a mut TestAppContext,
     text: &str,
 ) -> (Entity<Workbench>, &'a mut VisualTestContext) {

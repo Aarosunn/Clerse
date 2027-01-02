@@ -20,7 +20,7 @@ fn top() -> PathBuf {
     Path::new(env!("CARGO_MANIFEST_DIR")).join("../..")
 }
 
-#[derive(Debug, PartialEq)]
+#[derive(Clone, Debug, PartialEq)]
 struct Dependency {
     name: String,
     dev: bool,
@@ -74,6 +74,7 @@ fn architecture_the_daemon_and_the_ui_do_not_depend_on_each_other() {
     for (dir, banned) in [
         ("crates/clerse-daemon", &UI[..]),
         ("crates/clerse-protocol", &[UI.as_slice(), &DAEMON].concat()),
+        ("crates/clerse-sprig", &[UI.as_slice(), &DAEMON].concat()),
         ("dev/clerse-tape", &DAEMON),
         ("crates/clerse-genui", &DAEMON),
         ("crates/clerse-ui", &DAEMON),
@@ -164,12 +165,151 @@ fn architecture_tests_of_the_daemon_reach_the_database_only_through_the_harness(
 
 #[test]
 fn architecture_the_workspace_renames_no_crate() {
+    let renamed = |text: &str| -> Vec<String> {
+        let names_a_package = |line: &&str| {
+            let line = line.replace([' ', '\t'], "");
+            ["package=\"", "package='"].iter().any(|p| line.contains(p))
+        };
+        (text.lines().filter(names_a_package).map(str::to_owned)).collect()
+    };
+    for line in [
+        "a = { package = \"b\", version = \"1\" }",
+        "a = { package='b' }",
+    ] {
+        assert_eq!(renamed(line), [line]);
+    }
     let text = std::fs::read_to_string(top().join("Cargo.toml")).unwrap();
-    let renamed: Vec<_> = text
-        .lines()
-        .filter(|l| l.replace(' ', "").contains("package=\""))
-        .collect();
-    assert!(renamed.is_empty(), "{renamed:?}");
+    assert_eq!(renamed(&text), [""; 0]);
+}
+
+const SPRIGS: &str = "crates/sprigs/";
+const MAY_NAME_A_SPRIG: [&str; 2] = ["crates/clerse-ui", "crates/clerse-daemon"];
+
+const ABOUT_SPRIGS: &str = "\
+The core never names a sprig (docs/spec/SPRIGS.md). Only the lists in main.rs of clerse-ui and \
+clerse-daemon do, and what the daemon lists needs no UI. Let the core offer a point, and the sprig use it.";
+
+#[derive(Clone)]
+struct Member {
+    dir: String,
+    name: String,
+    needs: Vec<Dependency>,
+    sources: Vec<(String, String)>,
+}
+
+fn sources(dir: &Path) -> Vec<(String, String)> {
+    let mut found = vec![];
+    for entry in std::fs::read_dir(dir).unwrap() {
+        let path = entry.unwrap().path();
+        if path.is_dir() {
+            if !path.join("Cargo.toml").exists() {
+                found.extend(sources(&path));
+            }
+        } else if path.extension().is_some_and(|e| e == "rs") {
+            let name = path.strip_prefix(top()).unwrap().display().to_string();
+            found.push((name, std::fs::read_to_string(&path).unwrap()));
+        }
+    }
+    found
+}
+
+fn member(dir: String) -> Member {
+    let text = std::fs::read_to_string(top().join(&dir).join("Cargo.toml")).unwrap();
+    let name = text.lines().find_map(|l| l.strip_prefix("name = \""));
+    Member {
+        name: name.unwrap().trim_end_matches('"').to_owned(),
+        needs: dependencies(&text),
+        sources: sources(&top().join(&dir)),
+        dir,
+    }
+}
+
+fn reached_from<'a>(name: &'a str, all: &'a [Member]) -> Vec<&'a str> {
+    let mut found = vec![name];
+    let mut at = 0;
+    while let Some(name) = found.get(at) {
+        let member = all.iter().find(|m| m.name == *name);
+        for need in member.iter().flat_map(|m| &m.needs).filter(|n| !n.dev) {
+            if !found.contains(&need.name.as_str()) {
+                found.push(&need.name);
+            }
+        }
+        at += 1;
+    }
+    found
+}
+
+fn sprigs_named_by_the_core(all: &[Member]) -> Vec<String> {
+    let (sprigs, core): (Vec<_>, Vec<_>) = all.iter().partition(|m| m.dir.starts_with(SPRIGS));
+    let mut bad = vec![];
+    for member in core {
+        let may = MAY_NAME_A_SPRIG.contains(&member.dir.as_str());
+        let list = format!("{}/src/main.rs", member.dir);
+        for sprig in &sprigs {
+            if !may && member.needs.iter().any(|n| n.name == sprig.name) {
+                bad.push(format!("{} depends on {}", member.dir, sprig.name));
+            }
+            let word = sprig.name.replace('-', "_");
+            let named = (member.sources.iter())
+                .filter(|(file, text)| text.contains(&word) && !(may && *file == list));
+            bad.extend(named.map(|(file, _)| format!("{file} names {}", sprig.name)));
+        }
+    }
+    let of_the_daemon = reached_from(DAEMON[0], all).into_iter();
+    let ui = of_the_daemon.filter(|name| UI.contains(name));
+    bad.extend(ui.map(|name| format!("the daemon reaches {name}")));
+    bad
+}
+
+#[test]
+fn architecture_the_core_names_no_sprig() {
+    let real: Vec<Member> = members().into_iter().map(member).collect();
+    assert!(real.iter().any(|m| m.dir == "crates/clerse-sprig"));
+    let bad = sprigs_named_by_the_core(&real);
+    assert!(bad.is_empty(), "{}\n\n{ABOUT_SPRIGS}", bad.join("\n"));
+
+    let need = |name: &str| Dependency {
+        name: name.to_owned(),
+        dev: false,
+    };
+    let sprig = |name: &str, needs: &[&str]| Member {
+        dir: format!("{SPRIGS}{name}"),
+        name: name.to_owned(),
+        needs: needs.iter().map(|n| need(n)).collect(),
+        sources: vec![],
+    };
+    let with = |dir: &str, needs: &[&str], file: &str| {
+        let mut all = real.clone();
+        let core = all.iter_mut().find(|m| m.dir == dir).unwrap();
+        core.needs.extend(needs.iter().map(|n| need(n)));
+        if !file.is_empty() {
+            let text = format!("use {}::HALF;", "some-text".replace('-', "_"));
+            core.sources.push((format!("{dir}/{file}"), text));
+        }
+        all.push(sprig("some-text", &["clerse-sprig"]));
+        all.push(sprig("some-window", &["some-text", "clerse-theme"]));
+        all.push(sprig("some-bridge", &["some-window"]));
+        sprigs_named_by_the_core(&all)
+    };
+    for dir in MAY_NAME_A_SPRIG {
+        assert_eq!(with(dir, &["some-text"], "src/main.rs"), [""; 0]);
+        let refused = format!("{dir}/src/lib.rs names some-text");
+        assert_eq!(with(dir, &["some-text"], "src/lib.rs"), [refused]);
+    }
+    for dir in real.iter().map(|m| &*m.dir) {
+        if !MAY_NAME_A_SPRIG.contains(&dir) {
+            let refused = [
+                format!("{dir} depends on some-text"),
+                format!("{dir}/src/main.rs names some-text"),
+            ];
+            assert_eq!(with(dir, &["some-text"], "src/main.rs"), refused);
+        }
+    }
+    for half in ["some-window", "some-bridge"] {
+        let refused = with("crates/clerse-daemon", &[half], "");
+        assert!(refused.contains(&"the daemon reaches clerse-theme".to_owned()));
+        assert_eq!(with("crates/clerse-ui", &[half], ""), [""; 0]);
+    }
 }
 
 #[test]

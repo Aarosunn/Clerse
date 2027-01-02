@@ -65,7 +65,8 @@ fn parts<'a>(b: &'a Block, depth: usize, out: &mut Vec<DeepPart<'a>>) {
         | Block::Heading { .. }
         | Block::CodeBlock { .. }
         | Block::Rule
-        | Block::Formula(_) => out.push((depth, Part::Whole(b))),
+        | Block::Formula(_)
+        | Block::Sprig(_) => out.push((depth, Part::Whole(b))),
     }
 }
 

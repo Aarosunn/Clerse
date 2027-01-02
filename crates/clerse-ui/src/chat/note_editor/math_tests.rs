@@ -1,5 +1,6 @@
 use std::cell::RefCell;
 
+use super::math::MathField;
 use super::*;
 use gpui::{TestAppContext, VisualTestContext};
 
@@ -34,6 +35,11 @@ pub(super) fn typed(e: &Entity<NoteEditor>, keys: &str, cx: &mut VisualTestConte
         }
     });
     cx.run_until_parked();
+}
+
+pub(super) fn math_of(e: &NoteEditor) -> Option<&MathField> {
+    let field: &dyn std::any::Any = &**e.math.as_ref()?;
+    Some(field.downcast_ref().expect("typed math"))
 }
 
 pub(super) fn text(e: &Entity<NoteEditor>, cx: &VisualTestContext) -> String {
@@ -196,7 +202,7 @@ fn a_press_on_the_dots_makes_the_text_a_formula(cx: &mut TestAppContext) {
     typed(&e, "on (12/25) it", cx);
     assert_eq!(text(&e, cx), "on (12/25) it");
     let at = e.read_with(cx, |e, _| {
-        let m = e.math.as_ref().unwrap();
+        let m = math_of(e).unwrap();
         let line = m.caret_bounds().unwrap();
         point(m.origin.x + px(50.), line.bottom() - px(1.))
     });
@@ -240,7 +246,7 @@ fn words_beside_a_formula_stand_where_they_stood_without_it(cx: &mut TestAppCont
     cx.update(|w, _| w.refresh());
     cx.run_until_parked();
     e.read_with(cx, |e, _| {
-        let m = e.math.as_ref().unwrap();
+        let m = math_of(e).unwrap();
         for (n, was) in plain.iter().enumerate() {
             let at = clerse_math::cursor::Cursor::top(n);
             let now = m.drawn().unwrap().caret(&at, None).unwrap().origin;
@@ -304,7 +310,7 @@ fn a_cancelled_or_finished_composition_touches_nothing_else(cx: &mut TestAppCont
         assert_eq!(*edited.borrow(), 0);
     }
     e.update_in(cx, |e, w, cx| {
-        assert_eq!(e.math.as_ref().unwrap().editor.cursor().path.len(), 1);
+        assert_eq!(math_of(e).unwrap().editor.cursor().path.len(), 1);
         e.replace_and_mark_text_in_range(None, "3", None, w, cx);
         e.replace_text_in_range(marked(e), "4", w, cx);
         assert_eq!(e.text(), "\\(x^{24}\\) hello");
@@ -341,7 +347,7 @@ fn up_finishes_a_composition_and_the_text_follows(cx: &mut TestAppContext) {
     e.update_in(cx, |e, w, cx| {
         e.replace_and_mark_text_in_range(None, "^", None, w, cx);
         e.up(&Up, w, cx);
-        assert_eq!(e.text(), e.math.as_ref().unwrap().editor.text());
+        assert_eq!(e.text(), math_of(e).unwrap().editor.text());
         assert_eq!((e.text(), e.caret()), ("one\n\\(x^2\\) \\(y^{}\\)", 3));
     });
 }
@@ -414,7 +420,7 @@ fn words_in_front_leave_the_caret_in_the_power(cx: &mut TestAppContext) {
 #[gpui::test]
 fn only_words_typed_by_hand_get_dots(cx: &mut TestAppContext) {
     let (e, _, cx) = chat(cx);
-    let unsure = |e: &NoteEditor| e.math.as_ref().unwrap().editor.unsure().len();
+    let unsure = |e: &NoteEditor| math_of(e).unwrap().editor.unsure().len();
     e.update_in(cx, |e, w, cx| {
         cx.write_to_clipboard(ClipboardItem::new_string("step (12/25) done ".into()));
         e.paste(&Paste, w, cx);
@@ -458,9 +464,9 @@ fn a_click_at_the_start_of_a_wrapped_row_puts_the_caret_there(cx: &mut TestAppCo
     let words = "several words that take more than one row of this narrow box and then some";
     at(&e, &format!("{words} \\(x^2\\)"), 0, cx);
     e.update_in(cx, |e, w, cx| {
-        let corner = e.math.as_ref().unwrap().origin;
+        let corner = math_of(e).unwrap().origin;
         let caret = |e: &NoteEditor| {
-            let field = e.math.as_ref().unwrap();
+            let field = math_of(e).unwrap();
             field.caret_bounds().unwrap().origin - corner
         };
         for row in [1., 2., 1.] {
@@ -485,7 +491,7 @@ fn down_reaches_every_wrapped_row_and_then_the_end(cx: &mut TestAppContext) {
     for select in [false, true] {
         at(&e, &text, 0, cx);
         e.update_in(cx, |e, w, cx| {
-            let field = e.math.as_ref().unwrap();
+            let field = math_of(e).unwrap();
             let (corner, rows) = (field.origin, field.drawn().unwrap().page.lines.len());
             assert!(rows >= 5, "{rows}");
             for row in 1..=rows {
@@ -493,7 +499,7 @@ fn down_reaches_every_wrapped_row_and_then_the_end(cx: &mut TestAppContext) {
                     true => e.select_down(&SelectDown, w, cx),
                     false => e.down(&Down, w, cx),
                 }
-                let caret = e.math.as_ref().unwrap().caret_bounds().unwrap().origin - corner;
+                let caret = math_of(e).unwrap().caret_bounds().unwrap().origin - corner;
                 assert_eq!(caret.y, px(21. * row.min(rows - 1) as f32), "{row}");
                 assert_eq!(caret.x > px(0.), row == rows);
             }
@@ -532,7 +538,7 @@ fn a_frame_without_a_change_lays_nothing_out_again(cx: &mut TestAppContext) {
         cx.update(|w, _| w.refresh());
         cx.run_until_parked();
         e.read_with(cx, |e, _| {
-            std::ptr::from_ref(e.math.as_ref().unwrap().drawn().unwrap())
+            std::ptr::from_ref(math_of(e).unwrap().drawn().unwrap())
         })
     };
     let first = page(cx);
@@ -547,14 +553,14 @@ fn a_press_before_the_next_frame_lands_in_the_text_of_now(cx: &mut TestAppContex
     let (e, _, cx) = chat(cx);
     typed(&e, "x^2 (24/7", cx);
     e.update_in(cx, |e, w, cx| {
-        let line = e.math.as_ref().unwrap().caret_bounds().unwrap();
+        let line = math_of(e).unwrap().caret_bounds().unwrap();
         e.replace_text_in_range(None, ") and more", w, cx);
         assert!(e.press_math(line.center() + point(px(900.), px(0.)), false, w, cx));
         assert_eq!(e.caret(), e.text().len());
     });
     typed(&e, " (12/25", cx);
     e.update_in(cx, |e, w, cx| {
-        let line = e.math.as_ref().unwrap().caret_bounds().unwrap();
+        let line = math_of(e).unwrap().caret_bounds().unwrap();
         e.replace_text_in_range(None, ")", w, cx);
         let dots = point(line.left() - px(10.), line.bottom() - px(1.));
         assert!(e.press_dots(dots, w, cx));
