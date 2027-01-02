@@ -530,8 +530,9 @@ pub(crate) fn clean_up(app: &App, now: i64) -> SweepReport {
 }
 
 pub(crate) async fn sweep(app: Arc<App>) {
-    if let Err(e) = tokio::task::spawn_blocking(move || clean_up(&app, now_ms())).await {
-        eprintln!("clerse-daemon: the transcript sweep broke off: {e}");
+    let swept = tokio::task::spawn_blocking(move || clean_up(&app, now_ms())).await;
+    if swept.is_err() {
+        eprintln!("clerse-daemon: the transcript sweep broke off: its task died");
     }
 }
 

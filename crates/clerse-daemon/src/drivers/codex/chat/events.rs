@@ -130,14 +130,16 @@ impl CodexSession {
     /// The chat never shows that as a mode of its own: its turn ends here, and the next message
     /// opens another thread (ADR 0029).
     fn other_rights(&mut self, differs: &[String]) {
-        let message = format!("Codex changed this chat's rights: {}", differs.join("; "));
+        let what = "Codex changed this chat's rights";
+        let message = format!("{what}: {}", differs.join("; "));
         if matches!(self.phase, Phase::Starting | Phase::Running { .. }) {
+            eprintln!("clerse-daemon: warn: {what}");
             self.fail(EndReason::CliError, message.clone());
         }
         self.end(Gone {
             reason: EndReason::CliError,
             message,
-            log: None,
+            log: Some(what.into()),
         });
         self.leave_turn(Phase::Lost);
     }

@@ -26,7 +26,7 @@ fn refused_words(words: &str, key: Option<&str>) -> StyledText {
 
 fn status_line(said: &ComposerStatus) -> impl IntoElement + use<> {
     let status = match &said.tone {
-        Tone::Said => composer_status(StyledText::new(said.words.clone())),
+        Tone::Said | Tone::Answer => composer_status(StyledText::new(said.words.clone())),
         Tone::News => news_status(&said.words),
         Tone::AlsoOpen => {
             let words = div().whitespace_normal().child(said.words.clone());
@@ -205,6 +205,7 @@ pub struct ComposerStatus {
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub enum Tone {
     Said,
+    Answer,
     News,
     Blocked,
     Failed { folder: Option<String> },

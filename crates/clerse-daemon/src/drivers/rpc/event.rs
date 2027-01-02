@@ -190,7 +190,13 @@ pub(crate) enum TurnEnd {
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub(crate) struct Failure {
     pub kind: FailureKind,
-    pub message: String,
+    pub message: Why,
+}
+
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub(crate) enum Why {
+    Ours(&'static str),
+    Theirs(String),
 }
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]

@@ -68,6 +68,10 @@ impl Workbench {
         Some((refused.words.clone(), tone))
     }
 
+    pub(crate) fn end_drawn_refusal(&mut self) {
+        self.refused_drop.take_if(|r| r.drawn.is_some());
+    }
+
     pub(crate) fn typing_ends_refused_drop(&mut self, cx: &mut Context<Self>) {
         let drawn = (self.refused_drop.as_ref()).and_then(|r| r.drawn.as_ref());
         if drawn.is_some_and(|d| d.typed != self.input.read(cx).text()) {
