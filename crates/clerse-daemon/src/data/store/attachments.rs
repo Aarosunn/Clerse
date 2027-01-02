@@ -60,7 +60,52 @@ pub(super) fn linked_on(db: &Connection, select: &str, id: i64) -> DbResult<Vec<
         .collect()
 }
 
+#[derive(Clone, Copy)]
+pub(crate) enum PictureOf {
+    View(ViewId),
+    Attachment(AttachmentId),
+}
+
+pub(crate) struct Base64Part {
+    pub in_all: u64,
+    pub padding: u64,
+    pub text: String,
+}
+
 impl Store {
+    pub(crate) fn picture_part(
+        &self,
+        of: PictureOf,
+        from: u64,
+        most: u64,
+    ) -> DbResult<Option<Base64Part>> {
+        let (data, id) = match of {
+            PictureOf::View(id) => (
+                "SELECT item_json ->> '$.data' AS data FROM views
+                 WHERE id = ?1 AND deleted_at IS NULL",
+                id,
+            ),
+            PictureOf::Attachment(id) => (
+                "SELECT data FROM attachments WHERE id = ?1 AND kind = 'image'",
+                id,
+            ),
+        };
+        let part = format!(
+            "WITH picture AS MATERIALIZED ({data})
+             SELECT length(data), substr(data, -2), substr(data, ?2 + 1, ?3) FROM picture
+             WHERE data IS NOT NULL"
+        );
+        (self.snapshot()?.db)
+            .query_row(&part, params![id, from as i64, most as i64], |r| {
+                Ok(Base64Part {
+                    in_all: r.get::<_, i64>(0)? as u64,
+                    padding: r.get::<_, String>(1)?.matches('=').count() as u64,
+                    text: r.get(2)?,
+                })
+            })
+            .optional()
+    }
+
     #[cfg(test)]
     pub(crate) fn insert_attachment(
         &self,
