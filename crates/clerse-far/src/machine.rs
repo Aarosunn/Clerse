@@ -2,7 +2,7 @@ use crate::programs::{self, Programs};
 use std::fs::{self, File};
 use std::io::{BufRead, BufReader, Read, Write};
 use std::net::{SocketAddr, TcpListener};
-use std::os::unix::fs::MetadataExt;
+use std::os::unix::fs::{MetadataExt, PermissionsExt};
 use std::path::{Path, PathBuf};
 use std::process::{Child, Command, Stdio};
 use std::sync::mpsc::{Receiver, RecvTimeoutError, Sender, channel};
@@ -37,6 +37,29 @@ KbdInteractiveAuthentication no
 Subsystem sftp internal-sftp
 ";
 
+#[derive(Default)]
+pub struct Bare {
+    fixture: Option<PathBuf>,
+    stand_ins: Vec<(String, String)>,
+    room: Option<u64>,
+}
+
+impl Bare {
+    pub fn stand_in(mut self, program: &str, script: &str) -> Bare {
+        self.stand_ins.push((program.into(), script.into()));
+        self
+    }
+
+    pub fn room(mut self, bytes: u64) -> Bare {
+        self.room = Some(bytes);
+        self
+    }
+
+    pub fn start(self) -> Machine {
+        Machine::with(None, &self)
+    }
+}
+
 pub struct Machine {
     at: SocketAddr,
     near: TempDir,
@@ -52,21 +75,34 @@ struct Running {
 
 impl Machine {
     pub fn start() -> Machine {
-        Machine::with(None)
+        Machine::with(None, &Bare::default())
     }
 
     pub fn with_daemon(fixture: &str) -> Machine {
-        Machine::with(Some((programs::built(), programs::fixture(fixture))))
+        let daemon = (programs::built(), programs::fixture(fixture));
+        Machine::with(Some(daemon), &Bare::default())
     }
 
-    fn with(daemon: Option<(&Programs, PathBuf)>) -> Machine {
+    pub fn without_daemon(fixture: &str) -> Bare {
+        Bare {
+            fixture: Some(programs::fixture(fixture)),
+            ..Bare::default()
+        }
+    }
+
+    fn with(daemon: Option<(&Programs, PathBuf)>, bare: &Bare) -> Machine {
         let near = tempfile::tempdir().unwrap();
         make_keys_and_settings(near.path());
+        for (nth, (_, script)) in bare.stand_ins.iter().enumerate() {
+            let here = near.path().join(format!("stand-in-{nth}"));
+            fs::write(&here, script).unwrap();
+            fs::set_permissions(here, fs::Permissions::from_mode(0o755)).unwrap();
+        }
         for _ in 0..PORTS_TRIED {
             let free = TcpListener::bind("127.0.0.1:0").unwrap();
             let at = free.local_addr().unwrap();
             drop(free);
-            let running = Running::start(near.path(), daemon.as_ref(), at.port());
+            let running = Running::start(near.path(), daemon.as_ref(), bare, at.port());
             if running.has_its_port(LIMIT) {
                 return Machine {
                     at,
@@ -127,10 +163,18 @@ BatchMode yes
 }
 
 impl Running {
-    fn start(near: &Path, daemon: Option<&(&Programs, PathBuf)>, port: u16) -> Running {
+    fn start(
+        near: &Path,
+        daemon: Option<&(&Programs, PathBuf)>,
+        bare: &Bare,
+        port: u16,
+    ) -> Running {
         let mut bwrap = Command::new("bwrap");
         bwrap.env_clear().env("HOME", "/home/far").env("PATH", PATH);
         bwrap.args(WALLS.split_whitespace());
+        if let Some(bytes) = bare.room {
+            bwrap.args(["--size", &bytes.to_string(), "--tmpfs", "/home/far"]);
+        }
         let mut show = |here: &Path, there: &str| {
             bwrap.arg("--ro-bind").arg(here).arg(there);
         };
@@ -140,6 +184,13 @@ impl Running {
             show(&programs.daemon, "/opt/clerse/clerse-daemon");
             show(&programs.fake_claude, "/opt/clerse/clerse-fake-claude");
             show(fixture, "/opt/clerse/fixture.ndjson");
+        }
+        if let Some(fixture) = &bare.fixture {
+            show(&programs::built().fake_claude, "/opt/cli/claude");
+            show(fixture, "/opt/cli/fixture.ndjson");
+        }
+        for (nth, (program, _)) in bare.stand_ins.iter().enumerate() {
+            show(&near.join(format!("stand-in-{nth}")), program);
         }
         let started = bwrap
             .args(["bash", "/far/init.sh", &port.to_string()])
@@ -201,7 +252,6 @@ impl Drop for Running {
 #[cfg(test)]
 mod tests {
     use super::*;
-    use std::os::unix::fs::PermissionsExt;
 
     const STALLS: &str = "#!/bin/sh\nexec 5>/far/holds\necho stalls >&5\nexec tail -f /dev/null\n";
 
@@ -221,7 +271,7 @@ mod tests {
         };
         let daemon = (&programs, programs.daemon.clone());
 
-        let running = Running::start(near.path(), Some(&daemon), 1);
+        let running = Running::start(near.path(), Some(&daemon), &Bare::default(), 1);
         let mut held = BufReader::new(File::open(&holds).unwrap());
         held.read_line(&mut String::new()).unwrap();
         let (ended, has_ended) = channel();

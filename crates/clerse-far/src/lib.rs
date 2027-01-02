@@ -5,4 +5,5 @@ mod machine;
 mod programs;
 
 pub use line::{Line, Way};
-pub use machine::{Machine, SOCKET};
+pub use machine::{Bare, Machine, SOCKET};
+pub use programs::daemon;

@@ -17,6 +17,10 @@ pub(crate) fn fixture(name: &str) -> PathBuf {
     file
 }
 
+pub fn daemon() -> &'static Path {
+    &built().daemon
+}
+
 pub(crate) fn built() -> &'static Programs {
     static BUILT: OnceLock<Programs> = OnceLock::new();
     BUILT.get_or_init(|| {

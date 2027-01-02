@@ -6,6 +6,8 @@ use std::path::{Path, PathBuf};
 pub const BRIDGE_ARG: &str = "connect";
 pub const BRIDGE: u32 = 1;
 
+pub const DB_FILE: &str = "canvas.db";
+
 const MAX_HOLDER: u64 = 16 * 1024;
 
 #[derive(Serialize, Deserialize, Debug, Clone, PartialEq, Eq)]
@@ -61,6 +63,20 @@ pub fn lock_path(of: &Path) -> PathBuf {
     let mut path = of.as_os_str().to_owned();
     path.push(".lock");
     path.into()
+}
+
+pub fn daemon_socket() -> PathBuf {
+    let given = std::env::var_os("CLERSE_SOCKET").is_some();
+    let db = (!given).then(|| crate::data_dir().join(DB_FILE));
+    db.and_then(|db| socket_of_holder(&db))
+        .unwrap_or_else(crate::socket_path)
+}
+
+pub fn socket_of_holder(db: &Path) -> Option<PathBuf> {
+    match holder(db) {
+        Ok(Held::By(by)) => Some(by.socket),
+        _ => None,
+    }
 }
 
 pub fn holder(db: &Path) -> io::Result<Held> {
