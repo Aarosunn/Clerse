@@ -111,7 +111,7 @@ pub(super) fn in_task(
 async fn supervise(app: Arc<App>, started: Node, mut run: AbortOnDrop) {
     let Err(e) = (&mut run.0).await else { return };
     let node_id = started.id;
-    eprintln!("clerse-daemon: turn task for node {node_id} died: {e}");
+    eprintln!("clerse-daemon: turn task for node {node_id} died");
     let msg = format!("turn task failed: {e}");
     let failed = Event::Error {
         node_id: Some(node_id),
