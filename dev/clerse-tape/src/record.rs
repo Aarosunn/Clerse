@@ -1,9 +1,14 @@
 //! Records what a client and the daemon say. Not beside agents: MESSAGES.md, "The recorder".
 
 use crate::{Dir, Entry, key_of};
-use clerse_protocol::{key_path, make_key};
-use serde_json::Value;
+use clerse_protocol::{
+    Call, ErrorCode, Request, RpcError, ShellName, Terminal, TerminalOutput, is_like_a_terminals,
+    key_path, make_key, terminal_method,
+};
+use serde::{Deserialize, Serialize, de::DeserializeOwned};
+use serde_json::{Value, json};
 use std::{
+    collections::HashMap,
     fs::File,
     io::{self, BufRead, BufReader, Write},
     net::Shutdown,
@@ -12,6 +17,9 @@ use std::{
     sync::{Arc, Mutex},
     time::Instant,
 };
+
+const NOT_RECORDED: &str = "(not recorded)";
+const READ: &str = "terminal.read";
 
 struct Log {
     file: File,
@@ -59,26 +67,44 @@ impl Recorder<'_> {
     fn run(&self) -> io::Result<()> {
         for client in self.listener.incoming() {
             let server = UnixStream::connect(self.daemon)?;
-            let keys = Keys {
-                ours: &self.key,
+            let talk = Arc::new(Talk {
+                ours: self.key.clone(),
                 theirs: key_of(self.daemon)?,
-            };
-            proxy(client?, server, &keys, &self.log)?;
+                asked: Mutex::default(),
+            });
+            proxy(client?, server, &talk, &self.log)?;
         }
         Ok(())
     }
 }
 
-struct Keys<'a> {
-    ours: &'a str,
+struct Talk {
+    ours: String,
     theirs: Option<String>,
+    asked: Mutex<HashMap<u64, Asked>>,
 }
 
-impl Keys<'_> {
+impl Talk {
+    fn hears(&self, msg: &Value) {
+        if let Some(id) = msg["id"].as_u64() {
+            let mut all = self.asked.lock().unwrap();
+            let asked = all.entry(id).or_insert(Asked::Other);
+            if matches!(asked, Asked::Other) {
+                *asked = asked_in(msg);
+            }
+        }
+    }
+
+    fn asked(&self, answer: &Value) -> Asked {
+        let all = self.asked.lock().unwrap();
+        let asked = answer["id"].as_u64().and_then(|id| all.get(&id));
+        asked.copied().unwrap_or(Asked::Unread)
+    }
+
     fn exchange(&self, line: &mut String) {
         if let Ok(mut msg) = serde_json::from_str::<Value>(line)
             && msg["method"] == "daemon.version"
-            && msg["params"]["key"] == self.ours
+            && msg["params"]["key"] == self.ours.as_str()
         {
             msg["params"]["key"] = self.theirs.clone().into();
             *line = clerse_protocol::encode(&msg);
@@ -89,15 +115,15 @@ impl Keys<'_> {
 fn proxy(
     client: UnixStream,
     server: UnixStream,
-    keys: &Keys,
+    talk: &Arc<Talk>,
     log: &Arc<Mutex<Log>>,
 ) -> io::Result<()> {
     let (client_w, server_w) = (client.try_clone()?, server.try_clone()?);
     let d2c = {
-        let log = Arc::clone(log);
-        std::thread::spawn(move || pump(server, client_w, Dir::DaemonToClient, None, &log))
+        let (talk, log) = (Arc::clone(talk), Arc::clone(log));
+        std::thread::spawn(move || pump(server, client_w, Dir::DaemonToClient, Some(&talk), &log))
     };
-    let c2d = pump(client, server_w, Dir::ClientToDaemon, Some(keys), log);
+    let c2d = pump(client, server_w, Dir::ClientToDaemon, Some(talk), log);
     let d2c = d2c
         .join()
         .map_err(|_| io::Error::other("the pump from the daemon panicked"))?;
@@ -120,24 +146,87 @@ fn leave_out_values(msg: &mut Value) {
     }
 }
 
-fn leave_out_terminal_bytes(msg: &mut Value) {
-    let method = msg["method"].as_str().unwrap_or_default();
-    if method.starts_with("terminal.")
-        && let Some(data) = msg.pointer_mut("/params/data")
-    {
-        *data = "".into();
+#[derive(Clone, Copy)]
+enum Asked {
+    Other,
+    Terminal(&'static str),
+    Unread,
+}
+
+fn asked_in(msg: &Value) -> Asked {
+    match msg["method"].as_str() {
+        Some(method) if !is_like_a_terminals(method) => Asked::Other,
+        method => (method.and_then(terminal_method)).map_or(Asked::Unread, Asked::Terminal),
     }
-    let result = msg.get_mut("result").and_then(Value::as_object_mut);
-    let Some(result) = result.filter(|result| result.contains_key("pieces")) else {
-        return;
+}
+
+fn is_shell_name(name: &ShellName) -> bool {
+    name.0.len() == 32 && name.0.bytes().all(|b| b.is_ascii_hexdigit())
+}
+
+fn known_of_request(msg: Value) -> Value {
+    let asked = match asked_in(&msg) {
+        Asked::Other => return msg,
+        Asked::Terminal(method) => method,
+        Asked::Unread => NOT_RECORDED,
     };
-    if let Some(start) = result.get_mut("start") {
-        *start = "".into();
+    let id = msg["id"].as_u64();
+    let Ok(mut request) = serde_json::from_value::<Request>(msg) else {
+        return json!({"id": id, "method": asked, "params": {}});
+    };
+    if let Call::TerminalWrite { data, .. } = &mut request.call {
+        data.0.clear();
     }
-    for piece in result["pieces"].as_array_mut().into_iter().flatten() {
-        if let Some(data) = piece.get_mut("data") {
-            *data = "".into();
-        }
+    if let Call::TerminalWrite { shell, .. }
+    | Call::TerminalRead { shell, .. }
+    | Call::TerminalResize { shell, .. } = &mut request.call
+        && !is_shell_name(shell)
+    {
+        shell.0.clear();
+    }
+    json!(request)
+}
+
+fn read_again<T: DeserializeOwned + Serialize>(result: Value) -> Value {
+    serde_json::from_value::<T>(result).map_or(Value::Null, |read| json!(read))
+}
+
+fn output_without_bytes(result: Value) -> Value {
+    let Ok(mut output) = serde_json::from_value::<TerminalOutput>(result) else {
+        return Value::Null;
+    };
+    let pieces = output.shown.pieces.iter_mut().map(|piece| &mut piece.data);
+    for bytes in pieces.chain(&mut output.shown.start) {
+        bytes.0.clear();
+    }
+    json!(output)
+}
+
+fn known_of_answer(mut msg: Value, asked: &str) -> Value {
+    let id = msg["id"].as_u64();
+    if let Some(error) = msg.get("error") {
+        let code = ErrorCode::deserialize(&error["code"]).unwrap_or(ErrorCode::Unknown);
+        return json!({"id": id, "error": RpcError::new(code, NOT_RECORDED)});
+    }
+    let result = msg["result"].take();
+    let known = match asked {
+        READ => output_without_bytes(result),
+        "terminal.list" => read_again::<Vec<Terminal>>(result),
+        "terminal.open" | "terminal.start" | "terminal.rename" => read_again::<Terminal>(result),
+        _ => Value::Null,
+    };
+    json!({"id": id, "result": known})
+}
+
+fn known_of_daemon(msg: Value, talk: Option<&Talk>) -> Value {
+    if msg.get("event").is_some() {
+        return msg;
+    }
+    match talk.map_or(Asked::Other, |talk| talk.asked(&msg)) {
+        Asked::Other if msg.pointer("/result/pieces").is_some() => known_of_answer(msg, READ),
+        Asked::Other => msg,
+        Asked::Terminal(method) => known_of_answer(msg, method),
+        Asked::Unread => known_of_answer(msg, NOT_RECORDED),
     }
 }
 
@@ -145,7 +234,7 @@ fn pump(
     from: UnixStream,
     mut to: UnixStream,
     dir: Dir,
-    keys: Option<&Keys>,
+    talk: Option<&Talk>,
     log: &Mutex<Log>,
 ) -> io::Result<()> {
     let mut lines = BufReader::new(from);
@@ -155,8 +244,13 @@ fn pump(
         if !matches!(lines.read_line(&mut line), Ok(n) if n > 0) {
             break;
         }
-        if let Some(keys) = keys {
-            keys.exchange(&mut line);
+        let client = talk.filter(|_| dir == Dir::ClientToDaemon);
+        if let Some(talk) = client {
+            talk.exchange(&mut line);
+        }
+        let msg = serde_json::from_str::<Value>(&line).ok();
+        if let (Some(talk), Some(msg)) = (client, &msg) {
+            talk.hears(msg);
         }
         if to
             .write_all(line.as_bytes())
@@ -165,9 +259,12 @@ fn pump(
         {
             break;
         }
-        if let Ok(mut msg) = serde_json::from_str(&line) {
+        if let Some(msg) = msg {
+            let mut msg = match dir {
+                Dir::ClientToDaemon => known_of_request(msg),
+                Dir::DaemonToClient => known_of_daemon(msg, talk),
+            };
             leave_out_values(&mut msg);
-            leave_out_terminal_bytes(&mut msg);
             if let Err(e) = log.lock().unwrap().push(dir, msg) {
                 let _ = to.shutdown(Shutdown::Write);
                 return Err(io::Error::new(
@@ -185,7 +282,6 @@ fn pump(
 mod tests {
     use super::*;
     use clerse_protocol::read_key;
-    use serde_json::json;
 
     #[test]
     fn a_window_that_read_the_key_before_the_daemon_began_anew_gets_in() {
