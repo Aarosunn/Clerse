@@ -571,3 +571,26 @@ fn a_waiting_message_has_no_box_before_it_is_sent(cx: &mut TestAppContext) {
     assert!(is_there(cx, "waits-from-7"));
     assert!(!is_there(cx, "talk-7"));
 }
+
+#[gpui::test]
+fn a_chat_that_asks_about_its_folder_does_not_look_as_if_it_works(cx: &mut TestAppContext) {
+    use super::inbox::{inbox, now, two};
+    let (wb, cx) = talked(cx);
+    minimize(cx, 3);
+    asks(&wb, cx, 11, NOTES, "Please delete it");
+    works(&wb, cx, 12, NodeStatus::Done);
+    now(&wb, cx, inbox(&two()));
+    advance_chats(cx, 2.);
+    assert!(is_there(cx, "talk-pulse-11"), "the next one comes at once");
+    let about = clerse_protocol::FolderAsked {
+        driver: clerse_protocol::Driver::Claude,
+        path: "/w".into(),
+    };
+    let asking = clerse_protocol::ChatInbox {
+        asks_about: Some(about),
+        ..inbox(&two())
+    };
+    now(&wb, cx, asking);
+    advance_chats(cx, 2.);
+    assert!(!is_there(cx, "talk-pulse-11"));
+}

@@ -15,7 +15,7 @@ use crate::derive::{
     plain_line, plain_text, str_of, target, threads, title_of,
 };
 use crate::hub::model::*;
-use crate::state::{Press, questions};
+use crate::state::{AskingChat, Press, questions};
 
 mod added;
 mod ctx;
@@ -64,6 +64,7 @@ pub struct Live<'a> {
     pub nodes: Nodes<'a>,
     pub pending: Cow<'a, [PermissionRequest]>,
     pub folder_waits: Cow<'a, [Agent]>,
+    pub asking_chats: Cow<'a, [AskingChat]>,
     pub timeout_secs: Option<u64>,
     pub connected: bool,
     pub unreachable: Option<Cow<'a, crate::state::NoDaemon>>,
@@ -336,11 +337,61 @@ pub fn waiting<'a>(
     (pending.iter()).filter(|r| !st.held.iter().any(|h| h.request.request_id == r.request_id))
 }
 
-pub fn folders_asked(waits: &[Agent]) -> impl Iterator<Item = &Agent> {
-    let first = |i: usize| (waits[..i].iter()).all(|b| b.project_id != waits[i].project_id);
-    (0..waits.len())
-        .filter(move |&i| first(i))
-        .map(|i| &waits[i])
+#[derive(Debug, Clone, Copy)]
+pub enum FolderWaiter<'a> {
+    Agent(&'a Agent),
+    Chat(&'a AskingChat),
+}
+
+impl FolderWaiter<'_> {
+    fn at(self) -> (ProjectId, NodeId) {
+        match self {
+            FolderWaiter::Agent(a) => (a.project_id, a.parent_node_id),
+            FolderWaiter::Chat(c) => (c.project, c.chat),
+        }
+    }
+
+    fn since(self) -> i64 {
+        match self {
+            FolderWaiter::Agent(a) => a.started_at,
+            FolderWaiter::Chat(c) => c.since,
+        }
+    }
+
+    fn driver(self) -> Driver {
+        match self {
+            FolderWaiter::Agent(a) => (a.asks_about.as_ref()).map_or(Driver::Claude, |f| f.driver),
+            FolderWaiter::Chat(c) => c.about.driver,
+        }
+    }
+
+    fn says(self) -> String {
+        plain_line(match self {
+            FolderWaiter::Agent(a) => &a.description,
+            FolderWaiter::Chat(c) => &c.says,
+        })
+    }
+}
+
+impl Live<'_> {
+    fn folder_waiters_in(&self, project: ProjectId) -> impl Iterator<Item = FolderWaiter<'_>> {
+        let all = folder_waiters(&self.folder_waits, &self.asking_chats);
+        all.filter(move |w| w.at().0 == project)
+    }
+}
+
+fn folder_waiters<'a>(
+    agents: &'a [Agent],
+    chats: &'a [AskingChat],
+) -> impl Iterator<Item = FolderWaiter<'a>> {
+    let agents = agents.iter().map(FolderWaiter::Agent);
+    agents.chain(chats.iter().map(FolderWaiter::Chat))
+}
+
+pub fn folders_asked<'a>(agents: &'a [Agent], chats: &'a [AskingChat]) -> Vec<FolderWaiter<'a>> {
+    let mut projects = HashSet::new();
+    let mut first = |w: &FolderWaiter| projects.insert(w.at().0);
+    folder_waiters(agents, chats).filter(|w| first(w)).collect()
 }
 
 #[derive(Debug, Clone, PartialEq)]

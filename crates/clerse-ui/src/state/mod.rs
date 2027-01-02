@@ -1083,6 +1083,7 @@ pub(crate) mod files;
 mod fixes;
 mod folder;
 pub(crate) use folder::{AskedFolder, FolderWait};
+pub(crate) use inbox::AskingChat;
 mod heard;
 mod inbox;
 mod keys;
