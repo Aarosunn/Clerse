@@ -841,7 +841,7 @@ async fn a_panic_logs_its_place_and_no_words() {
 }
 
 #[cfg(target_os = "linux")]
-fn may_be_dumped(pid: u32) -> bool {
+pub(crate) fn may_be_dumped(pid: u32) -> bool {
     use std::os::unix::fs::MetadataExt;
     let owner = |pid: &str| {
         let environ = std::fs::metadata(format!("/proc/{pid}/environ"));

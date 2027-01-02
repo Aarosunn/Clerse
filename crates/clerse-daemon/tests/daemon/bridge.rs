@@ -1,4 +1,6 @@
 use crate::harness::*;
+#[cfg(target_os = "linux")]
+use crate::startup::may_be_dumped;
 use clerse_protocol::{BridgeLine, BridgeSays, NoBridge};
 use serde_json::{Value, json};
 use std::os::unix::fs::symlink;
@@ -152,6 +154,15 @@ async fn the_bridge_gives_the_key_and_passes_everything_on() {
     daemon.process.start_kill().unwrap();
     let ended = timeout(WAIT, second.process.wait()).await;
     ended.expect("it ends with the daemon").unwrap();
+}
+
+#[cfg(target_os = "linux")]
+#[tokio::test]
+async fn a_crash_of_the_bridge_leaves_no_memory_on_the_disk() {
+    let daemon = Daemon::start(".local/share/clerse").await;
+    let mut bridge = Bridge::at(daemon.home.path());
+    bridge.key().await;
+    assert!(!may_be_dumped(bridge.process.id().unwrap()));
 }
 
 #[tokio::test]
