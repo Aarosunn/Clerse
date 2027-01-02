@@ -3,7 +3,7 @@ use clerse_protocol::{
     TurnOptions,
 };
 
-use super::{Model, daemon::turn_from};
+use super::{Model, canvas::SentBy, daemon::turn_from};
 use crate::chat::window::PillClick;
 
 #[derive(Debug, Clone)]
@@ -140,6 +140,9 @@ impl Model {
     }
 
     pub(super) fn turn(&mut self, call: Call) -> Vec<Call> {
+        if let Some(node) = turn_from(&call) {
+            self.canvas_sent_in(node, SentBy::Turn(node));
+        }
         let mut calls = match turn_from(&call) {
             Some(node) if self.lacks_a_repo(Some(node)) => self.look_for_repos(),
             _ => vec![],

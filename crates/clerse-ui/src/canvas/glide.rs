@@ -56,7 +56,7 @@ impl Workbench {
         Some(Camera { pan, zoom }.visible(self.last_canvas?))
     }
 
-    fn resting_camera(&self) -> ((f32, f32), f32) {
+    pub(crate) fn resting_camera(&self) -> ((f32, f32), f32) {
         let t = self.target_camera();
         (self.expanded).map_or(((t.pan.x, t.pan.y), t.zoom), |e| e.camera)
     }
