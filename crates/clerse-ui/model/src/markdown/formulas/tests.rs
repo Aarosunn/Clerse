@@ -234,6 +234,49 @@ fn a_formula_below_the_deepest_level_has_the_marks_above_it() {
     assert_eq!(inner, [words("> "), formula("$$a$$")]);
 }
 
+#[test]
+fn a_piece_in_a_stream_is_read_as_in_the_whole() {
+    use clerse_theme::sprig::{self, Piece, tiny::TINY};
+    sprig::start(&[TINY], &[]);
+    let piece = |source: &str| {
+        Block::Sprig(Piece {
+            sprig: "tiny",
+            source: source.into(),
+        })
+    };
+    let text = "Take\n\n{{\na_1\n}}\n\n- so\n\n  {{b}}\n\n> {{\n> c\n> }}\n\n```\n{{c}}\n```\n\n\
+        {{d}}\n%%%é%%%\n@f@\n$$g$$\nand {{h}}\n@@\n\nend\n";
+    let whole = [
+        words("Take"),
+        piece("{{\na_1\n}}"),
+        list(vec![words("so"), piece("{{b}}")]),
+        Block::Quote(vec![piece("{{\nc\n}}")]),
+        code("{{c}}\n"),
+        piece("{{d}}"),
+        piece("%%%é%%%"),
+        piece("@f@"),
+        formula("$$g$$"),
+        words("and {{h}}\n@@"),
+        words("end"),
+    ];
+    assert_eq!(parse(text, false), whole);
+    let mut known: Option<(super::super::Blocks, Cut)> = None;
+    for (to, _) in text.char_indices().chain([(text.len(), ' ')]) {
+        let next = parse_on(&text[..to], known.as_ref().map(|(b, cut)| (b, *cut)));
+        assert_eq!(next.0, parse(&text[..to], true), "{to}");
+        known = Some(next);
+    }
+    assert_eq!(known.unwrap().0, whole.to_vec());
+    assert_eq!(
+        parse("{{a}}", true),
+        [words("{{a}}")],
+        "its line still grows"
+    );
+    for text in ["$$\n@ a @ b\n$$.\nmore words", "@\nx\n@.\nmore"] {
+        assert_eq!(parse(text, true), parse(text, false), "{text}");
+    }
+}
+
 fn parsed_bytes(text: &str) -> usize {
     let mut reader = Reader::new(text, false);
     let mut parsed = 0;
@@ -266,12 +309,12 @@ fn the_work_grows_with_the_text_and_not_with_its_square() {
 #[test]
 fn a_sign_that_nothing_closes_is_looked_for_once() {
     let text = "\\[ a\n".repeat(40);
-    let mut no_bracket = FailedSearch::default();
-    assert!(read(&text, 0, 0, false, &mut no_bracket, &mut None).is_none());
-    assert_eq!(no_bracket.to, text.len());
+    let (mut unclosed, mut closing) = (Unclosed::new(), Closing::new());
+    assert!(read(&text, 0, 0, false, &mut unclosed, &mut closing).is_none());
+    assert_eq!(unclosed["\\]"].to, text.len());
     let closed = format!("{text}\n\\[b\\]");
     let from = text.len() + 1;
-    assert!(read(&closed, from, 0, false, &mut no_bracket, &mut None).is_some());
+    assert!(read(&closed, from, 0, false, &mut unclosed, &mut closing).is_some());
 }
 
 #[test]
@@ -289,8 +332,8 @@ fn read_again_for_each(text: &str, streaming: bool) -> (String, Vec<Found>) {
     let mut masked = text.to_owned();
     let mut found = vec![];
     let mut done = 0;
-    let mut closed = None;
-    while let Some(next) = first_from(text, &masked, done, streaming, &mut closed) {
+    let mut closing = Closing::new();
+    while let Some(next) = first_from(text, &masked, done, streaming, &mut closing) {
         let marks = (next.to - next.from).saturating_sub(2).max(1);
         let mask = format!("# {}", MASK.to_string().repeat(marks));
         let mut with = masked.clone();
@@ -309,20 +352,13 @@ fn first_from(
     masked: &str,
     done: usize,
     streaming: bool,
-    closed: &mut Option<usize>,
+    closing: &mut Closing,
 ) -> Option<Next> {
     let (mut quotes, mut starts_line) = (0, false);
     for (ev, range) in Parser::new_ext(masked, options()).into_offset_iter() {
         let from = range.start - usize::from(masked[..range.start].ends_with('\\'));
         if starts_line && from >= done && matches!(ev, Event::Text(_)) {
-            let next = read(
-                text,
-                from,
-                quotes,
-                streaming,
-                &mut FailedSearch::default(),
-                closed,
-            );
+            let next = read(text, from, quotes, streaming, &mut Unclosed::new(), closing);
             if next.is_some() {
                 return next;
             }

@@ -115,9 +115,7 @@ async fn a_client_that_says_who_it_is_gets_in_and_an_answer_without_new_fields()
     let can = version["can"].as_array().unwrap();
     assert_eq!(can[..3], ["numbers", "once", "files"]);
     assert_eq!(version["lean"], true);
-    for new in ["machine", "now", "locked"] {
-        assert_eq!(version.get(new), None, "{version}");
-    }
+    assert_eq!(version.get("locked"), None, "{version}");
     c.ask("project.list", json!({})).await;
 }
 

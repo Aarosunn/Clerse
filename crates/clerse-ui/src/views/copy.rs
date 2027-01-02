@@ -1,4 +1,4 @@
-use std::path::Path;
+use std::path::{Path, PathBuf};
 
 use clerse_protocol::{NodeId, ViewId, ViewState};
 use gpui::Context;
@@ -48,15 +48,15 @@ impl Workbench {
         let calls = l.model.copies_to_read();
         l.send_all(calls);
         for path in l.model.copies_going_in() {
-            Self::merge_where_it_goes(path, cx);
+            let on_this_disk = l.model.on_this_disk(Path::new(&path)).ok();
+            Self::merge_where_it_goes(path, on_this_disk, cx);
         }
     }
 
-    fn merge_where_it_goes(path: String, cx: &mut Context<Self>) {
-        let of = path.clone();
+    fn merge_where_it_goes(path: String, on_this_disk: Option<PathBuf>, cx: &mut Context<Self>) {
         let look = cx
             .background_executor()
-            .spawn(async move { branch_of_main_folder(Path::new(&of)) });
+            .spawn(async move { branch_of_main_folder(&on_this_disk?) });
         let merge = async move |t: gpui::WeakEntity<Self>, cx: &mut gpui::AsyncApp| {
             let into = look.await;
             t.update(cx, |t, cx| {
@@ -75,12 +75,15 @@ impl Workbench {
         let Some(l) = self.live_ref().filter(|_| self.in_front) else {
             return;
         };
-        let open = l.model.open_copy_cards();
+        let here = |path: String| Some((l.model.on_this_disk(Path::new(&path)).ok()?, path));
+        let open: Vec<_> = (l.model.open_copy_cards().into_iter())
+            .filter_map(here)
+            .collect();
         if open.is_empty() {
             return;
         }
         let look = cx.background_executor().spawn(async move {
-            let into = |path: String| Some((branch_of_main_folder(Path::new(&path))?, path));
+            let into = |(here, path): (PathBuf, _)| Some((branch_of_main_folder(&here)?, path));
             open.into_iter().filter_map(into).collect::<Vec<_>>()
         });
         let show = async move |t: gpui::WeakEntity<Self>, cx: &mut gpui::AsyncApp| {

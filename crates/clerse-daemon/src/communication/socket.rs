@@ -22,9 +22,9 @@ use crate::in_time::in_place;
 use crate::{App, EVENTS_KEPT, NO_PROJECT, execution, lock};
 use clerse_protocol::Can;
 use clerse_protocol::{
-    AwayTile, Call, CanvasLayout, CardKind, ChatRepos, DaemonVersion, ErrorCode, Event, EventMsg,
-    FreeWindow, Node, NodeId, Outcome, PROTOCOL, Place, ProjectId, Request, Response, RpcError,
-    SectionLayout, SectionTile, ShellId, TileTree, View, ViewsStack, ViewsWindow, encode,
+    AwayTile, Call, CanvasLayout, CardKind, ChatRepos, ClientId, DaemonVersion, ErrorCode, Event,
+    EventMsg, FreeWindow, Node, NodeId, Outcome, PROTOCOL, Place, ProjectId, Request, Response,
+    RpcError, SectionLayout, SectionTile, ShellId, TileTree, View, ViewsStack, ViewsWindow, encode,
     is_like_a_terminals, terminal_method,
 };
 use jiff::Timestamp;
@@ -35,7 +35,7 @@ use std::fs::File;
 use std::io;
 use std::os::unix::fs::FileTypeExt;
 use std::path::Path;
-use std::sync::{Arc, OnceLock, Weak};
+use std::sync::{Arc, Mutex, OnceLock, Weak};
 use tokio::io::{AsyncBufReadExt, AsyncWriteExt, BufReader};
 use tokio::net::unix::{OwnedReadHalf, OwnedWriteHalf};
 use tokio::net::{UnixListener, UnixStream};
@@ -114,31 +114,60 @@ pub(crate) async fn accept_loop<F: Future<Output = ()> + Send + 'static>(
 }
 
 pub(crate) async fn serve(app: Arc<App>, stream: UnixStream) {
-    if let Some((rd, wr, first)) = door::enter(&app, stream).await {
-        serve_open(app, rd, wr, &first).await;
+    let Some((rd, wr, first)) = door::enter(&app, stream).await else {
+        return;
+    };
+    let Some(client) = client_of(&first) else {
+        return serve_open(app, rd, wr, &first).await;
+    };
+    let mut newer = close_the_older(&app, client).await;
+    let is_over = serve_until(&mut newer, app.clone(), rd, wr, &first).await;
+    drop(is_over);
+    drop(newer);
+    crate::in_time::lock(&app.apps).retain(|_, newer| !newer.is_closed());
+}
+
+type IsOver = oneshot::Sender<()>;
+pub(crate) type Apps = Mutex<HashMap<ClientId, oneshot::Sender<IsOver>>>;
+
+fn client_of(first: &str) -> Option<ClientId> {
+    match serde_json::from_str::<Request>(first).ok()?.call {
+        Call::DaemonVersion { client, .. } => client,
+        _ => None,
     }
 }
 
-/// Its events wait while one of its requests is carried out: a client sees an answer, then what it
-/// caused (PROTOCOL.md, Transport). `biased`: events that are there go out before the next request.
-async fn serve_open(
+async fn close_the_older(app: &App, client: ClientId) -> oneshot::Receiver<IsOver> {
+    let (this, newer) = oneshot::channel();
+    let older = crate::in_time::lock(&app.apps).insert(client, this);
+    let (is_over, over) = oneshot::channel();
+    if older.is_some_and(|older| older.send(is_over).is_ok()) {
+        let _ = over.await;
+    }
+    newer
+}
+
+const BEGUN_WAIT: std::time::Duration = std::time::Duration::from_secs(3);
+
+async fn serve_open(app: Arc<App>, rd: BufReader<OwnedReadHalf>, wr: OwnedWriteHalf, first: &str) {
+    serve_until(&mut std::future::pending::<()>(), app, rd, wr, first).await;
+}
+
+async fn serve_until<T>(
+    newer: &mut (impl Future<Output = T> + Unpin),
     app: Arc<App>,
-    mut rd: BufReader<OwnedReadHalf>,
-    mut wr: OwnedWriteHalf,
+    rd: BufReader<OwnedReadHalf>,
+    wr: OwnedWriteHalf,
     first: &str,
-) {
-    let mut buf = Vec::new();
-    let mut rx = Some(app.events.subscribe());
-    let mut slow: Option<Slow> = None;
-    let (late_tx, mut late_rx) = mpsc::unbounded_channel::<Late>();
-    let (output_tx, mut output_rx) = mpsc::unbounded_channel::<Late>();
+) -> Option<T> {
+    let (late_tx, late) = mpsc::unbounded_channel::<Late>();
+    let (output_tx, output) = mpsc::unbounded_channel::<Late>();
     let lasts = Arc::new(());
     let sub = Sub {
         connection: Arc::downgrade(&lasts),
         output: Some(output_tx),
         ..Sub::opened(&app, first)
     };
-    let mut is_connected = Some(lasts);
     let _connected = Connected {
         app: app.clone(),
         owner: sub.owner.clone(),
@@ -146,6 +175,35 @@ async fn serve_open(
     let is_lean = sub.is_lean;
     let mut calls = Calls::new(app.clone(), late_tx, sub);
     calls.take(first);
+    let over = tokio::select! {
+        biased;
+        over = newer => Some(over),
+        () = talk(&app, rd, wr, &mut calls, Answers { late, output }, is_lean, lasts) => None,
+    };
+    let _ = tokio::time::timeout(BEGUN_WAIT, calls.finish_begun()).await;
+    over
+}
+
+struct Answers {
+    late: mpsc::UnboundedReceiver<Late>,
+    output: mpsc::UnboundedReceiver<Late>,
+}
+
+/// Its events wait while one of its requests is carried out: a client sees an answer, then what it
+/// caused (PROTOCOL.md, Transport). `biased`: events that are there go out before the next request.
+async fn talk(
+    app: &Arc<App>,
+    mut rd: BufReader<OwnedReadHalf>,
+    mut wr: OwnedWriteHalf,
+    calls: &mut Calls,
+    mut answers: Answers,
+    is_lean: bool,
+    lasts: Arc<()>,
+) {
+    let mut is_connected = Some(lasts);
+    let mut buf = Vec::new();
+    let mut rx = Some(app.events.subscribe());
+    let mut slow: Option<Slow> = None;
     let mut end = None;
     loop {
         let (idle, project) = (calls.is_idle(), calls.project());
@@ -155,7 +213,7 @@ async fn serve_open(
                 Ok(Some(out)) => match calls.resumed() {
                     Some((at, to)) => {
                         let slow = slow.get_or_insert_default();
-                        let before = match slow.before(rx.as_mut(), &app, at, to) {
+                        let before = match slow.before(rx.as_mut(), app, at, to) {
                             Ok(before) => before,
                             Err(Missed(n)) => {
                                 say_missed(n);
@@ -170,7 +228,7 @@ async fn serve_open(
                 Ok(None) => continue,
                 Err(_) => break,
             },
-            ev = heard(&app, &mut rx, slow.as_mut(), project, idle),
+            ev = heard(app, &mut rx, slow.as_mut(), project, idle),
                 if idle || slow.is_some() => match ev {
                 Next::Event(ev) => event_line(&ev, is_lean),
                 Next::Missed(n) => {
@@ -179,7 +237,7 @@ async fn serve_open(
                 }
                 Next::Closed => { rx = None; continue }
             },
-            Some(late) = late_rx.recv(), if idle => {
+            Some(late) = answers.late.recv(), if idle => {
                 calls.begin(Job::Late(late));
                 continue;
             }
@@ -199,7 +257,7 @@ async fn serve_open(
                 }
                 continue;
             }
-            Some(output) = output_rx.recv(), if idle => {
+            Some(output) = answers.output.recv(), if idle => {
                 calls.begin(Job::Late(output));
                 continue;
             }
@@ -744,6 +802,29 @@ impl Calls {
             };
             (sub, out)
         }));
+    }
+
+    fn drop_what_is_not_begun(&mut self) {
+        self.ahead.clear();
+        self.line.retain(|waiting| match &waiting.job {
+            Job::StopStarted { stopped, .. } => {
+                Arc::strong_count(stopped) > 1 || stopped.get().is_some()
+            }
+            _ => false,
+        });
+    }
+
+    async fn finish_begun(&mut self) {
+        self.drop_what_is_not_begun();
+        loop {
+            if !self.is_idle() {
+                let _ = self.done().await;
+            } else if self.sub.is_some() && !self.line.is_empty() {
+                self.begin_next();
+            } else {
+                return;
+            }
+        }
     }
 
     async fn done(&mut self) -> Result<Option<String>, oneshot::error::RecvError> {
@@ -2150,7 +2231,7 @@ fn dispatch(app: &Arc<App>, id: u64, call: Call, sub: &mut Sub) -> Result<Value,
                     "events_floor cannot be set: Clerse keeps it itself",
                 ));
             }
-            if crate::data::store::is_of_the_requests(&key) {
+            if crate::data::store::is_kept_by_clerse(&key) {
                 return Err(bad_request(format!(
                     "{key} cannot be set: Clerse keeps it itself"
                 )));
@@ -2285,9 +2366,9 @@ fn dispatch(app: &Arc<App>, id: u64, call: Call, sub: &mut Sub) -> Result<Value,
             locked: false,
             pid: std::process::id(),
             can: can(app),
-            machine: None,
+            machine: app.machine.clone(),
             at: Some(app.stands_at()),
-            now: None,
+            now: Some(now_ms()),
             lean: sub.is_lean,
         }),
         Call::DaemonStop { force } => {

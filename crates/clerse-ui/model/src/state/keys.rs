@@ -4,7 +4,6 @@ use crate::hub::model::Section;
 use clerse_protocol::{Agent, AgentStatus, RulesGo};
 use lost::Of;
 use std::borrow::Cow;
-use std::path::Path;
 
 fn own_words_in(answers: &Map<String, Value>, req: &PermissionRequest) -> Vec<String> {
     let own = |q: Question| own_words_to(&q, answers.get(&q.question)?);
@@ -207,15 +206,20 @@ impl Model {
             Some(a) => self.perform(a),
             None => vec![],
         };
-        menu_live::look_for_folder(&mut self.menu, Path::is_dir);
+        self.look_for_account_folder();
         self.save_prefs();
         self.close_alone_sheet();
         calls
     }
 
+    fn look_for_account_folder(&mut self) {
+        let is_elsewhere = !self.is_of_this_machine();
+        menu_live::look_for_folder(&mut self.menu, |folder| is_elsewhere || folder.is_dir());
+    }
+
     pub fn menu_paste(&mut self, text: &str) -> bool {
         let taken = menu_live::paste_text(&mut self.menu, text);
-        menu_live::look_for_folder(&mut self.menu, Path::is_dir);
+        self.look_for_account_folder();
         taken
     }
 
@@ -240,12 +244,31 @@ impl Model {
         self.change_prefs(|prefs| prefs.closed_said = true);
     }
 
-    fn change_prefs(&mut self, change: impl FnOnce(&mut crate::app::prefs::UiPrefs)) {
+    pub fn saved_dock_pick(&self) -> HashMap<NodeId, NodeId> {
+        (self.prefs.as_ref()).map_or_default(|(_, saved)| saved.dock_pick.clone())
+    }
+
+    pub fn save_dock_pick(&mut self, shown: &HashMap<NodeId, NodeId>) {
+        let Some((_, saved)) = self.prefs.as_ref().filter(|(_, p)| p.dock_pick != *shown) else {
+            return;
+        };
+        let was = saved.dock_pick.clone();
+        self.change_prefs(|prefs| {
+            (prefs.dock_pick).retain(|on, _| shown.contains_key(on) || !was.contains_key(on));
+            let turned = shown.iter().filter(|(on, head)| was.get(on) != Some(head));
+            prefs.dock_pick.extend(turned);
+        });
+    }
+
+    fn change_prefs(&mut self, change: impl Fn(&mut crate::app::prefs::UiPrefs)) {
         if let Some((path, saved)) = &mut self.prefs {
             let mut now = saved.clone();
             change(&mut now);
             if now != *saved {
-                now.save(path);
+                let of_all_apps = crate::app::prefs::UiPrefs::read(path);
+                let mut of_all_apps = of_all_apps.unwrap_or_else(|| saved.clone());
+                change(&mut of_all_apps);
+                of_all_apps.save(path);
                 *saved = now;
             }
         }
@@ -589,7 +612,8 @@ impl Model {
         match key {
             "escape" => self.set_mode(Mode::Normal),
             "enter" => {
-                let path = expand_tilde(self.path_input.text.trim(), self.home.as_deref());
+                let home = self.home.as_deref().filter(|_| self.is_of_this_machine());
+                let path = expand_tilde(self.path_input.text.trim(), home);
                 if path.is_empty() {
                     self.status = "path is empty".into();
                     return vec![];

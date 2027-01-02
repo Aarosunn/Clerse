@@ -100,7 +100,7 @@ impl Workbench {
         l.unfold_asked();
         l.hand_over_new_chat_box();
         let t = std::time::Instant::now();
-        let now = unix_ms();
+        let now = l.model.unix_ms();
         l.model.read_formula_fixes();
         let mut d = derive_changed(&l.model, &l.ui, now, &scope);
         #[cfg(test)]
@@ -116,8 +116,9 @@ impl Workbench {
             && let Some(&line) = d.folded.get(&sel).or(d.win_of_node.get(&sel))
             && l.ui.reveal(&d.docks, line as NodeId)
         {
-            d = derive(&l.model, &l.ui, unix_ms());
+            d = derive(&l.model, &l.ui, l.model.unix_ms());
         }
+        l.model.save_dock_pick(&l.ui.dock_pick);
         l.was_selected = l.model.selected;
         l.ui.keep_homes(&d);
         l.ui.view_owners

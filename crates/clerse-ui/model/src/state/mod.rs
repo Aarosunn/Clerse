@@ -463,9 +463,11 @@ pub struct Model {
     cwd: String,
     pub home: Option<String>,
     pub daemon_paths: (String, String),
+    of: machine::Of,
     error_status: Option<String>,
     pub(super) closed: Option<String>,
     unreachable: Option<NoDaemon>,
+    unreachable_when_late: Option<NoDaemon>,
     pub pressed: Option<Press>,
     status_node: Option<(NodeId, String)>,
     stopping: Option<(stopping::Stoppable, String)>,
@@ -481,6 +483,7 @@ pub struct Model {
     menu_list_pending: bool,
     refused: Vec<Call>,
     pub(super) subscribed: Option<ProjectId>,
+    pub updates: crate::app::client::updates::Updates,
     pub views_made: Vec<clerse_protocol::ViewId>,
     pub first_texts: Vec<(NodeId, String)>,
     pub reply_notes: Vec<(NodeId, String)>,
@@ -650,7 +653,9 @@ impl Model {
             error_status: None,
             closed: None,
             unreachable: None,
+            unreachable_when_late: None,
             pressed: None,
+            of: Default::default(),
             status_node: None,
             stopping: None,
             in_place: HashMap::new(),
@@ -681,6 +686,7 @@ impl Model {
             menu_list_pending: false,
             refused: vec![],
             subscribed: None,
+            updates: Default::default(),
             views_made: vec![],
             first_texts: vec![],
             reply_notes: Vec::new(),
@@ -1077,6 +1083,7 @@ mod answer;
 pub mod away;
 pub use about::DESCRIPTION_MAX;
 pub(crate) mod canvas;
+mod caught_up;
 mod chat_read;
 mod chats;
 pub use chats::ADD_VIEWS_WINDOW;
@@ -1100,6 +1107,8 @@ mod keys;
 pub mod looks;
 mod lost;
 mod lost_answers;
+mod machine;
+pub use machine::{FarPath, MachineKey};
 mod nav;
 pub mod no_daemon;
 mod notes;

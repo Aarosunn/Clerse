@@ -92,7 +92,17 @@ impl Stage {
     }
 
     async fn window(&self) -> Window {
-        let mut client = self.env.client().await;
+        self.window_with(self.env.client().await).await
+    }
+
+    async fn client_of_one_app(&self) -> Client {
+        let mut client = self.env.stranger().await;
+        let who = json!({"key": self.env.key(), "client": "0123456789abcdef0123456789abcdef"});
+        client.ask("daemon.version", who).await;
+        client
+    }
+
+    async fn window_with(&self, mut client: Client) -> Window {
         client.wait = WAIT * 6;
         let project = client
             .ask("project.add", json!({"path": self.env.proj()}))
@@ -1124,10 +1134,10 @@ async fn keys_of_a_cut_connection_are_dropped() {
     assert_eq!(stage.keeper.was_asked_to("write"), 3, "0, a and z");
 }
 
-#[tokio::test]
-async fn keys_of_a_cut_connection_are_dropped_also_while_another_call_of_it_goes_on() {
+async fn waiting_keys_are_dropped_when<T>(it_ends: impl AsyncFnOnce(&Stage, Window) -> T) {
     let stage = Stage::new().await;
-    let (mut cut, mut other) = (stage.window().await, stage.window().await);
+    let mut cut = stage.window_with(stage.client_of_one_app().await).await;
+    let mut other = stage.window().await;
     let shell = other.opens().await.shell.0;
     let connections = stage.keeper.connections();
     let [open, write] = ["open", "write"].map(|call| stage.keeper.holds_the_next(call));
@@ -1141,7 +1151,7 @@ async fn keys_of_a_cut_connection_are_dropped_also_while_another_call_of_it_goes
     open.has_the_call().await;
     write.has_the_call().await;
     cut.until_all_is_taken().await;
-    drop(cut);
+    let _still_there = it_ends(&stage, cut).await;
     for _ in 0..3 {
         other.list().await;
     }
@@ -1156,6 +1166,17 @@ async fn keys_of_a_cut_connection_are_dropped_also_while_another_call_of_it_goes
         "its line stays"
     );
     open.lets_it_go_on().await;
+}
+
+#[tokio::test]
+async fn keys_of_a_cut_connection_are_dropped_also_while_another_call_of_it_goes_on() {
+    waiting_keys_are_dropped_when(async |_, cut| drop(cut)).await;
+}
+
+#[tokio::test]
+async fn keys_of_a_connection_are_dropped_when_a_newer_one_of_its_app_comes() {
+    waiting_keys_are_dropped_when(async |stage, older| (older, stage.client_of_one_app().await))
+        .await;
 }
 
 #[tokio::test]

@@ -24,6 +24,17 @@ CLERSE_CODEX_BIN=none CLERSE_AGY_BIN=none CLERSE_CLAUDE_BIN=$PWD/.target/debug/c
 
 These variables only reach a daemon that the window starts. If one is already running, stop it (`pkill -x clerse-daemon`) before you switch between fake and real. `CLERSE_SOCKET` and `CLERSE_DATA_DIR` leave your own data alone. The projects' own folders are then in `projects/` of the data folder; `CLERSE_HOME`, if set, wins (so the command drops it), and without both they are in `~/.clerse`.
 
+## A daemon on another machine
+
+There is no button for it yet. Write the machine into `machines.json` in the app's data folder, then start the app with its name:
+
+```sh
+echo '{"version":1,"machines":[{"name":"Server","ssh":"myserver"}]}' > ~/.local/share/clerse/machines.json
+CLERSE_MACHINE=Server .target/debug/clerse
+```
+
+`ssh` is the name you give to `ssh`, and your own settings, login agent and known hosts hold. Over there `~/.local/lib/clerse/current/clerse-daemon` must lie and a daemon must run already: the app neither installs nor starts one. The whole design: [REMOTE.md](spec/REMOTE.md). The tests use a machine of their own (`crates/clerse-far`).
+
 ## Checks
 
 - `just check`: `cargo fmt --check`, clippy with and without the `replay` feature, all tests, doc tests, and gpui's own tests.
@@ -221,10 +232,11 @@ line.cut_at_random(Way::Back, 0..50_000);     // or cut_after(way, bytes)
 
 | Path | What it is |
 |---|---|
-| `crates/clerse-protocol` | Every message, record and event of the socket (serde types), socket and data paths. No I/O but the key file (`key.rs`), which whoever opens or shares the socket uses. |
+| `crates/clerse-protocol` | Every message, record and event of the socket (serde types), socket and data paths. No I/O but the key file (`key.rs`), which whoever opens or shares the socket uses, and the look at who holds the data folder (`bridge.rs`). |
 | `crates/clerse-daemon` | SQLite store, permission bridge, session pool, socket server, the drivers for `claude`, `codex` and `agy`, features (side questions, chat, plan, context, views, …), and the stand-in CLIs. |
 | `crates/clerse-far` | For tests only: another machine behind `ssh`, with a daemon and the fake CLI, and a line to it with delay, little bandwidth and cuts. See [A far machine in a test](#a-far-machine-in-a-test). |
 | `crates/clerse-genui` | The figures an agent draws in a reply: reads the text of a `ui` block, lays it out, forms it and paints it. Knows neither the daemon nor the app; tried out in `dev/genui`. In the app: `crates/clerse-ui/src/figures/` puts them in the place of their code blocks. |
+| `crates/clerse-sprig` | What a sprig, an extension of Clerse, gives both programs: its name, its pieces as plain words, and the switch file. It knows neither the daemon nor the app; what needs a window is `sprig.rs` in `crates/clerse-ui/theme`. See [SPRIGS.md](spec/SPRIGS.md). The list is set once in a process, so a test that starts sprigs needs `cargo nextest`, which gives each test its own. |
 | `crates/clerse-ui` | The window (GPUI, program `clerse`), one folder per feature: what is drawn, and what takes keys and clicks. It names the modules of `clerse-model` as its own, so `crate::state` is found in both. |
 | `crates/clerse-ui/model` | `clerse-model`, what the window shows and why, without drawing it: the state, what one screen holds (`derive/`), undo, Markdown, the places on the canvas. It knows neither `clerse-ui` nor the daemon; its tests run without either. Helpers that tests of `clerse-ui` borrow are behind the feature `test-support`. |
 | `crates/clerse-math` | Math that is typed and drawn inside a text: what a key changes, reading and writing LaTeX, and where each sign and the cursor go. In an open bracket of a formula every key belongs to the formula, words too, until the bracket is closed or a new line, a backtick or a dollar ends it; the switch gives the typed text back. Between two dollar signs, as in code, no formula begins: a formula there turns back into the letters that were typed. It knows no window and no app; it holds the font STIX Two Math. |
