@@ -289,6 +289,14 @@ impl Sub {
         }
     }
 
+    fn another(&self) -> Self {
+        Self {
+            owner: self.owner.clone(),
+            is_lean: self.is_lean,
+            ..Self::default()
+        }
+    }
+
     fn shown(&self, view: View) -> View {
         match self.is_lean {
             true => pictures::left_out(view),

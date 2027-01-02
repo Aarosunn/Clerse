@@ -135,9 +135,13 @@ fn as_it_is_now(
             sub.started.extend(reply.map(Started::Reply));
             to_value(aside)
         }
-        Call::ViewCreate { .. } => to_value(views::get(app, first()?, &mut sub.views_seen)?),
+        Call::ViewCreate { .. } => {
+            let view = views::get(app, first()?, &mut sub.views_seen)?;
+            to_value(sub.shown(view))
+        }
         Call::ViewUpdate { view_id, .. } | Call::ViewRestore { view_id } => {
-            to_value(views::get(app, view_id, &mut sub.views_seen)?)
+            let view = views::get(app, view_id, &mut sub.views_seen)?;
+            to_value(sub.shown(view))
         }
         Call::FolderAnswer {
             project_id,

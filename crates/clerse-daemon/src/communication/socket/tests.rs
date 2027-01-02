@@ -1268,5 +1268,5 @@ async fn a_repeat_that_waited_still_finds_the_uploads_of_its_own_connection() {
     let Outcome::Error(e) = answer.unwrap().outcome else {
         panic!("there is no such project folder");
     };
-    assert_eq!(e.code, ErrorCode::NotAllowed, "{}", e.message);
+    assert_eq!(e.code, ErrorCode::NotFound, "{}", e.message);
 }
