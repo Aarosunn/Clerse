@@ -371,6 +371,7 @@ fn a_file_of_the_unsent_message_waits_with_it(cx: &mut TestAppContext) {
         name: name.into(),
         media_type: None,
         data: "a file".into(),
+        upload: None,
     };
     let files = |cx: &mut VisualTestContext| {
         wb.read_with(cx, |t, _| {

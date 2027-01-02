@@ -79,6 +79,7 @@ fn view(id: clerse_protocol::ViewId) -> clerse_protocol::View {
             media_type: None,
             data: None,
             versions: vec![],
+            data_bytes: None,
         },
         place: None,
         calls: vec![],
@@ -331,7 +332,8 @@ fn a_labelled_layout_save_is_undoable_and_shows_at_once() {
         calls,
         vec![Call::CanvasSet {
             project_id: 1,
-            layout: at(50.)
+            layout: at(50.),
+            seen: None
         }]
     );
     assert_eq!(m.layout, Some(at(50.)));
@@ -397,6 +399,7 @@ fn a_change_refused_after_another_windows_goes_on_top_of_it() {
     let set = |layout: &CanvasLayout| Call::CanvasSet {
         project_id: 1,
         layout: layout.clone(),
+        seen: None,
     };
     assert_eq!(again, vec![set(&both)]);
     assert_eq!(m.layout, Some(both));
@@ -488,6 +491,7 @@ fn a_first_save_that_was_refused_goes_again_unless_the_other_window_has_that_sec
             let set = again.clone().map(|layout| Call::CanvasSet {
                 project_id: 1,
                 layout,
+                seen: None,
             });
             assert_eq!(sent, Vec::from_iter(set));
             assert_eq!(m.layout.as_ref(), Some(again.as_ref().unwrap_or(&stored)));

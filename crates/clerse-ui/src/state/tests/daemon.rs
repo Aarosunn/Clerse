@@ -20,6 +20,7 @@ fn a_note_goes_by_the_answer_to_its_own_call() {
             media_type: None,
             data: None,
             versions: vec![],
+            data_bytes: None,
         },
     };
     let note = json!({"id": 7, "project_id": 1, "state": "open", "created_at": 0, "updated_at": 0,
@@ -2013,6 +2014,7 @@ fn u_takes_back_a_new_note() {
             media_type: None,
             data: None,
             versions: vec![],
+            data_bytes: None,
         };
         if text == Some("fn main() {}") {
             item.kind = clerse_protocol::ViewKind::File;

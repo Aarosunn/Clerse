@@ -181,6 +181,11 @@ mod tests {
                 replaced: false,
                 locked: false,
                 pid: 0,
+                can: vec![],
+                machine: None,
+                at: None,
+                now: None,
+                lean: false,
             }))
             .unwrap()
         };

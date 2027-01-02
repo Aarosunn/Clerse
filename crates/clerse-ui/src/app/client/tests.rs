@@ -92,6 +92,11 @@ fn fake_daemon_with(
                             replaced,
                             locked: false,
                             pid: 4321,
+                            can: vec![],
+                            machine: None,
+                            at: None,
+                            now: None,
+                            lean: false,
                         };
                         Outcome::Result(serde_json::to_value(v).unwrap())
                     }
@@ -101,6 +106,7 @@ fn fake_daemon_with(
                 let answer = encode(&Response {
                     id: req.id,
                     outcome,
+                    again: false,
                 });
                 stream.write_all(answer.as_bytes()).unwrap();
                 if stops {
@@ -136,6 +142,8 @@ fn found(
 const VERSION: Call = Call::DaemonVersion {
     key: None,
     tells_user: true,
+    client: None,
+    lean: false,
 };
 const OLD: Option<u32> = Some(PROTOCOL - 1);
 
@@ -182,8 +190,14 @@ fn daemon_of(version: &'static str, socket: &Path, protocol: u32, key: &'static 
             for line in BufReader::new(stream.try_clone().unwrap()).lines() {
                 let Ok(line) = line else { break };
                 let req: Request = serde_json::from_str(&line).unwrap();
+                assert_eq!(req.once, None);
                 let given = match req.call {
-                    Call::DaemonVersion { key, .. } => key,
+                    Call::DaemonVersion {
+                        key,
+                        tells_user: _,
+                        client: None,
+                        lean: false,
+                    } => key,
                     other => panic!("before the door is open: {other:?}"),
                 };
                 let outcome = match given {
@@ -200,12 +214,21 @@ fn daemon_of(version: &'static str, socket: &Path, protocol: u32, key: &'static 
                             replaced: false,
                             locked: given.is_none(),
                             pid: 4321,
+                            can: vec![],
+                            machine: None,
+                            at: None,
+                            now: None,
+                            lean: false,
                         };
                         Outcome::Result(serde_json::to_value(version).unwrap())
                     }
                 };
                 let id = req.id;
-                let answer = encode(&Response { id, outcome });
+                let answer = encode(&Response {
+                    id,
+                    outcome,
+                    again: false,
+                });
                 stream.write_all(answer.as_bytes()).unwrap();
             }
         }
@@ -518,10 +541,16 @@ fn runs(socket: &Path, started_at: i64, put_aside: Option<String>) -> mpsc::Send
             replaced: false,
             locked: false,
             pid: 4321,
+            can: vec![],
+            machine: None,
+            at: None,
+            now: None,
+            lean: false,
         };
         let answer = encode(&Response {
             id: serde_json::from_str::<Request>(&line).unwrap().id,
             outcome: Outcome::Result(serde_json::to_value(version).unwrap()),
+            again: false,
         });
         stream.write_all(answer.as_bytes()).unwrap();
         over.recv().unwrap_err();
@@ -589,6 +618,7 @@ fn round_trip_over_a_real_socket() {
         let resp = Response {
             id: req.id,
             outcome: Outcome::Result(serde_json::json!([])),
+            again: false,
         };
         s.write_all(encode(&resp).as_bytes()).unwrap();
         s.write_all(b"not json\n").unwrap();
@@ -630,7 +660,13 @@ fn a_list_of_nodes_is_read_as_nodes() {
         "id": 7, "project_id": 1, "parent_id": null, "role": "user", "status": "done",
         "content": {"text": "hi"}, "claude_session_id": null, "created_at": 0
     });
-    let answer = |id, outcome| encode(&Response { id, outcome });
+    let answer = |id, outcome| {
+        encode(&Response {
+            id,
+            outcome,
+            again: false,
+        })
+    };
     let lists = Lists::default();
     lists.lock().unwrap().extend([4, 5]);
     let ok = |v: serde_json::Value| Outcome::Result(v);

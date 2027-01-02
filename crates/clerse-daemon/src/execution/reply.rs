@@ -18,7 +18,14 @@ pub(crate) fn save(app: &App, node: &Node) {
 
 pub(crate) fn tell(app: &App, node: &Node, event: Event) {
     let from_agent = node.content.agent_id;
-    app.emit(node.project_id, EventMsg { from_agent, event });
+    app.emit(
+        node.project_id,
+        EventMsg {
+            from_agent,
+            event,
+            n: None,
+        },
+    );
 }
 
 pub(crate) fn thought_over(node: &mut Node) {

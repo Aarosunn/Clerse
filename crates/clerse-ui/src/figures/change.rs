@@ -326,6 +326,7 @@ mod tests {
             media_type: None,
             data: None,
             versions: vec![],
+            data_bytes: None,
         }
     }
 
@@ -430,6 +431,7 @@ mod tests {
                 unlink: false,
                 place: None,
                 tile: false,
+                seen: None
             }]
         );
 

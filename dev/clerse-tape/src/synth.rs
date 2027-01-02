@@ -114,10 +114,18 @@ impl Builder {
     fn call(&mut self, call: Call, result: Value) {
         self.next_req += 1;
         let id = self.next_req;
-        self.push(Dir::ClientToDaemon, &Request { id, call });
+        self.push(
+            Dir::ClientToDaemon,
+            &Request {
+                id,
+                once: None,
+                call,
+            },
+        );
         self.t += 2;
         let res = Response {
             id,
+            again: false,
             outcome: Outcome::Result(result),
         };
         self.push(Dir::DaemonToClient, &res);

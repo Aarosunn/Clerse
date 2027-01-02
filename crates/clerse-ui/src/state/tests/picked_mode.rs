@@ -33,6 +33,7 @@ fn picture() -> AttachmentInput {
         media_type: Some("image/png".into()),
         kind: AttachmentKind::Image,
         data: "AAAA".into(),
+        upload: None,
     }
 }
 

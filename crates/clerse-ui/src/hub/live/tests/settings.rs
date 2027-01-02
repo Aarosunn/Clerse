@@ -672,7 +672,7 @@ fn the_daemon_page_lists_every_running_shell_also_of_a_branch_that_is_gone() {
     );
     assert_eq!(
         click(&mut st, &l, Click::StopShell(2)),
-        Some(Action::Send(Call::ShellStop { shell_id: 2 }))
+        Some(Action::Send(Box::new(Call::ShellStop { shell_id: 2 })))
     );
 }
 
@@ -985,12 +985,12 @@ fn the_usage_headers_fold_by_keys_and_click() {
 fn an_accounts_name_is_edited_in_its_header() {
     let l = two_accounts();
     let name = |id, name: &str| {
-        Some(Action::Send(Call::AccountUpdate {
+        Some(Action::Send(Box::new(Call::AccountUpdate {
             account_id: id,
             name: Some(name.into()),
             bin: None,
             config_dir: None,
-        }))
+        })))
     };
     let renaming = |st: &MenuState| -> Vec<Option<String>> {
         usage_page(&l, st).into_iter().map(|u| u.renaming).collect()
@@ -1040,12 +1040,12 @@ fn an_account_is_added_with_a_name_and_a_folder_and_a_refusal_keeps_the_text() {
     type_in(&mut st, &l, "Spare");
     assert_eq!(key(&mut st, &l, "enter"), None);
     type_in(&mut st, &l, "/home/me/.claude-3");
-    let sent = Some(Action::Send(Call::AccountAdd {
+    let sent = Some(Action::Send(Box::new(Call::AccountAdd {
         driver: Driver::Claude,
         name: "Spare".into(),
         bin: None,
         config_dir: Some("/home/me/.claude-3".into()),
-    }));
+    })));
     assert_eq!(key(&mut st, &l, "enter"), sent);
     assert_eq!(key(&mut st, &l, "enter"), None, "sent once");
     let Some(Action::Send(call)) = &sent else {
@@ -1377,13 +1377,13 @@ fn a_folders_answer_is_a_row_and_a_click_turns_it_round() {
     assert_eq!(rows.len(), 1, "there is no other answer about Antigravity");
     assert_eq!((rows[0].name.as_str(), &rows[0].path), ("dotfiles", &None));
     assert_eq!(rows[0].answered, used);
-    let turned = Action::Send(Call::FolderAnswer {
+    let turned = Action::Send(Box::new(Call::FolderAnswer {
         project_id: 2,
         path: Some("/real".into()),
         driver: clerse_protocol::Driver::Claude,
         answer: FolderChoice::No,
         seen: None,
-    });
+    }));
     assert_eq!(click(&mut st, &l, Click::Folder(used)), Some(turned));
     assert_eq!(click(&mut st, &l, Click::Folder(start_anyway)), None);
 }
@@ -1415,13 +1415,13 @@ fn an_added_repos_answer_is_a_row_with_its_folders_name_and_path_and_is_turned_r
             ("api", "/work/api"),
         ]
     );
-    let turned = Action::Send(Call::FolderAnswer {
+    let turned = Action::Send(Box::new(Call::FolderAnswer {
         project_id: 1,
         path: Some("/work/api".into()),
         driver: clerse_protocol::Driver::Claude,
         answer: FolderChoice::Yes,
         seen: None,
-    });
+    }));
     let row = Click::Folder(rows[3].answered.clone());
     assert_eq!(click(&mut st, &l, row.clone()), Some(turned));
     l.folders.to_mut()[3].answer = FolderChoice::Yes;
@@ -1438,7 +1438,7 @@ fn the_answer_to_a_closed_form_does_not_count_for_the_next_one() {
         key(st, &l, "enter");
         type_in(st, &l, &format!("/home/me/{name}"));
         match key(st, &l, "enter") {
-            Some(Action::Send(call)) => call,
+            Some(Action::Send(call)) => *call,
             other => panic!("{other:?}"),
         }
     };

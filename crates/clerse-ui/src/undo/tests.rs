@@ -394,6 +394,7 @@ fn an_equal_call_without_a_token_never_takes_an_entrys_place() {
     let set = Call::CanvasSet {
         project_id: 1,
         layout: CanvasLayout::default(),
+        seen: None,
     };
     u.push(c, Entry::new("move", vec![set.clone()], vec![]));
     let id = u.undo(c).unwrap().id();

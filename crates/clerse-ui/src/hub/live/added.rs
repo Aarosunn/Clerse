@@ -39,10 +39,12 @@ pub fn begin_add(st: &mut MenuState, live: &Live, path: String) -> Call {
 
 pub(super) fn begin_create(st: &mut MenuState, live: &Live) -> Action {
     let name = std::mem::take(&mut st.text).trim().to_string();
-    Action::Send(begin(st, live, |collection_id| Call::ProjectCreate {
-        name: Some(name).filter(|n| !n.is_empty()),
-        collection_id,
-    }))
+    Action::Send(Box::new(begin(st, live, |collection_id| {
+        Call::ProjectCreate {
+            name: Some(name).filter(|n| !n.is_empty()),
+            collection_id,
+        }
+    })))
 }
 
 fn begin(st: &mut MenuState, live: &Live, call: impl FnOnce(Option<CollectionId>) -> Call) -> Call {

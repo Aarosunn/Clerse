@@ -212,6 +212,8 @@ fn who_is_from_an_agent_or_not_to_be_seen_opens_nothing_with_the_right_key() {
     let open = |key: &str| Call::DaemonVersion {
         key: Some(key.into()),
         tells_user: false,
+        client: None,
+        lean: false,
     };
     assert_eq!(judge(Some(KEY), None, &open(KEY)), Ok(true));
     for why in [AGENTS_SHELL, UNSEEN, ELSEWHERE] {
@@ -222,6 +224,8 @@ fn who_is_from_an_agent_or_not_to_be_seen_opens_nothing_with_the_right_key() {
         let version = Call::DaemonVersion {
             key: None,
             tells_user: true,
+            client: None,
+            lean: false,
         };
         assert_eq!(judge(Some(KEY), Some(why), &version), Ok(false));
     }

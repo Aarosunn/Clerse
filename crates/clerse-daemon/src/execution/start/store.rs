@@ -206,6 +206,7 @@ impl Attached {
             name: name.into(),
             media_type: None,
             data,
+            upload: None,
         };
         self.add(new_attachment(input, None))
     }

@@ -162,6 +162,7 @@ mod tests {
                 text: "a".into(),
                 offset: None,
             },
+            n: None,
         }
     }
 

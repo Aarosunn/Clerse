@@ -45,6 +45,8 @@ impl Client {
         c.call(Call::DaemonVersion {
             key,
             tells_user: false,
+            client: None,
+            lean: false,
         });
         c
     }
@@ -56,7 +58,12 @@ impl Client {
     pub(crate) fn ask(&mut self, call: Call) -> Result<Value, RpcError> {
         let id = self.next;
         self.next += 1;
-        let mut line = serde_json::to_string(&Request { id, call }).unwrap();
+        let mut line = serde_json::to_string(&Request {
+            id,
+            call,
+            once: None,
+        })
+        .unwrap();
         line.push('\n');
         self.wr.write_all(line.as_bytes()).unwrap();
         loop {

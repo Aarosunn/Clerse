@@ -228,11 +228,11 @@ pub(in crate::hub::live) fn set_for_agents(
         return None;
     }
     agents.sent.push(setting);
-    Some(Action::Send(Call::SettingsSet {
+    Some(Action::Send(Box::new(Call::SettingsSet {
         scope: s("global"),
         key: s(setting.key()),
         value: setting.value(),
-    }))
+    })))
 }
 
 pub(in crate::hub::live) fn type_limit(st: &mut MenuState, limit: Limit) {

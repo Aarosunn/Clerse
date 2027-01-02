@@ -38,6 +38,7 @@ fn update(id: ViewId, place: Option<ViewPlace>, link: Option<NodeId>) -> Call {
         unlink: link.is_none(),
         place,
         tile: place.is_none(),
+        seen: None,
     }
 }
 
@@ -115,6 +116,7 @@ pub fn rename(model: &mut Model, id: ViewId, title: &str) -> Vec<Call> {
         unlink: false,
         place: None,
         tile: false,
+        seen: None,
     };
     let (undo, redo) = (item(&v.item.title), item(title));
     model.act("rename View", vec![undo], vec![redo])
