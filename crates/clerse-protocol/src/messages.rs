@@ -10,6 +10,7 @@ use crate::records::{ShellName, TerminalBytes, TerminalId};
 use serde::{Deserialize, Serialize};
 use serde_json::Value;
 use std::collections::BTreeMap;
+use std::fmt;
 
 #[derive(Serialize, Deserialize, Debug, Clone, PartialEq)]
 pub struct Request {
@@ -702,11 +703,23 @@ pub struct Response {
     pub outcome: Outcome,
 }
 
-#[derive(Serialize, Deserialize, Debug, Clone, PartialEq)]
+#[derive(Serialize, Deserialize, Clone, PartialEq)]
 #[serde(rename_all = "snake_case")]
 pub enum Outcome {
     Result(Value),
     Error(RpcError),
+}
+
+impl fmt::Debug for Outcome {
+    fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
+        match self {
+            Self::Result(value) => match value["pieces"].as_array() {
+                Some(pieces) => write!(f, "Result({} pieces of a terminal)", pieces.len()),
+                None => f.debug_tuple("Result").field(value).finish(),
+            },
+            Self::Error(error) => f.debug_tuple("Error").field(error).finish(),
+        }
+    }
 }
 
 #[derive(Serialize, Deserialize, Debug, Clone, PartialEq)]
