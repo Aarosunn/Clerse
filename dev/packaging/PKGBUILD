@@ -1,4 +1,4 @@
-# Builds Clerse from this checkout (no download): `cd dev/packaging && makepkg -f`.
+# Builds Clerse from this checkout: `cd dev/packaging && makepkg -f`. Cargo fetches the Rust packages and the terminal engine's archives.
 
 _root="$(cd "$(dirname "${BASH_SOURCE[0]}")/../.." && pwd)"
 
@@ -17,6 +17,8 @@ optdepends=('vulkan-driver: Vulkan for your GPU (mesa or the vendor driver); the
             'yazi: the folder picker for new workspaces (with $TERMINAL set)'
             'xdg-desktop-portal: the system file and folder dialogs (attachments, and folders when yazi cannot run)')
 makedepends=('cargo')
+# Zig builds the terminal engine, unless a ready library is given.
+[[ -v CLERSE_VT_LIBRARY ]] || makedepends+=('zig')
 # !buildflags: makepkg's own compiler flags would override the profile in Cargo.toml (a small daemon) and tie the package to one CPU.
 options=('!lto' '!debug' '!buildflags')
 install=clerse.install
@@ -29,10 +31,22 @@ build() {
   cargo build --release --locked --bin clerse --bin clerse-daemon
 }
 
+_licence() {
+  install -Dm644 "$_root/$1" "$pkgdir/usr/share/licenses/$pkgname/$2"
+}
+
 package() {
   install -Dm755 "$_root/.target/release/clerse" "$pkgdir/usr/bin/clerse"
   install -Dm755 "$_root/.target/release/clerse-daemon" "$pkgdir/usr/bin/clerse-daemon"
   install -Dm644 "$_root/dev/packaging/clerse.desktop" "$pkgdir/usr/share/applications/clerse.desktop"
   install -Dm644 "$_root/dev/packaging/clerse.svg" "$pkgdir/usr/share/icons/hicolor/scalable/apps/clerse.svg"
   install -Dm644 "$_root/LICENSE" "$pkgdir/usr/share/licenses/$pkgname/LICENSE"
+  _licence crates/clerse-ui/theme/assets/commands.LICENSE fig-commands.txt
+  _licence crates/clerse-ui/theme/assets/icons/LICENSE icons.txt
+  _licence crates/clerse-ui/theme/assets/fonts/OFL.txt geist-fonts.txt
+  _licence crates/clerse-math/fonts/OFL.txt stix-two-math-font.txt
+  local part
+  for part in ghostty simdutf simdutf-pytorch highway uucode uucode-unicode hoehrmann-utf8 wuffs translate_c; do
+    _licence "crates/clerse-term/licenses/$part.txt" "$part.txt"
+  done
 }
