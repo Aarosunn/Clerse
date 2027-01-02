@@ -100,6 +100,7 @@ mod two_wait;
 mod unsent;
 mod unsent_branch;
 mod versions;
+mod versions_kept;
 mod views;
 mod views_windows;
 mod window_head;

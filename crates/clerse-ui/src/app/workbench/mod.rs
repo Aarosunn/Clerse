@@ -350,6 +350,7 @@ impl Workbench {
         let mut l = Live::new("");
         l.model = model;
         l.ui.minimap = false;
+        l.ui.dock_pick = l.model.saved_dock_pick();
         let empty = Scene {
             crumb: vec![],
             sections: vec![],

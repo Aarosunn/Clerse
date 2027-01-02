@@ -1,4 +1,6 @@
+use clerse_protocol::NodeId;
 use serde::{Deserialize, Serialize};
+use std::collections::HashMap;
 use std::io::Write;
 use std::path::{Path, PathBuf};
 
@@ -7,6 +9,7 @@ use std::path::{Path, PathBuf};
 pub struct UiPrefs {
     pub sidebar_collapsed: bool,
     pub closed_said: bool,
+    pub dock_pick: HashMap<NodeId, NodeId>,
 }
 
 pub fn path() -> PathBuf {
@@ -15,10 +18,12 @@ pub fn path() -> PathBuf {
 
 impl UiPrefs {
     pub fn load(path: &Path) -> Self {
-        std::fs::read_to_string(path)
-            .ok()
-            .and_then(|s| serde_json::from_str(&s).ok())
-            .unwrap_or_default()
+        Self::read(path).unwrap_or_default()
+    }
+
+    pub fn read(path: &Path) -> Option<Self> {
+        let text = std::fs::read_to_string(path).ok()?;
+        serde_json::from_str(&text).ok()
     }
 
     pub fn save(&self, path: &Path) {
@@ -56,6 +61,7 @@ mod tests {
         let p = UiPrefs {
             sidebar_collapsed: true,
             closed_said: true,
+            dock_pick: [(3, 5), (7, 9)].into(),
         };
         p.save(&file);
         assert_eq!(UiPrefs::load(&file), p);
@@ -66,8 +72,8 @@ mod tests {
         let old = r#"{"sidebar_collapsed": true, "details_collapsed": true, "suggested_collapsed": false}"#;
         std::fs::write(&file, old).unwrap();
         let unsaid = UiPrefs {
-            closed_said: false,
-            ..p
+            sidebar_collapsed: true,
+            ..UiPrefs::default()
         };
         assert_eq!(UiPrefs::load(&file), unsaid);
         let _ = std::fs::remove_dir_all(&dir);
