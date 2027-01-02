@@ -10,10 +10,9 @@ use gpui::{
 };
 
 use crate::canvas::camera::{ALL_ZOOM_MIN, ZOOM_MAX, zoom_by_hand};
-use crate::canvas::layout::CHAT_MAX_W;
 use crate::canvas::room::Beside;
 use crate::canvas::scene::{Rect, Scene, Section, SectionId, WinId};
-use crate::chat::note_editor::NoteEditor;
+use crate::chat::note_editor::{KeysOnly, NoteEditor};
 use crate::chat::stream::Lit;
 use crate::chat::window::ThreadWindow;
 
@@ -717,13 +716,8 @@ pub fn canvas(world: World, camera: Camera, cx: &App) -> AnyElement {
         .h(px(screen.h))
         .overflow_hidden()
         .child(inner)
-        .children(box_out_of_view.map(|(_, field)| field_painted_for_its_keys(field)))
+        .children(box_out_of_view.map(|(_, field)| KeysOnly(field)))
         .into_any_element()
-}
-
-pub(crate) fn field_painted_for_its_keys(field: Entity<NoteEditor>) -> gpui::Div {
-    let field = div().absolute().right_0().w(u(CHAT_MAX_W)).child(field);
-    div().absolute().size_0().overflow_hidden().child(field)
 }
 
 pub fn size_f(s: Size<Pixels>) -> (f32, f32) {

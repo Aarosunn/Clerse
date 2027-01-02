@@ -317,8 +317,6 @@ impl Workbench {
 
     pub(super) fn box_without_window(&self) -> Option<impl IntoElement + use<>> {
         self.live_ref()?.model.coming.typing()?;
-        Some(crate::canvas::paint::field_painted_for_its_keys(
-            self.input.clone(),
-        ))
+        Some(crate::chat::note_editor::KeysOnly(self.input.clone()))
     }
 }
