@@ -666,6 +666,21 @@ async fn a_start_works_with_all_places_taken_when_its_own_shell_has_ended() {
 }
 
 #[tokio::test]
+async fn a_start_that_finds_no_place_and_can_make_none_leaves_the_card_as_it_was() {
+    let stage = Stage::new().await;
+    let mut window = stage.window().await;
+    let old = window.opens().await;
+    for _ in 1..MOST {
+        window.opens().await;
+    }
+    stage.keeper.shell_ends(&old.shell.0, 3);
+    stage.keeper.refuses_to_close();
+    let before = window.list().await;
+    assert_eq!(code(window.try_start(old.id).await), "busy");
+    assert_eq!(window.list().await, before);
+}
+
+#[tokio::test]
 async fn the_text_of_an_ended_shell_outlives_a_start_that_fails() {
     let stage = Stage::new().await;
     let (mut window, mut other) = (stage.window().await, stage.window().await);

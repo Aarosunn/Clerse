@@ -35,7 +35,7 @@ const MAX_NAME: usize = 80;
 #[derive(Default)]
 pub(crate) struct Terminals {
     keeper: Arc<Keeper>,
-    a_window_reached_it: Arc<Notify>,
+    look_again: Arc<Notify>,
     being_changed: Mutex<Vec<ShellName>>,
     last_used_by: Mutex<HashMap<ShellName, Vec<u64>>>,
     windows: AtomicU64,
@@ -98,7 +98,7 @@ pub(crate) struct Window {
 impl Window {
     pub(crate) fn new(app: &App) -> Arc<Self> {
         let terminals = app.terminals.clone();
-        let hears = Hears::Connected(terminals.a_window_reached_it.clone());
+        let hears = Hears::Connected(terminals.look_again.clone());
         let (line, serves) = Line::to(terminals.keeper.clone(), hears);
         app.spawn(serves);
         Arc::new(Self {
@@ -147,7 +147,13 @@ async fn look(line: &Line) -> Seen {
             }
             Err(Fail::NoKeeper) => return Seen::Nobody,
             Err(Fail::NotAsked | Fail::NotAnswered) => {}
-            Err(Fail::NotReached | Fail::NotInTime | Fail::OtherVersion | Fail::Said(_)) => break,
+            Err(
+                Fail::NotReached
+                | Fail::NotInTime
+                | Fail::OtherVersion
+                | Fail::TooManyCalls
+                | Fail::Said(_),
+            ) => break,
         }
     }
     Seen::Away
@@ -197,6 +203,11 @@ fn tell(app: &App, _changed_or_closed: &Card) {
 
 fn no_terminal(id: TerminalId) -> RpcError {
     not_found(format!("no terminal {id}"))
+}
+
+fn open_card(app: &App, id: TerminalId) -> Result<Option<Card>, RpcError> {
+    let card = app.store.terminal(id).map_err(internal)?;
+    Ok(card.filter(|card| card.closed_at.is_none()))
 }
 
 fn is_of_an_open_card(app: &App, shell: &ShellName) -> Result<(), RpcError> {
@@ -266,9 +277,10 @@ fn find_folder(app: &App, project: ProjectId, node: Option<NodeId>) -> Result<St
     folder.ok_or_else(|| bad_request("path is not valid UTF-8"))
 }
 
-struct NotOpened {
-    why: RpcError,
-    may_run: bool,
+enum NotOpened {
+    Refused(RpcError),
+    Full(RpcError),
+    MayRun(RpcError),
 }
 
 async fn open_shell(
@@ -293,7 +305,7 @@ async fn open_shell(
             Ok(answer) => {
                 app.terminals.is_used(&card.shell, window.id);
                 let held = read_answer(answer.value);
-                return held.map_err(|why| NotOpened { why, may_run: true });
+                return held.map_err(NotOpened::MayRun);
             }
             Err(fail) => fail,
         };
@@ -302,31 +314,32 @@ async fn open_shell(
                 may_run = false;
                 why = internal("The process that keeps the terminals ends as it starts.");
                 let started = app.terminals.keeper.start().await;
-                started.map_err(|why| NotOpened { why, may_run })?;
+                started.map_err(NotOpened::Refused)?;
             }
             Fail::NotAsked | Fail::NotAnswered => {
                 may_run |= fail == Fail::NotAnswered;
                 why = fail.into_words();
             }
             Fail::OtherVersion => {
-                let why = internal(
+                return Err(NotOpened::Refused(internal(
                     "The terminals that are open belong to another version of Clerse. A new one \
                      can be opened once they are closed.",
-                );
-                return Err(NotOpened {
-                    why,
-                    may_run: false,
-                });
+                )));
             }
-            Fail::NotInTime | Fail::NotReached | Fail::Said(_) => {
-                let was_refused = matches!(fail, Fail::Said(_));
-                may_run = !was_refused && (may_run || fail == Fail::NotInTime);
+            Fail::Said(why) if why.code == ErrorCode::Busy => return Err(NotOpened::Full(why)),
+            Fail::Said(why) => return Err(NotOpened::Refused(why)),
+            Fail::NotInTime | Fail::NotReached | Fail::TooManyCalls => {
+                may_run |= fail == Fail::NotInTime;
                 why = fail.into_words();
                 break;
             }
         }
     }
-    Err(NotOpened { why, may_run })
+    Err(if may_run {
+        NotOpened::MayRun(why)
+    } else {
+        NotOpened::Refused(why)
+    })
 }
 
 async fn unless_closed_meanwhile(
@@ -358,18 +371,29 @@ pub(crate) async fn open(
     let card = card.map_err(internal)?;
     match open_shell(app, window, &card, size).await {
         Ok(held) => unless_closed_meanwhile(app, window, card, held).await,
-        Err(NotOpened { why, may_run }) => {
-            if may_run {
-                tell(app, &card);
-            } else {
-                app.store.remove_terminal(card.id).map_err(internal)?;
-            }
+        Err(NotOpened::MayRun(why)) => {
+            tell(app, &card);
+            Err(why)
+        }
+        Err(NotOpened::Refused(why) | NotOpened::Full(why)) => {
+            app.store.remove_terminal(card.id).map_err(internal)?;
             Err(why)
         }
     }
 }
 
 pub(crate) async fn start(
+    app: &App,
+    window: &Window,
+    id: TerminalId,
+    size: Size,
+) -> Result<Terminal, RpcError> {
+    let started = give_a_new_shell(app, window, id, size).await;
+    app.terminals.look_again.notify_one();
+    started
+}
+
+async fn give_a_new_shell(
     app: &App,
     window: &Window,
     id: TerminalId,
@@ -390,10 +414,19 @@ pub(crate) async fn start(
     Folder::found(app, old.folder.as_ref()).map_err(in_words_for_a_terminal)?;
     let name = shell::new_name().map_err(internal)?;
     let _opens = app.terminals.changes(&name);
-    let card = app.store.change_shell(&old.shell, &name, None);
-    let card = card.map_err(internal)?;
-    let card = card.ok_or_else(|| bad_request("this terminal has another shell by now"))?;
-    match open_shell(app, window, &card, size).await {
+    let _keeps_its_text = old_has_ended.then(|| app.terminals.changes(&old.shell));
+    let Some(card) = app.store.take_shell(&old, &name).map_err(internal)? else {
+        open_card(app, id)?.ok_or_else(|| no_terminal(id))?;
+        return Err(bad_request("this terminal has another shell by now"));
+    };
+    let mut opened = open_shell(app, window, &card, size).await;
+    if old_has_ended
+        && matches!(opened, Err(NotOpened::Full(_)))
+        && close_shell(&window.line, &old.shell, true).await.is_ok()
+    {
+        opened = open_shell(app, window, &card, size).await;
+    }
+    match opened {
         Ok(held) => {
             app.terminals.forget(&old.shell);
             if old_has_ended && close_shell(&window.line, &old.shell, true).await.is_err() {
@@ -401,13 +434,13 @@ pub(crate) async fn start(
             }
             unless_closed_meanwhile(app, window, card, held).await
         }
-        Err(NotOpened { why, may_run }) => {
-            if may_run {
-                tell(app, &card);
-            } else {
-                let as_before = (app.store).change_shell(&name, &old.shell, old.closed_at);
-                as_before.map_err(internal)?;
-            }
+        Err(NotOpened::MayRun(why)) => {
+            tell(app, &card);
+            Err(why)
+        }
+        Err(NotOpened::Refused(why) | NotOpened::Full(why)) => {
+            let as_before = app.store.give_shell_back(&name, &old);
+            as_before.map_err(internal)?;
             Err(why)
         }
     }
@@ -419,8 +452,7 @@ pub(crate) async fn get(
     id: TerminalId,
 ) -> Result<Option<Terminal>, RpcError> {
     let (seen, being_changed) = app.terminals.look(&window.line).await;
-    let card = app.store.terminal(id).map_err(internal)?;
-    let card = card.filter(|card| card.closed_at.is_none());
+    let card = open_card(app, id)?;
     Ok(card.map(|card| seen.terminal(card, &being_changed)))
 }
 
@@ -475,18 +507,19 @@ async fn close_card(
     line: &Line,
     shell: &ShellName,
     anyway: bool,
-) -> Result<(), RpcError> {
+) -> Result<bool, RpcError> {
     let _closes = app.terminals.changes(shell);
     let was_there = close_shell(line, shell, anyway).await? == Shell::Closed;
-    if let Some(card) = app.store.close_terminal(shell).map_err(internal)? {
-        tell(app, &card);
+    let closed = app.store.close_terminal(shell).map_err(internal)?;
+    if let Some(card) = &closed {
+        tell(app, card);
     }
     app.terminals.forget(shell);
     let may_have_opened_meanwhile = !was_there;
     if may_have_opened_meanwhile {
         close_shell(line, shell, true).await?;
     }
-    Ok(())
+    Ok(closed.is_some())
 }
 
 pub(crate) async fn close(
@@ -495,10 +528,14 @@ pub(crate) async fn close(
     id: TerminalId,
     anyway: bool,
 ) -> Result<(), RpcError> {
-    let card = app.store.terminal(id).map_err(internal)?;
-    let card = card.filter(|card| card.closed_at.is_none());
-    let card = card.ok_or_else(|| no_terminal(id))?;
-    close_card(app, &window.line, &card.shell, anyway).await
+    let mut card = open_card(app, id)?.ok_or_else(|| no_terminal(id))?;
+    while !close_card(app, &window.line, &card.shell, anyway).await? {
+        match open_card(app, id)? {
+            Some(with_another_shell) => card = with_another_shell,
+            None => break,
+        }
+    }
+    Ok(())
 }
 
 pub(crate) struct Wanted {
