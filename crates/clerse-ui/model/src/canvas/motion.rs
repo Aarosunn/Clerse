@@ -1060,11 +1060,14 @@ mod tests {
                 name: "Views".into(),
                 cards: 1,
                 own: false,
+                kind: clerse_protocol::CardKind::View,
+                running: false,
             }];
         } else {
             t.views = vec![ViewsWin {
                 chat: 1,
                 id: 3,
+                kind: clerse_protocol::CardKind::View,
                 frame: r(430., 66., 200., 240.),
                 name: "Views".into(),
                 cards: vec![card],

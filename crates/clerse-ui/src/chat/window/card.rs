@@ -351,7 +351,9 @@ impl ThreadWindow {
             Body::Note { .. } => self.note_body(),
             Body::Copy(copy) => self.copy_body(copy),
             Body::Figure { source, takes_btw } => self.figure_body(source, *takes_btw),
-            Body::Thread { .. } | Body::Empty => div().into_any_element(),
+            Body::Thread { .. } | Body::LiveTerminal { .. } | Body::Empty => {
+                div().into_any_element()
+            }
         }
     }
 }

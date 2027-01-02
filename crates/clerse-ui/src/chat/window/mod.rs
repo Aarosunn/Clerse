@@ -830,7 +830,7 @@ fn kind_icon(k: WinKind) -> Option<Icon> {
     match k {
         WinKind::Thread => None,
         WinKind::Diff => Some(Icon::Diff),
-        WinKind::Terminal => Some(Icon::SquareTerminal),
+        WinKind::Terminal | WinKind::LiveTerminal => Some(Icon::SquareTerminal),
         WinKind::File => Some(Icon::FolderTree),
         WinKind::Pdf => Some(Icon::File),
         WinKind::Note => Some(Icon::StickyNote),

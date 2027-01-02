@@ -10,10 +10,10 @@ use clerse_theme::components::{
 };
 use clerse_theme::tokens::*;
 use gpui::{
-    Bounds, ClipboardItem, Context, ElementInputHandler, EntityInputHandler, EventEmitter,
-    FocusHandle, Hitbox, HitboxBehavior, Keystroke, MouseDownEvent, MouseMoveEvent, MouseUpEvent,
-    Pixels, Point, ScrollEvent, SharedString, Subscription, Task, UTF16Selection, Window, canvas,
-    div, point, prelude::*, px, size,
+    App, Bounds, ClipboardItem, Context, ElementInputHandler, EntityInputHandler, EventEmitter,
+    FocusHandle, Focusable, Hitbox, HitboxBehavior, Keystroke, MouseDownEvent, MouseMoveEvent,
+    MouseUpEvent, Pixels, Point, ScrollEvent, SharedString, Subscription, Task, UTF16Selection,
+    Window, canvas, div, point, prelude::*, px, size,
 };
 use std::{
     collections::VecDeque,
@@ -97,6 +97,12 @@ pub struct TerminalCardView {
 }
 
 impl EventEmitter<CardTells> for TerminalCardView {}
+
+impl Focusable for TerminalCardView {
+    fn focus_handle(&self, _: &App) -> FocusHandle {
+        self.focus.clone()
+    }
+}
 
 fn cells_in(card: (f32, f32)) -> TerminalSize {
     let beside = 2. * WINDOW_BORDER;
