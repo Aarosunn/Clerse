@@ -760,7 +760,7 @@ impl Session for AcpSession {
             return;
         }
         let why = format!("this {NAME} conversation was ended");
-        self.end(EndReason::Crashed, why, None);
+        self.end(EndReason::Crashed, why.clone(), Some(why));
     }
 
     fn fits(was: &Setup, wanted: &Setup) -> bool {

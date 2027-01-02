@@ -26,7 +26,13 @@ impl Turn {
                 self.resume_miss = true;
                 return Then::Leave;
             }
-            End::SessionGone => (EndReason::CliError, None, Some(turn.text.clone())),
+            End::SessionGone => {
+                let reason = EndReason::CliError;
+                eprintln!(
+                    "clerse-daemon: turn for node {id} failed: {reason:?}: its session is gone"
+                );
+                (reason, None, Some(turn.text.clone()))
+            }
             End::Failed {
                 reason: EndReason::Auth,
                 api_status,

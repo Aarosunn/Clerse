@@ -405,7 +405,9 @@ impl Session for CodexSession {
         match Images::write(&self.app.data_dir, &prompt.attachments) {
             Ok(images) => self.images = images,
             Err(e) => {
-                let why = format!("an image could not be handed to Codex: {e}; nothing was sent");
+                let what = "an image could not be handed to Codex";
+                eprintln!("clerse-daemon: warn: {what}");
+                let why = format!("{what}: {e}; nothing was sent");
                 self.fail(EndReason::Internal, why);
                 return Ok(());
             }
@@ -414,6 +416,7 @@ impl Session for CodexSession {
         let rules = match self.rules_to_tell(&setup.folders, compacts) {
             Ok(rules) => rules,
             Err(why) => {
+                eprintln!("clerse-daemon: warn: the project's rules cannot be read");
                 self.fail(EndReason::Internal, why);
                 return Ok(());
             }
@@ -557,10 +560,11 @@ impl Session for CodexSession {
             self.connection.kill();
             return;
         }
+        let why = "this Codex conversation was ended";
         self.end(Gone {
             reason: EndReason::Crashed,
-            message: "this Codex conversation was ended".into(),
-            log: None,
+            message: why.into(),
+            log: Some(why.into()),
         });
     }
 

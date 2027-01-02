@@ -328,7 +328,7 @@ impl Session for ClaudeSession {
             Some(why) => Gone {
                 reason: EndReason::CliError,
                 message: why.into(),
-                log: Some(log),
+                log: Some(format!("{log}: {why}")),
             },
             None => Gone {
                 reason: EndReason::Crashed,
