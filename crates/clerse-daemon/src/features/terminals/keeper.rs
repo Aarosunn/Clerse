@@ -10,7 +10,7 @@ use std::io::{self, ErrorKind};
 use std::path::PathBuf;
 use std::process::Stdio;
 use std::sync::atomic::{AtomicU32, AtomicU64, Ordering};
-use std::sync::{Arc, Mutex};
+use std::sync::{Arc, Mutex, Weak};
 use std::time::Duration;
 use tokio::io::{AsyncBufReadExt, AsyncReadExt, AsyncWriteExt, BufReader};
 use tokio::net::UnixStream;
@@ -95,6 +95,12 @@ impl Keeper {
         }
     }
 
+    pub(super) fn is_installed(&self) -> bool {
+        self.program
+            .as_ref()
+            .is_some_and(|program| program.is_file())
+    }
+
     async fn connect(&self) -> Result<UnixStream, Fail> {
         let _none_is_just_starting = self.starts.read().await;
         let connected = UnixStream::connect(self.folder.join(SOCKET)).await;
@@ -164,6 +170,7 @@ impl Drop for Reply {
 struct Ask {
     call: Call,
     reply: Reply,
+    only_while: Option<Weak<()>>,
 }
 
 pub(super) struct Waits(oneshot::Receiver<Answered>);
@@ -175,7 +182,17 @@ impl Ask {
             to: Some(to),
             if_dropped: Fail::NotAsked,
         };
-        (Self { call, reply }, Waits(waits))
+        let ask = Self {
+            call,
+            reply,
+            only_while: None,
+        };
+        (ask, Waits(waits))
+    }
+
+    fn is_too_late(&self) -> bool {
+        let is_over = |lasts: &Weak<()>| lasts.strong_count() == 0;
+        self.only_while.as_ref().is_some_and(is_over)
     }
 
     fn refuse(mut self, why: Fail) {
@@ -232,8 +249,16 @@ impl Line {
 
     pub(super) fn ask(&self, call: Call) -> Result<Waits, Fail> {
         let (ask, waits) = Ask::new(call);
+        self.takes(ask).map(|()| waits)
+    }
+
+    pub(super) fn downgrade(&self) -> WeakLine {
+        WeakLine(self.0.downgrade())
+    }
+
+    fn takes(&self, ask: Ask) -> Result<(), Fail> {
         match self.0.try_send(ask) {
-            Ok(()) => Ok(waits),
+            Ok(()) => Ok(()),
             Err(mpsc::error::TrySendError::Closed(_)) => Err(Fail::NotReached),
             Err(mpsc::error::TrySendError::Full(_)) => Err(Fail::TooManyCalls),
         }
@@ -241,6 +266,17 @@ impl Line {
 
     pub(super) async fn asks(&self, call: Call, limit: Duration) -> Answered {
         self.ask(call)?.answer_within(limit).await
+    }
+}
+
+pub(super) struct WeakLine(mpsc::WeakSender<Ask>);
+
+impl WeakLine {
+    pub(super) fn ask_while(&self, lasts: Weak<()>, call: Call) -> Result<Waits, Fail> {
+        let (mut ask, waits) = Ask::new(call);
+        ask.only_while = Some(lasts);
+        let line = self.0.upgrade().map(Line).ok_or(Fail::NotReached)?;
+        line.takes(ask).map(|()| waits)
     }
 }
 
@@ -323,6 +359,9 @@ impl<'a> Talk<'a> {
     async fn send(&self, wr: &mut OwnedWriteHalf, mut ask: Ask) -> Result<(), Over> {
         let place = self.places.clone().acquire_owned().await;
         let _place = place.map_err(|_| Over::Connection)?;
+        if ask.is_too_late() {
+            return Ok(());
+        }
         let id = self.last_id.fetch_add(1, Ordering::SeqCst) + 1;
         ask.reply.if_dropped = Fail::NotAnswered;
         let reply = ask.reply;
