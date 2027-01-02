@@ -352,6 +352,43 @@ fn a_picture_dropped_for_a_server_arrives_whole_and_in_pieces(cx: &mut TestAppCo
 }
 
 #[gpui::test]
+fn the_picture_of_a_card_of_a_server_is_read_in_pieces(cx: &mut TestAppContext) {
+    let server = Server::new().with_project();
+    let data = STANDARD.encode(noise());
+    let mut item = dropped("noise.png");
+    item.kind = ViewKind::Image;
+    item.text = None;
+    item.path = None;
+    item.media_type = Some("image/png".into());
+    item.data = Some(data.clone());
+    let create = Call::ViewCreate {
+        project_id: 1,
+        node_id: None,
+        linked_id: None,
+        state: ViewState::Open,
+        item,
+    };
+    server.connects().ask(create);
+    let mut desk = Desk::of(&server, open_live(cx));
+    desk.sent();
+    desk.wb.update_in(desk.cx, |t, w, cx| {
+        t.with_live(w, cx, |l| {
+            l.send_all(vec![Call::ViewList { project_id: 1 }]);
+        });
+    });
+    desk.until("the picture", |desk| {
+        let has_it = |t: &Workbench, _: &gpui::App| {
+            let views = &t.live_ref().unwrap().model.views;
+            (views.iter()).any(|v| v.item.data.as_ref() == Some(&data))
+        };
+        desk.wb.read_with(desk.cx, has_it)
+    });
+    let is_piece = |c: &&Call| matches!(c, Call::PictureRead { .. });
+    let pieces = desk.sent().iter().filter(is_piece).count();
+    assert!(pieces > 2, "{pieces} pieces");
+}
+
+#[gpui::test]
 fn a_folder_of_a_server_is_picked_in_its_own_folders(cx: &mut TestAppContext) {
     let server = Server::new();
     std::fs::create_dir(server.at().join("of-laptop")).unwrap();
@@ -468,7 +505,10 @@ fn a_permission_answer_waits_for_no_more_than_one_piece_of_an_upload(cx: &mut Te
     let (wb, cx) = sends_a_picture(&bytes, cx);
     incoming(&wb, cx, request("r1", 1));
     let begin = goes(&wb, cx);
-    assert!(matches!(begin[..], [Call::UploadBegin { .. }]), "{begin:?}");
+    assert!(
+        matches!(begin[..], [Call::UploadBegin { .. }]),
+        "the upload begins, and the message waits for it"
+    );
     answers(&wb, cx, &begin[0], Ok(have(&begin[0])));
     let mut asked_at = None;
     for nth in 0.. {
@@ -509,6 +549,7 @@ fn a_permission_answer_waits_for_no_more_than_one_piece_of_an_upload(cx: &mut Te
 fn a_refused_upload_is_said_and_gives_the_message_back(cx: &mut TestAppContext) {
     let (wb, cx) = sends_a_picture(b"a picture", cx);
     let begin = goes(&wb, cx);
+    assert!(matches!(begin[..], [Call::UploadBegin { .. }]), "{begin:?}");
     let why = "the disk is full. Free some space, then try again.";
     let full = RpcError::new(ErrorCode::Internal, why);
     answers(&wb, cx, &begin[0], Err(full));
