@@ -306,6 +306,7 @@ Pictures of all 129 fixtures and gallery pages of both versions, compared with a
 Against the baseline of 0.2.2. On 28 Dec 2026 the owner said yes to the counts of 0.3.0 as the new one, so `perf-gate.sh` compares with
 those now. **He accepted eight worse counts at these numbers on 27 Dec 2026:**
 those of 6f180cfbb, below. Counted again after the merge of `cruise` at fec686f05, beside that `cruise` on 0.2.2:
+Since then 19 limits have moved because of the section header, nine up and ten down, with the owner's yes (1 Jan 2027).
 
 - Seven are at the numbers he accepted. Lines shaped in large-ask are 357, not 356: `cruise` itself went from 348 to 349.
 - Glyph pictures in zoom-tiles are 65, not 60, on both versions: `cruise` changed it. Allocations in stream rose there too (136185), not with 0.3 (107677).
