@@ -357,7 +357,7 @@ fn the_code_goes_in_the_same_moment_as_the_closed_popup(cx: &mut TestAppContext)
     draw(cx);
     let now = |t: &Workbench| (t.remote.is_drawn(), t.remote.has_code());
     assert_eq!(wb.read_with(cx, |t, _| now(t)), (true, true));
-    wb.update(cx, |t, cx| t.close_remote(cx));
+    wb.update(cx, Workbench::close_remote);
     draw(cx);
     assert_eq!(wb.read_with(cx, |t, _| now(t)), (true, true), "closing");
     let seen = std::rc::Rc::new(std::cell::RefCell::new(vec![]));

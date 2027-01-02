@@ -57,7 +57,8 @@ impl Workbench {
         if owner.is_none() && self.on_canvas() {
             self.close_side_list(cx);
         }
-        let opened = self.sync_left_popup(|t| &mut t.side_list.open, owner, |a, b| a == b, cx);
+        let opened =
+            self.sync_left_popup(|t| &mut t.side_list.open, owner, |a, b| a == b, |_| {}, cx);
         if let (true, Some(key)) = (opened, owner) {
             self.keep_side_view();
             self.pan_for_left_popup(key.owner as WinId);

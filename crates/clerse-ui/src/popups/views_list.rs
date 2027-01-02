@@ -91,7 +91,7 @@ impl Workbench {
             }
         }
         let owner = self.views_owner();
-        let opened = self.sync_left_popup(|t| &mut t.views.open, owner, |_, _| true, cx);
+        let opened = self.sync_left_popup(|t| &mut t.views.open, owner, |_, _| true, |_| {}, cx);
         if let (true, Some(win)) = (opened, owner) {
             self.pan_for_left_popup(win);
         }

@@ -132,13 +132,16 @@ impl Workbench {
         at: fn(&mut Self) -> &mut OpenClose<K>,
         owner: Option<K>,
         stays: impl FnOnce(K, K) -> bool,
+        when_gone: fn(&mut Self),
         cx: &mut Context<Self>,
     ) -> bool {
         match at(self).follow(owner, stays) {
             Follow::Opened => true,
             Follow::Closing(serial) => {
                 after_close(cx, move |t| {
-                    at(t).gone(serial);
+                    if at(t).gone(serial) {
+                        when_gone(t);
+                    }
                 });
                 false
             }

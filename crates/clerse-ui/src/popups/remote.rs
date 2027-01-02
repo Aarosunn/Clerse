@@ -141,6 +141,7 @@ impl Workbench {
             |t| &mut t.remote.open,
             owner,
             |was, now| was == now || was == EMPTY_WIN,
+            |t| t.remote.code = None,
             cx,
         );
         if let (true, Some(win)) = (opened, owner) {
