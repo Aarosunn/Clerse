@@ -275,6 +275,14 @@ fn tell(
     app.emit(project, told);
 }
 
+pub(crate) fn event(store: &Store, node_id: NodeId, mode: PermissionMode) -> Event {
+    Event::ChatModeUpdated {
+        node_id,
+        mode,
+        bypass_cli: bypass_cli(store, node_id, mode),
+    }
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;

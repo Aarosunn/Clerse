@@ -15,6 +15,7 @@ mod attachments;
 mod attempts;
 mod backup;
 mod canvas_chats;
+mod changes;
 mod clear;
 mod collections;
 mod cost;
@@ -48,6 +49,7 @@ use asides::save_aside_on;
 pub(crate) use asides::{NewAside, without_words};
 pub(crate) use attachments::{NewAttachment, PictureOf};
 pub(crate) use attempts::{Along, NewBranch};
+pub(crate) use changes::{Change, Kind, Thing, is_the_floor};
 pub(crate) use clear::{Replaced, ReplacedSession};
 pub(crate) use collections::{Outcome, Refusal};
 use live::{Coming, Late, LiveText, Unsaved, overlaid, why_unsaved};
@@ -164,6 +166,7 @@ impl Store {
         // https://sqlite.org/queryplanner-ng.html#qpsg
         conn.set_db_config(SQLITE_DBCONFIG_ENABLE_QPSG, true)?;
         if (1..migrations.len()).contains(&version) {
+            changes::forget_all_places(&conn)?;
             crate::log::tell_starter("Copying your canvases before an upgrade");
             backup::before_migration(&conn, path, version)?;
             crate::log::tell_starter("Upgrading your canvases");
