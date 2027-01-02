@@ -2459,3 +2459,29 @@ async fn a_reply_whose_session_is_gone_for_good_is_logged_without_words() {
     assert_eq!(crate::log::take_said(), [line]);
     assert_eq!(turn.node.content.error.as_deref(), Some("Quittenbaum"));
 }
+
+async fn is_logged_as_not_whole(agents_open: bool, untold: Vec<String>, why: &str) {
+    let (_dir, app, mut turn) = new_turn();
+    run_by_an_agent(&app, &mut turn);
+    let (mut session, script) = script::session(1);
+    (session.agents_open, session.untold) = (agents_open, untold);
+    script.says.send(completed(false)).unwrap();
+    let (idle, prompt) = (parked(&turn, session), prompt());
+    crate::log::take_said();
+    turn.run_once(Some(idle), &Origin::New, &prompt).await;
+    let error = turn.node.content.error.clone().unwrap();
+    assert!(error.contains(why), "{error}");
+    let said = crate::log::take_said();
+    let told: Vec<_> = said.iter().filter(|line| line.contains(why)).collect();
+    assert_eq!(told, [&format!("clerse-daemon: warn: {error}")], "{said:?}");
+}
+
+#[tokio::test]
+async fn an_answer_that_lacks_a_report_is_logged_with_the_cause() {
+    is_logged_as_not_whole(false, vec!["a".to_owned()], "ended without a report").await;
+}
+
+#[tokio::test(start_paused = true)]
+async fn an_answer_whose_agents_went_silent_is_logged_with_the_cause() {
+    is_logged_as_not_whole(true, vec![], "gave no sign for an hour").await;
+}

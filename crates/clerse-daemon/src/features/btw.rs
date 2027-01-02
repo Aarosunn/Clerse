@@ -1294,6 +1294,76 @@ mod tests {
         assert_eq!((fork.account, fork.model.as_deref()), (1, Some("opus")));
     }
 
+    const GONE: &str = r#"echo '{"type":"result","is_error":true,"result":"No conversation found with session ID: Quittenbaum","session_id":"s"}'"#;
+
+    async fn is_logged_as_failed(cli: &str, retries: bool, why: &str) {
+        use std::os::unix::fs::PermissionsExt;
+        let dir = tempfile::tempdir().unwrap();
+        let file = dir.path().join("btw.db");
+        let app = App::for_test(crate::data::store::Store::open(&file).unwrap());
+        let p = app.store.add_project("/tmp/btw", "demo").unwrap().id;
+        let (user, done) = (Role::User, NodeStatus::Done);
+        let head = (app.store)
+            .insert_node(p, None, user, done, NodeContent::default())
+            .unwrap()
+            .id;
+        let aside = app.store.insert_aside(p, Some(head), None, "why?").unwrap();
+        let id = aside.id;
+        let mut run = run_of(&app, aside);
+        let bin = dir.path().join("claude.sh");
+        std::fs::write(&bin, format!("#!/bin/sh\nread -r prompt\n{cli}\n")).unwrap();
+        std::fs::set_permissions(&bin, std::fs::Permissions::from_mode(0o755)).unwrap();
+        run.setup.cli.bin = bin;
+        run.setup.folders = Folders::unread(dir.path());
+        run.setup.own_settings = false;
+        if retries {
+            let db = rusqlite::Connection::open(&file).unwrap();
+            let broken = "UPDATE nodes SET content_json = '1' WHERE id = ?1";
+            db.execute(broken, [head]).unwrap();
+            run.retry = Some(Retry::History {
+                last: head,
+                root: dir.path().into(),
+                account: FIRST_ACCOUNT,
+                prompt: PromptText::own("again"),
+            });
+        }
+        crate::log::take_said();
+        run.run(Origin::New, PromptText::own("why?")).await;
+        let kept = app.store.get_aside(id).unwrap().unwrap();
+        assert_eq!(kept.content.end, Some(EndReason::CliError));
+        let said = crate::log::take_said();
+        let told = said.iter().filter(|line| line.ends_with(why)).count();
+        assert_eq!(told, 1, "{why}: {said:?}");
+        assert!(!said.concat().contains("Quittenbaum"), "{said:?}");
+    }
+
+    #[tokio::test(start_paused = true)]
+    async fn a_side_question_that_timed_out_says_so_in_the_log() {
+        is_logged_as_failed("exec sleep 600", false, "CliError: timed out").await;
+    }
+
+    #[tokio::test]
+    async fn a_side_question_whose_session_is_gone_says_so_in_the_log() {
+        is_logged_as_failed(GONE, false, "CliError: its session is gone").await;
+    }
+
+    #[tokio::test]
+    async fn a_side_question_whose_chat_is_unreadable_too_says_so_in_the_log() {
+        let why = "CliError: its session is gone, and the chat could not be read";
+        is_logged_as_failed(GONE, true, why).await;
+    }
+
+    #[test]
+    fn a_stopped_side_question_is_not_logged_as_failed() {
+        crate::log::take_said();
+        AttemptData::failed(Gone {
+            reason: EndReason::Cancelled,
+            message: "cancelled".into(),
+            log: None,
+        });
+        assert_eq!(crate::log::take_said(), [""; 0]);
+    }
+
     #[tokio::test]
     async fn the_time_of_a_side_question_holds_while_it_waits_for_an_agent() {
         use std::os::unix::fs::PermissionsExt;
