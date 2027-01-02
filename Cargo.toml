@@ -86,6 +86,7 @@ strip = true
 # handler panicked.
 [profile.release.package]
 clerse-daemon.opt-level = "s"
+clerse-shells.opt-level = "s"
 libsqlite3-sys.opt-level = "s"
 rusqlite.opt-level = "s"
 ignore.opt-level = "s"
