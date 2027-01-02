@@ -283,7 +283,8 @@ fn perm_ask(ask: PermAsk, answers: impl IntoElement) -> Div {
     let text = ask.text();
     let room = ask.room.as_ref().filter(|_| text.is_some());
     let unmeasured = room.is_some_and(|room| !room.is_measured());
-    let probe = (room.zip(text.as_ref())).map(|(room, text)| room.clone().probe(text.measured()));
+    let probe = (room.zip(text.as_ref()))
+        .map(|(room, text)| room.clone().probe(text.measured(), ask.place));
     let has_box = room.is_some_and(|room| room.command.has_box());
     let in_a_box = |text| CommandBox {
         text,
