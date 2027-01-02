@@ -40,7 +40,7 @@ Error `code`s (clients branch on `code`, never on `message`, which is display te
 | `went_on` | `turn.send` with `goes_on`: the chat went on after `node_id`. Nothing was stored. What follows is stored and told by events (or `node.list`): send again from the last reply of that line once it has ended. `inbox.send`: something else was sent in its window at the same moment, or a deleted message came back there; the prompt is still saved, unless it was what was sent |
 | `not_allowed` | the connection is not open: no key was given, a wrong one, or the client was started by an agent (Transport, ADR 0040) |
 | `canvas_full` | `canvas.show`, `chat.canvas` (`false`), `chat.update` (`active`), `branch.create` of a new chat, `session.open` of a session that is no chat yet, and `turn.send`, `turn.resend`, `inbox.send` in a chat that had left: the canvas has as many chats as it may, and none of them can leave (ADR 0043). Nothing was stored or moved; the error's `full` says why |
-| `used_id`, `dropped`, `unsure`, `no_upload` | only for what "Another machine" below describes; no daemon sends them yet. `used_id`: the `id` was another request's; this one was not carried out. `dropped`: it came with `once.drop` and had not been carried out; the `id` is spent. `unsure`: nobody can tell whether it was carried out. `no_upload`: the upload it names is not there, or not whole; with `once` the `id` is not spent |
+| `used_id`, `dropped`, `unsure`, `no_upload` | only for what "Another machine" below describes; of these today's daemon sends `no_upload`. `used_id`: the `id` was another request's; this one was not carried out. `dropped`: it came with `once.drop` and had not been carried out; the `id` is spent. `unsure`: nobody can tell whether it was carried out. `no_upload`: the upload it names is not there, or not whole; with `once` the `id` is not spent |
 | `unknown` | a code the client does not know: still a failure; show `message` |
 
 An unparseable line, or one with no readable `id` (a `u64`), is answered `bad_request` with `id: 0`.
@@ -263,7 +263,7 @@ The user's own messages that go into an inbox later (ADR 0041; how it works: `ME
 
 ### Another machine
 
-For a client whose daemon runs on another machine. `REMOTE.md` says how each of these works; here stands what is sent. A daemon names in `can` (`daemon.version`) which of it it does, and leaves `can` out when it does none, as today's does. **A client sends nothing whose word is not in `can`.** A daemon that gets it all the same answers `bad_request`, "This daemon cannot do that yet.", and carries out nothing of that request, also of a method of old with one of the new fields. `client` and `lean` need no word: a daemon that does not know them skips them, and its answer then has no `lean`. An unknown word in `can` is skipped.
+For a client whose daemon runs on another machine. `REMOTE.md` says how each of these works; here stands what is sent. A daemon names in `can` (`daemon.version`) which of it it does, and leaves `can` out when it does none. Today's does `files`. **A client sends nothing whose word is not in `can`.** A daemon that gets it all the same answers `bad_request`, "This daemon cannot do that yet.", and carries out nothing of that request, also of a method of old with one of the new fields. `client` and `lean` need no word: a daemon that does not know them skips them, and its answer then has no `lean`. An unknown word in `can` is skipped.
 
 **Ids** of a run, a machine, a client and an upload are 32 lowercase hex digits; anything else is `bad_request`. A **Place** is `{run, n}`: event number `n` of that run, one start of a daemon. It is **good** while the daemon knows that run, gave that number in it, and still knows all that changed since; after a crash or in a restored database it is not.
 
@@ -292,6 +292,12 @@ For a client whose daemon runs on another machine. `REMOTE.md` says how each of 
 | `upload.begin` | `{upload, bytes}` | `files` | `{have}`: how many bytes are there, 0 for a new one. At most 20 MB each, 32 at once and 64 MB together, else `busy` |
 | `upload.piece` | `{upload, from, data}` | `files` | `{have}`. Written only if `from` is what is there. At most 262,144 bytes. `no_upload`: begin it again |
 | `upload.drop` | `{upload}` | `files` | `null` |
+
+**Which files** (`file.read`, `file.save`): those below the project's folder, below a repo of one of its chats, or below a copy (`copy.list`) of one of these, and the file that the `path` of a View names, unless that View is `closed`; no neighbour of it. Never the daemon's data folder, `~/.ssh`, `~/.gnupg` and the CLIs' login folders, wherever they lie. A link is followed only inside the folder, never to an absolute path; the folder itself is not reached through one. Only regular files. All else is `not_allowed`, also where nothing is. `dir.list` gives names, of every folder this user may look into; `bad_request`: no folder there, or one that does not answer within 3 s. Agents have none of these calls.
+
+- `mark` changes with the file's size, times and rights, and up to 1 MB with its content. `file.save` keeps owner, mode and access list, or fails.
+- An upload belongs to the `client` of its connection, and without one to the connection, with which it ends. It also goes when it is used, 10 minutes after its last piece, and when the daemon starts. A message that is refused does not use it up; `file.save` does, but for `no_upload`. `bad_request`: begun again with another size, or a piece beyond its end.
+- The calls with `files` are answered when done, and hold up no other. `busy`: 32 of them are at work.
 
 Until a word is in `can`, this is the answer to each of them:
 
