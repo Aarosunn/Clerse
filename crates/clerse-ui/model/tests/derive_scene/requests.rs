@@ -688,7 +688,7 @@ fn a_card_that_opens_a_chat_says_so_in_words() {
 fn the_rows_of_an_opening_say_where_and_on_whose_quota() {
     let says = |account: &str| {
         let quota = format!("Uses the quota of \u{201c}{account}\u{201d}");
-        vec!["Starts at once, in Auto mode".into(), quota.into()]
+        vec!["Opens in Auto mode".into(), quota.into()]
     };
     let row = |label, place: &str, is_path| PermOpeningRow {
         label,
