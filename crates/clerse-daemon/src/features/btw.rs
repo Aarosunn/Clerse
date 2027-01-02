@@ -1311,10 +1311,19 @@ mod tests {
 
     const GONE: &str = r#"echo '{"type":"result","is_error":true,"result":"No conversation found with session ID: Quittenbaum","session_id":"s"}'"#;
 
-    async fn is_logged_as_failed(cli: &str, retries: bool, why: &str) {
+    const FAILED: &str =
+        r#"echo '{"type":"result","is_error":true,"result":"Quittenbaum","session_id":"s"}'"#;
+
+    fn about_failures() -> Vec<String> {
+        let mut said = crate::log::take_said();
+        assert!(!said.concat().contains("Quittenbaum"), "{said:?}");
+        said.retain(|line| line.contains("failed"));
+        said
+    }
+
+    fn run_with(dir: &std::path::Path, cli: &str, retries: bool) -> Run {
         use std::os::unix::fs::PermissionsExt;
-        let dir = tempfile::tempdir().unwrap();
-        let file = dir.path().join("btw.db");
+        let file = dir.join("btw.db");
         let app = App::for_test(crate::data::store::Store::open(&file).unwrap());
         let p = app.store.add_project("/tmp/btw", "demo").unwrap().id;
         let (user, done) = (Role::User, NodeStatus::Done);
@@ -1323,13 +1332,12 @@ mod tests {
             .unwrap()
             .id;
         let aside = app.store.insert_aside(p, Some(head), None, "why?").unwrap();
-        let id = aside.id;
         let mut run = run_of(&app, aside);
-        let bin = dir.path().join("claude.sh");
+        let bin = dir.join("claude.sh");
         std::fs::write(&bin, format!("#!/bin/sh\nread -r prompt\n{cli}\n")).unwrap();
         std::fs::set_permissions(&bin, std::fs::Permissions::from_mode(0o755)).unwrap();
         run.setup.cli.bin = bin;
-        run.setup.folders = Folders::unread(dir.path());
+        run.setup.folders = Folders::unread(dir);
         run.setup.own_settings = false;
         if retries {
             let db = rusqlite::Connection::open(&file).unwrap();
@@ -1337,19 +1345,24 @@ mod tests {
             db.execute(broken, [head]).unwrap();
             run.retry = Some(Retry::History {
                 last: head,
-                root: dir.path().into(),
+                root: dir.into(),
                 account: FIRST_ACCOUNT,
                 prompt: PromptText::own("again"),
             });
         }
+        run
+    }
+
+    async fn is_logged_as_failed(cli: &str, retries: bool, why: &str) {
+        let dir = tempfile::tempdir().unwrap();
+        let run = run_with(dir.path(), cli, retries);
+        let (app, id) = (run.app.clone(), run.aside.id);
         crate::log::take_said();
         run.run(Origin::New, PromptText::own("why?")).await;
         let kept = app.store.get_aside(id).unwrap().unwrap();
         assert_eq!(kept.content.end, Some(EndReason::CliError));
-        let said = crate::log::take_said();
-        let told = said.iter().filter(|line| line.ends_with(why)).count();
-        assert_eq!(told, 1, "{why}: {said:?}");
-        assert!(!said.concat().contains("Quittenbaum"), "{said:?}");
+        let line = format!("clerse-daemon: aside {id} failed: {why}");
+        assert_eq!(about_failures(), [line]);
     }
 
     #[tokio::test(start_paused = true)]
@@ -1368,15 +1381,39 @@ mod tests {
         is_logged_as_failed(GONE, true, why).await;
     }
 
-    #[test]
-    fn a_stopped_side_question_is_not_logged_as_failed() {
+    #[tokio::test]
+    async fn a_side_question_that_its_cli_ends_as_failed_is_logged_without_its_words() {
+        is_logged_as_failed(FAILED, false, "CliError").await;
+    }
+
+    #[tokio::test]
+    async fn a_description_that_failed_is_logged_as_a_description() {
+        for (cli, why) in [
+            (FAILED, "CliError"),
+            (GONE, "CliError: its session is gone"),
+        ] {
+            let dir = tempfile::tempdir().unwrap();
+            let run = run_with(dir.path(), cli, false);
+            crate::log::take_said();
+            let text = PromptText::own("what is it?");
+            let out = run_one_shot(&run.app, &run.setup, Origin::New, text, None, None).await;
+            assert_eq!(out.content.end, Some(EndReason::CliError));
+            let line = format!("clerse-daemon: a description failed: {why}");
+            assert_eq!(about_failures(), [line]);
+        }
+    }
+
+    #[tokio::test]
+    async fn a_stopped_side_question_is_not_logged_as_failed() {
+        let dir = tempfile::tempdir().unwrap();
+        let run = run_with(dir.path(), "exec sleep 600", false);
+        let (app, id) = (run.app.clone(), run.aside.id);
+        run.cancel.notify_one();
         crate::log::take_said();
-        AttemptData::failed(Gone {
-            reason: EndReason::Cancelled,
-            message: "cancelled".into(),
-            log: None,
-        });
-        assert_eq!(crate::log::take_said(), [""; 0]);
+        run.run(Origin::New, PromptText::own("why?")).await;
+        let kept = app.store.get_aside(id).unwrap().unwrap();
+        assert_eq!(kept.content.end, Some(EndReason::Cancelled));
+        assert_eq!(about_failures(), [""; 0]);
     }
 
     #[tokio::test]

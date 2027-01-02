@@ -1253,22 +1253,28 @@ fn an_error_without_a_text_still_has_a_message() {
             reason: EndReason::CliError,
             api_status: None,
             message: "claude reported an error".into(),
-            log: None,
+            log: Some("claude reported an error".into()),
         }
     );
 }
 
 #[test]
 fn an_error_without_a_text_is_logged_and_the_words_of_claude_are_not() {
-    let warned = ["clerse-daemon: warn: claude reported an error"];
-    for (text, said) in [("", &warned[..]), ("Quittenbaum", &[])] {
+    for (text, why) in [
+        ("", Some("claude reported an error")),
+        ("Quittenbaum", None),
+    ] {
         let mut t = chat();
         t.begin();
         let line = json!({ "type": "result", "subtype": "error_during_execution",
             "is_error": true, "result": text });
         crate::log::take_said();
-        told(&mut t, parse_line(&line.to_string()));
-        assert_eq!(crate::log::take_said(), said);
+        let evs: Vec<_> = told(&mut t, parse_line(&line.to_string())).events.into();
+        let End::Failed { log, .. } = &turn_ends(&evs)[0].end else {
+            panic!("{evs:?}")
+        };
+        assert_eq!(log.as_deref(), why);
+        assert_eq!(crate::log::take_said(), [""; 0]);
     }
 }
 
