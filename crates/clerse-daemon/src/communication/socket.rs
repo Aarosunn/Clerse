@@ -121,11 +121,7 @@ pub(crate) async fn serve(app: Arc<App>, stream: UnixStream) {
         return serve_open(app, rd, wr, &first).await;
     };
     let mut newer = close_the_older(&app, client).await;
-    let is_over = tokio::select! {
-        biased;
-        is_over = &mut newer => is_over.ok(),
-        () = serve_open(app.clone(), rd, wr, &first) => None,
-    };
+    let is_over = serve_until(&mut newer, app.clone(), rd, wr, &first).await;
     drop(is_over);
     drop(newer);
     crate::in_time::lock(&app.apps).retain(|_, newer| !newer.is_closed());
@@ -151,18 +147,20 @@ async fn close_the_older(app: &App, client: ClientId) -> oneshot::Receiver<IsOve
     newer
 }
 
-/// Its events wait while one of its requests is carried out: a client sees an answer, then what it
-/// caused (PROTOCOL.md, Transport). `biased`: events that are there go out before the next request.
-async fn serve_open(
+const BEGUN_WAIT: std::time::Duration = std::time::Duration::from_secs(3);
+
+async fn serve_open(app: Arc<App>, rd: BufReader<OwnedReadHalf>, wr: OwnedWriteHalf, first: &str) {
+    serve_until(&mut std::future::pending::<()>(), app, rd, wr, first).await;
+}
+
+async fn serve_until<T>(
+    newer: &mut (impl Future<Output = T> + Unpin),
     app: Arc<App>,
-    mut rd: BufReader<OwnedReadHalf>,
-    mut wr: OwnedWriteHalf,
+    rd: BufReader<OwnedReadHalf>,
+    wr: OwnedWriteHalf,
     first: &str,
-) {
-    let mut buf = Vec::new();
-    let mut rx = Some(app.events.subscribe());
-    let mut slow: Option<Slow> = None;
-    let (late_tx, mut late_rx) = mpsc::unbounded_channel::<Late>();
+) -> Option<T> {
+    let (late_tx, late_rx) = mpsc::unbounded_channel::<Late>();
     let sub = Sub::opened(&app, first);
     let _connected = Connected {
         app: app.clone(),
@@ -171,6 +169,28 @@ async fn serve_open(
     let is_lean = sub.is_lean;
     let mut calls = Calls::new(app.clone(), late_tx, sub);
     calls.take(first);
+    let over = tokio::select! {
+        biased;
+        over = newer => Some(over),
+        () = talk(&app, rd, wr, &mut calls, late_rx, is_lean) => None,
+    };
+    let _ = tokio::time::timeout(BEGUN_WAIT, calls.finish_begun()).await;
+    over
+}
+
+/// Its events wait while one of its requests is carried out: a client sees an answer, then what it
+/// caused (PROTOCOL.md, Transport). `biased`: events that are there go out before the next request.
+async fn talk(
+    app: &Arc<App>,
+    mut rd: BufReader<OwnedReadHalf>,
+    mut wr: OwnedWriteHalf,
+    calls: &mut Calls,
+    mut late_rx: mpsc::UnboundedReceiver<Late>,
+    is_lean: bool,
+) {
+    let mut buf = Vec::new();
+    let mut rx = Some(app.events.subscribe());
+    let mut slow: Option<Slow> = None;
     let mut end = None;
     loop {
         let (idle, project) = (calls.is_idle(), calls.project());
@@ -180,7 +200,7 @@ async fn serve_open(
                 Ok(Some(out)) => match calls.resumed() {
                     Some((at, to)) => {
                         let slow = slow.get_or_insert_default();
-                        let before = match slow.before(rx.as_mut(), &app, at, to) {
+                        let before = match slow.before(rx.as_mut(), app, at, to) {
                             Ok(before) => before,
                             Err(Missed(n)) => {
                                 say_missed(n);
@@ -195,7 +215,7 @@ async fn serve_open(
                 Ok(None) => continue,
                 Err(_) => break,
             },
-            ev = heard(&app, &mut rx, slow.as_mut(), project, idle),
+            ev = heard(app, &mut rx, slow.as_mut(), project, idle),
                 if idle || slow.is_some() => match ev {
                 Next::Event(ev) => event_line(&ev, is_lean),
                 Next::Missed(n) => {
@@ -752,6 +772,29 @@ impl Calls {
             };
             (sub, out)
         }));
+    }
+
+    fn drop_what_is_not_begun(&mut self) {
+        self.ahead.clear();
+        self.line.retain(|waiting| match &waiting.job {
+            Job::StopStarted { stopped, .. } => {
+                Arc::strong_count(stopped) > 1 || stopped.get().is_some()
+            }
+            _ => false,
+        });
+    }
+
+    async fn finish_begun(&mut self) {
+        self.drop_what_is_not_begun();
+        loop {
+            if !self.is_idle() {
+                let _ = self.done().await;
+            } else if self.sub.is_some() && !self.line.is_empty() {
+                self.begin_next();
+            } else {
+                return;
+            }
+        }
     }
 
     async fn done(&mut self) -> Result<Option<String>, oneshot::error::RecvError> {

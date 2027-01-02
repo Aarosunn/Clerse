@@ -93,7 +93,7 @@ Where the table says `ssh <name>`, the sentence has the name that `ssh` gets. Un
 
 | | |
 |---|---|
-| param `client?` | 32 lowercase hex digits, random for each running app. When a connection opens with a `client` that an older one has, the daemon closes the older one first: what was read from it but not begun is dropped, what was begun is finished. So a dead connection never holds on, and a late request of it cannot arrive after the new one. Anything else than 32 such digits is `bad_request`. A second connection that the same app opens on purpose (`store_text_on_its_own_connection`, `app/client.rs`) sends none |
+| param `client?` | 32 lowercase hex digits, random for each running app. When a connection opens with a `client` that an older one has, the daemon closes the older one first: what was read from it but not begun is dropped, what was begun is finished, and only then is the new one answered. It waits three seconds at most: a request that stands still must not keep the app out. Such a one goes on, and with its id (§4) it is still done once. So a dead connection never holds on, and a late request of it cannot arrive after the new one. Anything else than 32 such digits is `bad_request`. A second connection that the same app opens on purpose (`store_text_on_its_own_connection`, `app/client.rs`) sends none |
 | `can?: string[]` | what this daemon does of this page: `numbers` (§3), `once` (§4), `files` (§7), `terminals` (§7). Each daemon half adds its word in the change that builds it. Unknown words are skipped |
 | `machine?: {"id": string}` | the lasting id, 32 lowercase hex digits |
 | `at?: Place` | where the numbers stand now (§3). With `numbers` or `once`, and then every event has its `n` |
