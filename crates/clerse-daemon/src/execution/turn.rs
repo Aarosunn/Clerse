@@ -228,11 +228,13 @@ impl Turn {
                 Some(told)
             });
             let Some(told) = told else {
-                self.fail(
-                    EndReason::CliError,
-                    "the CLI no longer has this chat's session, and the chat could not be read"
-                        .into(),
-                );
+                self.fail_gone(Gone {
+                    reason: EndReason::CliError,
+                    message:
+                        "the CLI no longer has this chat's session, and the chat could not be read"
+                            .into(),
+                    log: Some("its session is gone, and the chat could not be read".into()),
+                });
                 return;
             };
             self.node.content.resume_fallback = !matches!(

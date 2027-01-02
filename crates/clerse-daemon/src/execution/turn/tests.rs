@@ -2292,33 +2292,31 @@ async fn a_reply_whose_session_and_chat_are_gone_says_so_in_the_log() {
 
 #[tokio::test]
 async fn a_cli_that_is_not_started_says_why_in_the_log() {
-    let changed = |turn: &mut Turn| {
-        let folder = turn.setup.cwd().to_path_buf();
-        turn.setup.folders = Folders::unread(&folder);
-    };
-    let aside = |turn: &mut Turn| turn.setup.purpose = Purpose::Aside;
-    let cases: [(Driver, &dyn Fn(&mut Turn), &str); 3] = [
+    for (driver, folder_changed, why) in [
         (
             Driver::Claude,
-            &changed,
+            true,
             "the folder's Claude settings changed before this start",
         ),
         (
             Driver::Antigravity,
-            &changed,
+            true,
             "the folder's files for Antigravity changed before this start",
         ),
         (
             Driver::Antigravity,
-            &aside,
+            false,
             "Antigravity cannot be used for this",
         ),
-    ];
-    for (driver, with, why) in cases {
-        let (_dir, _app, mut turn) = new_turn();
+    ] {
+        let (dir, _app, mut turn) = new_turn();
         turn.setup.cli.driver = driver;
         turn.setup.cli.bin = "/nowhere/cli".into();
-        with(&mut turn);
+        if folder_changed {
+            turn.setup.folders = Folders::unread(dir.path());
+        } else {
+            turn.setup.purpose = Purpose::Aside;
+        }
         crate::log::take_said();
         turn.run_once(None, &Origin::New, &prompt()).await;
         let id = turn.node.id;

@@ -14,6 +14,13 @@ impl Turn {
         if turn.unsent {
             self.not_heard();
         }
+        if let End::Failed {
+            reason, api_status, ..
+        } = &turn.end
+        {
+            let status = api_status.map_or_default(|s| format!(" (api_status {s})"));
+            eprintln!("clerse-daemon: turn for node {id} failed: {reason:?}{status}");
+        }
         let (reason, api_status, error) = match turn.end {
             End::SessionGone if self.retry.is_some() => {
                 self.resume_miss = true;
@@ -169,7 +176,11 @@ impl Turn {
 
     pub(super) fn end_stopped(&mut self, may_run: Option<&'static str>) {
         match may_run {
-            Some(why) => self.fail(EndReason::CliError, why.into()),
+            Some(why) => self.fail_gone(Gone {
+                reason: EndReason::CliError,
+                message: why.into(),
+                log: Some(why.into()),
+            }),
             None => self.fail(EndReason::Cancelled, "cancelled".into()),
         }
     }

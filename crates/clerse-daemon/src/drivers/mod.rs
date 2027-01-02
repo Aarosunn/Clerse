@@ -535,7 +535,9 @@ impl AnySession {
                         return Err(NotOpen::Failed(Gone {
                             reason: EndReason::CliError,
                             message: claude::CHANGED_AT_START.into(),
-                            log: None,
+                            log: Some(
+                                "the folder's Claude settings changed before this start".into(),
+                            ),
                         }));
                     }
                     eprintln!(
@@ -560,7 +562,7 @@ impl AnySession {
                     "What Antigravity reads from this folder changed while it was starting, so \
                           nothing was sent. Send again: you are asked about it first."
                         .into(),
-                log: None,
+                log: Some("the folder's files for Antigravity changed before this start".into()),
             })),
             Driver::Antigravity => (acp::AcpSession::open(app, setup, origin).await)
                 .map(|s| AnySession::Acp(Box::new(s))),

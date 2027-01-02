@@ -134,7 +134,7 @@ impl AcpSession {
             return Err(NotOpen::Failed(Gone {
                 reason: EndReason::CliError,
                 message: format!("{NAME} cannot be used for this: nothing was sent"),
-                log: None,
+                log: Some(format!("{NAME} cannot be used for this")),
             }));
         };
         let launch = launch(app, cli);
@@ -222,9 +222,9 @@ impl AcpSession {
         Ok(session)
     }
 
-    fn lost(&mut self, why: String) {
-        self.finish(End::SessionGone, why.clone());
-        self.end(EndReason::CliError, why, None);
+    fn lost(&mut self, why: &'static str) {
+        self.finish(End::SessionGone, why.into());
+        self.end(EndReason::CliError, why.into(), Some(why.into()));
     }
 
     async fn read(&mut self) {
@@ -521,10 +521,12 @@ impl AcpSession {
             return;
         }
         let why = format!("{NAME} went into its mode {mode:?}, which was not picked: stopped");
+        let log = format!("{NAME} went into a mode that was not picked");
         if self.phase != Phase::Idle {
+            eprintln!("clerse-daemon: warn: {log}");
             self.fail(EndReason::CliError, why.clone());
         }
-        self.end(EndReason::CliError, why, None);
+        self.end(EndReason::CliError, why, Some(log));
     }
 
     fn ask(&mut self, ask: translate::Ask) {
@@ -658,7 +660,7 @@ impl Session for AcpSession {
                 Some(false) => {}
                 Some(true) => {
                     self.ready.clear();
-                    self.lost("something still runs in this conversation".into());
+                    self.lost("something still runs in this conversation");
                     return Err(NotSent);
                 }
                 None => return Err(NotSent),

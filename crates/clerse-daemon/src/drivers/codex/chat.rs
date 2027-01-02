@@ -183,10 +183,9 @@ impl CodexSession {
             Err(Error::TimedOut { .. }) if self.stopping => {}
             Err(Error::TimedOut { .. }) => {
                 self.leave_turn(Phase::Lost);
-                self.fail(
-                    EndReason::CliError,
-                    "Codex did not confirm the message in time; it may still run it".into(),
-                );
+                let why = "Codex did not confirm the message in time; it may still run it";
+                eprintln!("clerse-daemon: warn: {why}");
+                self.fail(EndReason::CliError, why.into());
             }
             Err(e) => {
                 let why = self.not_sent(&e);
