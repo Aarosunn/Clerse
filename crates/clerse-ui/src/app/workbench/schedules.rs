@@ -738,6 +738,10 @@ impl Workbench {
         self.sync(cx);
     }
 
+    pub(super) fn clock_says(&self, status: &str) -> bool {
+        (self.later.said.as_ref()).is_some_and(|said| said.words == status)
+    }
+
     pub(super) fn unsay_later(&mut self, cx: &mut Context<Self>) {
         let Some(Saying { words, over, .. }) = self.later.said.take() else {
             return;

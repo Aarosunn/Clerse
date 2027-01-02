@@ -1107,6 +1107,7 @@ impl Workbench {
             {
                 Tone::News
             }
+            false if self.clock_says(&l.model.status) => Tone::Answer,
             false => Tone::Said,
         };
         let sign = l.model.box_sign();
