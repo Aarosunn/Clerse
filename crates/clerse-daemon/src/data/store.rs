@@ -44,7 +44,7 @@ mod wipe;
 pub(crate) use accounts::{AccountRow, ModelList, ModelsSaid};
 use asides::save_aside_on;
 pub(crate) use asides::{NewAside, without_words};
-pub(crate) use attachments::NewAttachment;
+pub(crate) use attachments::{NewAttachment, PictureOf};
 pub(crate) use attempts::{Along, NewBranch};
 pub(crate) use clear::{Replaced, ReplacedSession};
 pub(crate) use collections::{Outcome, Refusal};

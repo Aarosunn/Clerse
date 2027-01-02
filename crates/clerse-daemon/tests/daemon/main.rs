@@ -19,6 +19,7 @@ mod copies;
 mod describe;
 mod doors;
 mod edits;
+mod far_files;
 mod figures;
 mod folder;
 mod fresh;
