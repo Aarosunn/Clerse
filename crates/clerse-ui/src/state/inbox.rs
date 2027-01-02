@@ -18,7 +18,6 @@ pub(crate) struct Inboxes {
     senders: HashMap<NodeId, Home>,
 }
 
-/// A chat whose next message waits for the answer about a folder.
 #[derive(Debug, Clone, PartialEq)]
 pub struct AskingChat {
     pub chat: NodeId,
