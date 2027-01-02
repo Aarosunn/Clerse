@@ -124,7 +124,7 @@ fn a_file_pinned_just_before_another_workspace_opens_stays_in_its_own(cx: &mut T
         t.cursor = at.map(|(k, _)| *k).min_by_key(|k| k.1);
         t.pin_file(cx);
         let m = &mut t.live_mut().unwrap().model;
-        m.projects.push(crate::test_support::project(2, "b"));
+        m.projects.push(clerse_model::test_support::project(2, "b"));
         m.open_project(2);
     });
     cx.run_until_parked();

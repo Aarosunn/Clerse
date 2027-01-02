@@ -1,7 +1,7 @@
 use super::side::{open_answered, settle, tabs};
 use super::*;
 use crate::state::side_windows::{SideKey, SideKind};
-use crate::test_support::shell;
+use clerse_model::test_support::shell;
 use clerse_protocol::{
     Agent, NodeStatus, PermissionMode, Shell, ShellOutput, ShellStatus, ToolCall, ToolKind,
 };

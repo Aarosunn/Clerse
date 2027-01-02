@@ -5,8 +5,8 @@ use crate::canvas::scene::Rect;
 use crate::chat::side::side_win;
 use crate::chat::slash::{SEND_FIRST, SuggestBody};
 use crate::state::side_windows::{SideKey, SideKind};
-use crate::test_support::agent;
-use crate::test_support::shell;
+use clerse_model::test_support::agent;
+use clerse_model::test_support::shell;
 use clerse_protocol::{
     AgentStatus, CanvasLayout, ErrorCode, Node, NodeStatus, RpcError, SectionLayout, SectionTile,
     ShellStatus, TileWidth, WaitingWipe,

@@ -1,6 +1,5 @@
+pub(crate) use clerse_model::figures::{card, change};
 mod body;
-pub(crate) mod card;
-pub(crate) mod change;
 mod drawn;
 mod name;
 mod shown;

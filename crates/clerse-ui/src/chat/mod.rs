@@ -1,27 +1,14 @@
-pub mod agents;
-pub mod attach;
+pub use clerse_model::chat::{
+    agents, attach, live, mention, mode, note_buffer, pane, queue, remote, reveal, shells, side,
+    slash, splash, stream, text_pos, work,
+};
 pub mod connection;
 pub mod input;
 pub mod items;
-pub mod live;
-pub mod mention;
-pub mod mode;
-pub mod note_buffer;
 pub mod note_editor;
-pub mod pane;
 pub(crate) mod pictures;
-pub mod queue;
-pub mod remote;
-pub mod reveal;
-pub mod shells;
-pub mod side;
-pub mod slash;
-pub mod splash;
-pub mod stream;
-pub(crate) mod text_pos;
 pub(crate) mod thumbs;
 pub mod window;
-pub mod work;
 
 mod composer;
 mod refused;

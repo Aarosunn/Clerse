@@ -12,7 +12,7 @@ The result: a line "name bytes" per command, an empty line, then per command a d
 import json, pathlib, re, sys, zlib
 
 UI = pathlib.Path(__file__).resolve().parents[3] / "crates" / "clerse-ui"
-OWN = UI / "src" / "derive" / "command_words" / "own.txt"
+OWN = UI / "model" / "src" / "derive" / "command_words" / "own.txt"
 OUT = UI / "theme" / "assets" / "commands.bin"
 SHELL_SYNTAX = {"-", "do", "elif", "else", "for", "if", "then", "until", "while"}
 NOT_TEXT = re.compile("[^\u0020-\u024f\u2010-\u2027\u2030-\u205e]")

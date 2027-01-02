@@ -2,13 +2,19 @@
 
 use std::path::{Path, PathBuf};
 
-const UI: [&str; 4] = ["clerse-ui", "clerse-theme", "clerse-genui", "gpui"];
+const UI: [&str; 5] = [
+    "clerse-ui",
+    "clerse-model",
+    "clerse-theme",
+    "clerse-genui",
+    "gpui",
+];
 const DAEMON: [&str; 1] = ["clerse-daemon"];
 const FOR_TESTS_ONLY: [&str; 1] = ["clerse-far"];
 
 const WHAT_TO_DO: &str = "\
 The daemon knows no UI, and the UI reaches the daemon only through the socket. What both need belongs \
-in clerse-protocol.";
+in clerse-protocol. clerse-model knows nothing of the crate that draws it.";
 
 fn top() -> PathBuf {
     Path::new(env!("CARGO_MANIFEST_DIR")).join("../..")
@@ -71,6 +77,7 @@ fn architecture_the_daemon_and_the_ui_do_not_depend_on_each_other() {
         ("dev/clerse-tape", &DAEMON),
         ("crates/clerse-genui", &DAEMON),
         ("crates/clerse-ui", &DAEMON),
+        ("crates/clerse-ui/model", &["clerse-ui", "clerse-daemon"]),
         ("crates/clerse-ui/theme", &DAEMON),
     ] {
         let all = manifest(dir);
@@ -141,7 +148,8 @@ fn files_with(word: &str, dir: &str) -> Vec<String> {
 
 #[test]
 fn architecture_only_integration_tests_of_the_ui_start_a_daemon() {
-    let bad = files_with("clerse_daemon", "crates/clerse-ui/src");
+    let mut bad = files_with("clerse_daemon", "crates/clerse-ui/src");
+    bad.extend(files_with("clerse_daemon", "crates/clerse-ui/model"));
     assert!(bad.is_empty(), "{}\n\n{WHAT_TO_DO}", bad.join("\n"));
 }
 

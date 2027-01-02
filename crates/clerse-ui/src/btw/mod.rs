@@ -1,5 +1,5 @@
+pub use clerse_model::btw::words;
 mod figure;
-pub(crate) mod words;
 
 use crate::state::IdMap;
 use std::collections::{HashMap, HashSet};
@@ -923,7 +923,7 @@ fn place(
 #[cfg(test)]
 mod tests {
     use super::*;
-    use crate::test_support::node;
+    use clerse_model::test_support::node;
     use clerse_protocol::{NodeContent, Role};
 
     fn aside(id: i64, node: i64) -> Aside {

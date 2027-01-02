@@ -345,7 +345,7 @@ fn a_chat_opened_from_the_hub_and_partly_in_sight_comes_just_into_sight(cx: &mut
     cx.update(crate::app::bind_keys);
     let (wb, cx) = opened(&[], &[], &CanvasLayout::default(), cx);
     wb.update(cx, |t, _| {
-        let other = crate::test_support::project(2, "b");
+        let other = clerse_model::test_support::project(2, "b");
         t.live_mut().unwrap().model.projects.push(other);
     });
     let opens = |cx: &mut VisualTestContext, project, node, answers: Vec<Answer>| {

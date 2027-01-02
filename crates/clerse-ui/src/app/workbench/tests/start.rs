@@ -43,7 +43,7 @@ fn the_splash_uncovers_the_canvas_whole_and_typing_goes_into_its_box(cx: &mut Te
         path: FOLDER.into(),
         collection_id: None,
     };
-    let project = crate::test_support::project(1, "a");
+    let project = clerse_model::test_support::project(1, "a");
     let steps = [
         (Call::ProjectList {}, json!([])),
         (add, json!(project)),
@@ -88,7 +88,12 @@ fn escape_after_the_splash_and_before_the_canvas_stays_in_force(cx: &mut TestApp
         });
     });
     answer(&wb, cx, Call::ProjectList {}, json!([]));
-    answer(&wb, cx, add, json!(crate::test_support::project(1, "a")));
+    answer(
+        &wb,
+        cx,
+        add,
+        json!(clerse_model::test_support::project(1, "a")),
+    );
     play(cx);
     cx.simulate_keystrokes("space");
     play(cx);
@@ -169,7 +174,7 @@ fn start_in_window(
     });
     let steps = [
         (Call::ProjectList {}, json!([])),
-        (add, json!(crate::test_support::project(1, "a"))),
+        (add, json!(clerse_model::test_support::project(1, "a"))),
         (Call::CanvasChats { project_id: 1 }, places),
         (Call::NodeList { project_id: 1 }, json!(nodes)),
         (Call::CanvasGet { project_id: 1 }, layout),
@@ -529,7 +534,7 @@ fn leaves_and_returns(
 ) -> (Point<Pixels>, f32, i64) {
     let nodes = wb.update(cx, |t, _| {
         let m = &mut t.live_mut().unwrap().model;
-        m.projects.push(crate::test_support::project(2, "b"));
+        m.projects.push(clerse_model::test_support::project(2, "b"));
         json!(m.nodes)
     });
     let other = vec![
