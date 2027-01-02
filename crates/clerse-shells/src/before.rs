@@ -615,7 +615,7 @@ impl State {
     }
 }
 
-#[derive(Default)]
+#[derive(Clone, Default)]
 pub(crate) struct Before {
     place: Place,
     sequence: Sequence,
@@ -662,7 +662,16 @@ impl Before {
         self.state.whole_scroll_area();
     }
 
-    pub(crate) fn to_a_line(&self, mut coming: impl Iterator<Item = u8>) -> Option<usize> {
+    pub(crate) fn to_the_cut(
+        &self,
+        coming: impl Iterator<Item = u8> + Clone,
+        line_sought: usize,
+    ) -> usize {
+        self.to_a_line(coming.clone().take(line_sought))
+            .unwrap_or_else(|| self.to_a_place_to_cut(coming))
+    }
+
+    fn to_a_line(&self, mut coming: impl Iterator<Item = u8>) -> Option<usize> {
         if self.place.inside == Inside::LineStart {
             return Some(0);
         }
@@ -674,7 +683,7 @@ impl Before {
         Some(line_feed + 1)
     }
 
-    pub(crate) fn to_a_place_to_cut(&self, coming: impl Iterator<Item = u8>) -> usize {
+    fn to_a_place_to_cut(&self, coming: impl Iterator<Item = u8>) -> usize {
         let mut place = self.place;
         let is_passed_over = |byte: &u8| {
             let goes_on = !place.can_be_cut();

@@ -78,7 +78,7 @@ The keeper holds the last 2 MB that each shell showed, as raw bytes. Each byte h
 
 **Questions.** Programs ask the terminal things, such as where the cursor is, and the engine answers. Only one window may answer: the one that typed or set the size last **[C]**. Bytes that were already there when a window opened are never answered, or old answers would stand at the prompt as if typed. With no window open nobody answers.
 
-**A slow window** stops nothing. Output is not sent to windows; they ask for it, from a number on **[C]**. The keeper makes an answer only when the connection is free to take it, so there is one for each connection **[C]**, and a state that changed twice meanwhile is told once. So no queue grows for one that is slow or hangs, and the shell never waits for a window. One that is more than 2 MB behind gets a larger number than it asked for: it then begins anew with `start`.
+**A slow window** stops nothing. Output is not sent to windows; they ask for it, from a number on **[C]**. The keeper makes an answer only when the connection is free to take it, so there is one for each connection **[C]**, and a state that changed twice meanwhile is told once. So no queue grows for one that is slow or hangs, and the shell never waits for a window. In the daemon 32 answers with output wait for one client at most; one more is `busy`, without the output **[C]**. One that is more than 2 MB behind gets a larger number than it asked for: it then begins anew with `start`.
 
 **Two windows** on one terminal show the same. The size set last holds for both, and each draws at that size **[C]**.
 
@@ -88,8 +88,10 @@ The keeper holds the last 2 MB that each shell showed, as raw bytes. Each byte h
 |---|---|
 | Terminals at once | 32 in one data folder **[C]**. One more is refused: "32 terminals are open, the most Clerse can hold. Close one first." |
 | Kept output | 2 MB each, so 64 MB for all **[C]**. When it is full, a terminal's own oldest bytes go. None ever takes room from another, and no shell is ended for room |
-| Typed and not yet read by the program | 1 MB each **[C]**. A longer paste goes in pieces, each after the answer to the one before; the keeper drops nothing. What goes over it is refused with `busy`, and nothing of it is typed |
+| Typed and not yet read by the program | 1 MB each **[C]**. A longer paste goes in pieces; the keeper drops nothing. What goes over it is refused with `busy`, and nothing of it is typed |
+| Typed and not yet confirmed by the keeper | 1 MB for each connection and terminal, a `write` counted as 256 bytes at least **[C]**. What goes over it is refused with `busy` |
 | One answer with output | 256 KB **[C]** |
+| Answers with output that a client has not read | 32 for each connection, and the one being sent **[C]**: 11 MB as base64 |
 
 2 MB are about 25,000 lines of 80 letters.
 
@@ -159,14 +161,14 @@ The formats are in `clerse-protocol` and `PROTOCOL.md`. The protocol number is 6
 | `terminal.start` | `{terminal_id, cols, rows}` | `Terminal` with a new shell in the same folder: after a lost one, or when a closed card comes back by undo. `bad_request`: its shell lives |
 | `terminal.rename` | `{terminal_id, name}` | `Terminal`; an empty name takes it away |
 | `terminal.close` | `{terminal_id, anyway?}` | `null` when the shell is gone. `busy`: something runs in it and `anyway` is not set; the keeper looks and closes in one step. `internal`: the keeper cannot be reached, and the card stays |
-| `terminal.read` | `{shell, from?, wait?, most?, skip?}` | `TerminalOutput`. `from`: left out, 0. `most` (1 to 262,144 bytes) and `skip` are for a slow line (`REMOTE.md` §7); until that is built they do nothing. With `wait` it answers once there is something after `from` or the shell has ended, after 30 s at the latest, counted from the call, also while the shell is still being opened. `not_found` also if the shell was closed before the answer could be sent |
-| `terminal.write` | `{shell, data, answer?}` | `null` once all of it is taken. `answer`: the engine wrote this, not the user. At most 1 MB. The app sends the next only after the answer, so the order holds |
+| `terminal.read` | `{shell, from?, wait?, most?, skip?}` | `TerminalOutput`. `from`: left out, 0. `most` (1 to 262,144 bytes) and `skip` are for a slow line (`REMOTE.md` §7): with `skip`, when more than 256 KB wait, the answer begins at the last 64 KB, behind a line end, with the `start` for that place. With `wait` it answers once there is something after `from` or the shell has ended, after 30 s at the latest, counted from the call, also while the shell is still being opened. `not_found` also if the shell was closed before the answer could be sent |
+| `terminal.write` | `{shell, data, answer?}` | `null` once all of it is taken. `answer`: the engine wrote this, not the user. At most 1 MB. The daemon hands on what one connection types in one shell in the order it came, each after the answer to the one before, so the app need not wait. When one fails, those waiting behind it are refused and not typed. When the connection ends, what was not handed on is dropped |
 | `terminal.resize` | `{shell, cols, rows}` | `null` |
 
 - **Terminal**: `id, project_id, folder, name?, shell, state` (`open` \| `ended` \| `lost` \| `away`: not reached now \| `other_version`; else `unknown`)`, busy` (something runs in it)`, cols?, rows?` (its size now; left out when nobody knows it, as with `lost` and `away` after a start of the daemon **[C]**)`, exit_code?, opened_at`.
 - **TerminalOutput**: `from, end, start?, pieces: {cols, rows, data}[], answers` (this window answers questions)`, skipped?, ended?`. `end` is the number behind the last byte of this answer. A `from` larger than asked: what is between is gone, begin anew with `start`; `skipped`: so many bytes were left out because `skip` was asked. `ended {code?, signal?, typed}` comes only with the answer that reaches the last byte kept **[C]**, so nobody stops reading too early.
 - `data` and `start` are base64, because keys and output are not always text.
-- All of them answer when done and do not hold up the connection.
+- All of them answer when done and do not hold up the connection. The answers of `terminal.read` go out last, behind events, other answers and requests that have arrived: an approval waits for one of them at most.
 - Whoever names a `shell` that is no longer the card's gets `not_found`.
 
 | Event | Fields | |
@@ -230,7 +232,7 @@ Nothing is readable by itself, because somebody may type a password. An agent ne
 | The program `clerse-shells`: lock, socket, who may come in, all its calls, limits, its end, no core dump (`src/keeper.rs` in `crates/clerse-shells`) | built, on Linux; the daemon starts it. On other systems it only says that it is not there yet |
 | The table `terminals` (`migrations/0018_terminals.sql`, `data/store/terminals.rs` in `crates/clerse-daemon`) | built |
 | The formats of all calls, between app and daemon and between daemon and keeper (`records/terminals.rs`, `messages.rs` and `keeper.rs` in `clerse-protocol`) | built |
-| What is behind these calls, and the daemon's side of the keeper (`features/terminals.rs`; `keeper.rs`, `shell.rs` and `watch.rs` beside it in `terminals/`) | built |
+| What is behind these calls, and the daemon's side of the keeper (`features/terminals.rs`; `keeper.rs`, `keys.rs`, `shell.rs` and `watch.rs` beside it in `terminals/`) | built |
 | The two events (`take_news` in `features/terminals/watch.rs`) | built: the daemon sends them and the app reads them, but does nothing with them yet |
 | Keeper and daemon together, with the real programs (`tests/with_daemon.rs` in `crates/clerse-shells`) | tested, on Linux |
 | Terminals in the canvas layout, free ones too, checked by the daemon and kept by the app (`records/canvas.rs` in `clerse-protocol`) | built; nothing of them is drawn |

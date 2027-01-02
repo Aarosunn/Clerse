@@ -27,6 +27,12 @@ pub(super) struct Held {
     _frees_last: Frees,
 }
 
+pub(super) struct Wanted {
+    pub(super) from: u64,
+    pub(super) most: Option<u32>,
+    pub(super) skip: bool,
+}
+
 struct Now {
     kept: Kept,
     shell: HeldShell,
@@ -173,9 +179,10 @@ impl Held {
         let _nothing_came = timeout_at(until, more).await;
     }
 
-    pub(super) fn shown(&self, from: u64) -> TerminalShown {
+    pub(super) fn shown(&self, wanted: &Wanted) -> TerminalShown {
+        let most = wanted.most.map_or(ONE_ANSWER, |most| most as usize);
         let now = locked(&self.now);
-        let since = now.kept.part(from, ONE_ANSWER);
+        let since = (now.kept).part(wanted.from, most.min(ONE_ANSWER), wanted.skip);
         let piece = |piece: Piece| TerminalPiece {
             cols: piece.size.cols,
             rows: piece.size.rows,
@@ -184,9 +191,9 @@ impl Held {
         TerminalShown {
             from: since.first,
             end: since.next,
-            start: since.is_cut.then(|| TerminalBytes(now.kept.start())),
+            start: since.start.map(TerminalBytes),
             pieces: since.pieces.into_iter().map(piece).collect(),
-            skipped: None,
+            skipped: since.skipped,
             ended: now.shell.ended.filter(|_| since.next == now.kept.end()),
         }
     }

@@ -1,16 +1,21 @@
-use crate::harness::{Client, Db, Env, WAIT, init_line};
+use crate::harness::{
+    Client, Db, Env, WAIT, ask_line, init_line, result_line, tool_use_line, write_fake_claude,
+};
 use crate::once::{Asked, ID, is_again, is_error, is_new};
 use crate::repos::{blank, made, named};
 use crate::spawned::{HOLD, Mcp, calls, chat, spawn_line, until};
 use crate::startup::config;
 use base64::{Engine, prelude::BASE64_STANDARD};
 use clerse_daemon::{Config, start};
-use clerse_protocol::{ErrorCode, Event, Terminal, TerminalOutput, TerminalState};
+use clerse_protocol::{
+    ErrorCode, Event, Outcome, Response, Terminal, TerminalOutput, TerminalState,
+};
 use serde_json::{Value, json};
 use stand_in::{EXIT, Keeper, MOST, bin, variables};
 use std::path::{Path, PathBuf};
 use std::process::Stdio;
 use std::time::Duration;
+use tokio::io::AsyncWriteExt;
 use tokio::process::Command;
 use tokio::time::timeout;
 
@@ -55,6 +60,7 @@ impl Stage {
     async fn daemon_starts(&mut self) {
         let config = Config {
             agent_tools: Some(bin(self.dir())),
+            claude_bin: self.dir().join("claude.sh"),
             ..config(self.dir(), "run/clerse.sock", "data/clerse.db")
         };
         self.env.daemon = Some(start(config).await.unwrap());
@@ -86,7 +92,17 @@ impl Stage {
     }
 
     async fn window(&self) -> Window {
-        let mut client = self.env.client().await;
+        self.window_with(self.env.client().await).await
+    }
+
+    async fn client_of_one_app(&self) -> Client {
+        let mut client = self.env.stranger().await;
+        let who = json!({"key": self.env.key(), "client": "0123456789abcdef0123456789abcdef"});
+        client.ask("daemon.version", who).await;
+        client
+    }
+
+    async fn window_with(&self, mut client: Client) -> Window {
         client.wait = WAIT * 6;
         let project = client
             .ask("project.add", json!({"path": self.env.proj()}))
@@ -182,9 +198,57 @@ impl Window {
         assert_eq!(typed, Value::Null);
     }
 
+    async fn sends_all(&mut self, calls: impl IntoIterator<Item = (u64, &'static str, Value)>) {
+        let line = |(id, method, params)| json!({"id": id, "method": method, "params": params});
+        let lines: String = (calls.into_iter())
+            .map(|call| format!("{}\n", line(call)))
+            .collect();
+        self.client.wr.write_all(lines.as_bytes()).await.unwrap();
+    }
+
+    async fn until_all_is_taken(&mut self) -> Vec<Response> {
+        let list = json!({"project_id": self.project});
+        self.sends_all([(LIST, "terminal.list", list)]).await;
+        let mut before = vec![];
+        loop {
+            match self.client.raw("").await {
+                answer if answer.id == LIST => return before,
+                answer => before.push(answer),
+            }
+        }
+    }
+
+    async fn hears(&mut self, count: usize) -> Vec<Response> {
+        let mut all = vec![];
+        while all.len() < count {
+            all.push(self.client.raw("").await);
+        }
+        all
+    }
+
     async fn resizes(&mut self, shell: &str) {
         let size = json!({"shell": shell, "cols": 100, "rows": 40});
         self.client.ask("terminal.resize", size).await;
+    }
+}
+
+const LIST: u64 = 90_000;
+const ONE_ANSWER: usize = 256 * 1024;
+const PLACES: usize = 32;
+
+fn waiting_reads(shell: &str, count: u64) -> impl Iterator<Item = (u64, &'static str, Value)> {
+    let params = json!({"shell": shell, "wait": true});
+    (1000..1000 + count).map(move |id| (id, "terminal.read", params.clone()))
+}
+
+fn has_output(answer: &Response) -> bool {
+    matches!(&answer.outcome, Outcome::Result(shown) if shown["pieces"][0]["data"] != "")
+}
+
+fn refusal(answer: &Response) -> Option<ErrorCode> {
+    match &answer.outcome {
+        Outcome::Result(_) => None,
+        Outcome::Error(why) => Some(why.code),
     }
 }
 
@@ -960,4 +1024,255 @@ async fn a_terminal_is_opened_named_closed_and_started_once() {
         false,
     );
     is_error(&none.by(&mut other.client).await, ErrorCode::NotFound, true);
+}
+
+#[tokio::test]
+async fn an_approval_behind_a_message_overtakes_output() {
+    let stage = Stage::new().await;
+    let lines = [
+        init_line(),
+        tool_use_line("t1"),
+        ask_line("r1"),
+        result_line("done"),
+    ];
+    let fixture = stage.dir().join("fixture.ndjson");
+    std::fs::write(&fixture, lines.join("\n")).unwrap();
+    write_fake_claude(stage.dir(), fixture.to_str().unwrap(), "");
+    let (mut window, mut other) = (stage.window().await, stage.window().await);
+    let shell = window.opens().await.shell.0;
+    window.listens().await;
+    let chat = made(&mut window.client, window.project, json!([])).await;
+    let another = made(&mut window.client, window.project, json!([])).await;
+    let go = json!({"node_id": chat, "prompt": "go"});
+    window.client.ask("turn.send", go).await;
+    let asked = window.client.control_request().await.request_id;
+
+    window.sends_all(waiting_reads(&shell, 32)).await;
+    until("all reads wait", || stage.keeper.was_asked_to("read") == 32).await;
+    stage.keeper.prints(&shell, &vec![b'y'; ONE_ANSWER]);
+    until("all are answered", || stage.keeper.reads_answered() == 32).await;
+    other.list().await;
+    let yes = json!({"request_id": asked, "decision": "allow"});
+    let message = json!({"node_id": another, "prompt": "go"});
+    window
+        .sends_all([(1, "turn.send", message), (2, "permission.respond", yes)])
+        .await;
+    other.list().await;
+    let answers = window.hears(34).await;
+    let place = |id| answers.iter().position(|answer| answer.id == id).unwrap();
+    let (message, yes) = (place(1), place(2));
+    assert!(message < yes, "the order of two requests");
+    assert!(yes <= 2, "{} answers with output came first", yes - 1);
+    assert_eq!([message, yes].map(|at| refusal(&answers[at])), [None; 2]);
+    assert!(answers.iter().all(|one| one.id <= 2 || has_output(one)));
+}
+
+#[tokio::test]
+async fn a_client_that_never_reads_has_a_limit() {
+    let stage = Stage::new().await;
+    let (mut hangs, mut other) = (stage.window().await, stage.window().await);
+    let (full, quick) = (hangs.opens().await.shell.0, other.opens().await.shell.0);
+    hangs.sends_all(waiting_reads(&full, 100)).await;
+    until("all reads wait", || {
+        stage.keeper.was_asked_to("read") == 100
+    })
+    .await;
+    stage.keeper.prints(&full, &vec![b'y'; ONE_ANSWER]);
+    until("all are answered", || stage.keeper.reads_answered() == 100).await;
+    for typed in 1..=10 {
+        other.types(&quick, b"k").await;
+        let shown = other.try_read(&quick, 0).await.unwrap();
+        assert_eq!(text(&shown), "k".repeat(typed));
+    }
+
+    let answers = hangs.hears(100).await;
+    let with_output = answers.iter().filter(|one| has_output(one)).count();
+    assert!(with_output <= PLACES + 1, "{with_output} answers were held");
+    let refused = answers.iter().filter_map(refusal);
+    assert_eq!(refused.clone().count(), 100 - with_output);
+    assert!(refused.into_iter().all(|code| code == ErrorCode::Busy));
+    let again = hangs.try_read(&full, 0).await.unwrap();
+    assert_eq!(again.shown.end, ONE_ANSWER as u64, "the places are free");
+}
+
+#[tokio::test]
+async fn forty_waiting_reads_are_no_limit() {
+    let stage = Stage::new().await;
+    let mut window = stage.window().await;
+    let (quiet, other) = (window.opens().await.shell.0, window.opens().await.shell.0);
+    window.sends_all(waiting_reads(&quiet, 40)).await;
+    until("all reads wait", || stage.keeper.was_asked_to("read") == 40).await;
+    window.types(&other, b"word").await;
+    let shown = window.try_read(&other, 0).await.unwrap();
+    assert_eq!(text(&shown), "word");
+}
+
+#[tokio::test]
+async fn keys_of_a_cut_connection_are_dropped() {
+    let stage = Stage::new().await;
+    let (mut cut, mut other) = (stage.window().await, stage.window().await);
+    let shell = other.opens().await.shell.0;
+    other.types(&shell, b"0").await;
+    cut.only().await;
+    let connections = stage.keeper.connections();
+    let hold = stage.keeper.holds_the_next("write");
+    let keys = [(1, "a"), (2, "b"), (3, "c")];
+    let keys = keys.map(|(id, key)| (id, "terminal.write", sent(&shell, key.as_bytes())));
+    cut.sends_all(keys).await;
+    hold.has_the_call().await;
+    cut.until_all_is_taken().await;
+    assert!(!other.try_read(&shell, 0).await.unwrap().answers);
+    drop(cut);
+    until("its line to the keeper ends", || {
+        stage.keeper.connections() == connections - 1
+    })
+    .await;
+    let takes_over = async { while !other.try_read(&shell, 0).await.unwrap().answers {} };
+    timeout(WAIT, takes_over).await.expect("the one left does");
+    other.types(&shell, b"z").await;
+    assert_eq!(text(&other.try_read(&shell, 0).await.unwrap()), "0z");
+    assert_eq!(stage.keeper.was_asked_to("write"), 3, "0, a and z");
+}
+
+async fn waiting_keys_are_dropped_when<T>(it_ends: impl AsyncFnOnce(&Stage, Window) -> T) {
+    let stage = Stage::new().await;
+    let mut cut = stage.window_with(stage.client_of_one_app().await).await;
+    let mut other = stage.window().await;
+    let shell = other.opens().await.shell.0;
+    let connections = stage.keeper.connections();
+    let [open, write] = ["open", "write"].map(|call| stage.keeper.holds_the_next(call));
+    let new = json!({"project_id": cut.project, "cols": 80, "rows": 24});
+    cut.sends_all([
+        (1, "terminal.open", new),
+        (2, "terminal.write", sent(&shell, b"a")),
+        (3, "terminal.write", sent(&shell, b"b")),
+    ])
+    .await;
+    open.has_the_call().await;
+    write.has_the_call().await;
+    cut.until_all_is_taken().await;
+    let _still_there = it_ends(&stage, cut).await;
+    for _ in 0..3 {
+        other.list().await;
+    }
+    write.lets_it_go_on().await;
+    let typed = async { while text(&other.try_read(&shell, 0).await.unwrap()).is_empty() {} };
+    timeout(WAIT, typed).await.expect("what it had is typed");
+    other.types(&shell, b"z").await;
+    assert_eq!(text(&other.try_read(&shell, 0).await.unwrap()), "az");
+    assert_eq!(
+        stage.keeper.connections(),
+        connections + 1,
+        "its line stays"
+    );
+    open.lets_it_go_on().await;
+}
+
+#[tokio::test]
+async fn keys_of_a_cut_connection_are_dropped_also_while_another_call_of_it_goes_on() {
+    waiting_keys_are_dropped_when(async |_, cut| drop(cut)).await;
+}
+
+#[tokio::test]
+async fn keys_of_a_connection_are_dropped_when_a_newer_one_of_its_app_comes() {
+    waiting_keys_are_dropped_when(async |stage, older| (older, stage.client_of_one_app().await))
+        .await;
+}
+
+#[tokio::test]
+async fn many_keys_keep_their_order() {
+    let stage = Stage::new().await;
+    let mut window = stage.window().await;
+    let shell = window.opens().await.shell.0;
+    let hold = stage.keeper.holds_the_next("write");
+    let words: Vec<_> = (0..300).map(|number| format!("{number} ")).collect();
+    let keys = (1..).zip(&words);
+    let keys = keys.map(|(id, word)| (id, "terminal.write", sent(&shell, word.as_bytes())));
+    window.sends_all(keys).await;
+    hold.has_the_call().await;
+    let mut answers = window.until_all_is_taken().await;
+    hold.lets_it_go_on().await;
+    answers.extend(window.hears(300 - answers.len()).await);
+    assert!(answers.iter().all(|one| refusal(one).is_none()));
+    let shown = window.try_read(&shell, 0).await.unwrap();
+    assert_eq!(text(&shown), words.concat());
+}
+
+#[tokio::test]
+async fn keys_behind_some_that_failed_are_not_typed() {
+    let stage = Stage::new().await;
+    let (mut window, mut other) = (stage.window().await, stage.window().await);
+    let opened = window.opens().await;
+    let hold = stage.keeper.holds_the_next("write");
+    let keys = [(1, "rm a"), (2, "b"), (3, "\n")];
+    let keys = keys.map(|(id, key)| (id, "terminal.write", sent(&opened.shell.0, key.as_bytes())));
+    window.sends_all(keys).await;
+    hold.has_the_call().await;
+    let mut answers = window.until_all_is_taken().await;
+    other.try_close(opened.id, true).await.unwrap();
+    hold.lets_it_go_on().await;
+    answers.extend(window.hears(3 - answers.len()).await);
+    assert_eq!(
+        answers.iter().map(|one| one.id).collect::<Vec<_>>(),
+        [1, 2, 3]
+    );
+    let gone = |one: &Response| refusal(one) == Some(ErrorCode::NotFound);
+    assert!(answers.iter().all(gone), "{answers:?}");
+    assert_eq!(stage.keeper.was_asked_to("write"), 1);
+}
+
+#[tokio::test]
+async fn at_most_a_megabyte_of_keys_waits_for_one_terminal() {
+    const MB: usize = 1024 * 1024;
+    let stage = Stage::new().await;
+    let mut window = stage.window().await;
+    let (shell, second) = (window.opens().await.shell.0, window.opens().await.shell.0);
+    let hold = stage.keeper.holds_the_next("write");
+    let all = |id, key, count| (id, "terminal.write", sent(&shell, &vec![key; count]));
+    window
+        .sends_all([
+            all(1, b'a', MB - 1000),
+            all(2, b'b', 1001),
+            all(3, b'c', 1000),
+        ])
+        .await;
+    hold.has_the_call().await;
+    let refused = window.hears(1).await;
+    assert_eq!(
+        (refused[0].id, refusal(&refused[0])),
+        (2, Some(ErrorCode::Busy))
+    );
+    window.types(&second, &vec![b'd'; MB]).await;
+    hold.lets_it_go_on().await;
+    let answers = window.hears(2).await;
+    assert!(answers.iter().all(|one| refusal(one).is_none()));
+    let shown = text(&window.try_read(&shell, 0).await.unwrap());
+    assert!(shown == "a".repeat(MB - 1000) + &"c".repeat(1000));
+    window.types(&shell, &vec![b'e'; MB]).await;
+}
+
+#[tokio::test]
+async fn a_daemon_says_that_it_does_terminals_when_the_keepers_program_is_there() {
+    let stage = Stage::new().await;
+    let said = |window: Window| window.client.first.unwrap()["can"].take();
+    let all = json!(["numbers", "once", "files", "terminals"]);
+    assert_eq!(said(stage.window().await), all);
+    std::fs::remove_file(stage.dir().join("bin/clerse-shells")).unwrap();
+    let without = json!(["numbers", "once", "files"]);
+    assert_eq!(said(stage.window().await), without);
+}
+
+#[tokio::test]
+async fn a_read_of_nothing_or_of_too_much_is_refused() {
+    let stage = Stage::new().await;
+    let mut window = stage.window().await;
+    let shell = window.opens().await.shell.0;
+    for (most, is_right) in [(0, false), (1, true), (262_144, true), (262_145, false)] {
+        let read = json!({"shell": shell, "most": most, "skip": true});
+        let answer = window.client.try_ask("terminal.read", read).await;
+        match is_right {
+            true => drop(answer.unwrap()),
+            false => assert_eq!(code(answer), "bad_request", "{most}"),
+        }
+    }
 }

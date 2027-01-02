@@ -35,7 +35,7 @@ use std::fs::File;
 use std::io;
 use std::os::unix::fs::FileTypeExt;
 use std::path::Path;
-use std::sync::{Arc, Mutex, OnceLock};
+use std::sync::{Arc, Mutex, OnceLock, Weak};
 use tokio::io::{AsyncBufReadExt, AsyncWriteExt, BufReader};
 use tokio::net::unix::{OwnedReadHalf, OwnedWriteHalf};
 use tokio::net::{UnixListener, UnixStream};
@@ -160,8 +160,14 @@ async fn serve_until<T>(
     wr: OwnedWriteHalf,
     first: &str,
 ) -> Option<T> {
-    let (late_tx, late_rx) = mpsc::unbounded_channel::<Late>();
-    let sub = Sub::opened(&app, first);
+    let (late_tx, late) = mpsc::unbounded_channel::<Late>();
+    let (output_tx, output) = mpsc::unbounded_channel::<Late>();
+    let lasts = Arc::new(());
+    let sub = Sub {
+        connection: Arc::downgrade(&lasts),
+        output: Some(output_tx),
+        ..Sub::opened(&app, first)
+    };
     let _connected = Connected {
         app: app.clone(),
         owner: sub.owner.clone(),
@@ -172,10 +178,15 @@ async fn serve_until<T>(
     let over = tokio::select! {
         biased;
         over = newer => Some(over),
-        () = talk(&app, rd, wr, &mut calls, late_rx, is_lean) => None,
+        () = talk(&app, rd, wr, &mut calls, Answers { late, output }, is_lean, lasts) => None,
     };
     let _ = tokio::time::timeout(BEGUN_WAIT, calls.finish_begun()).await;
     over
+}
+
+struct Answers {
+    late: mpsc::UnboundedReceiver<Late>,
+    output: mpsc::UnboundedReceiver<Late>,
 }
 
 /// Its events wait while one of its requests is carried out: a client sees an answer, then what it
@@ -185,9 +196,11 @@ async fn talk(
     mut rd: BufReader<OwnedReadHalf>,
     mut wr: OwnedWriteHalf,
     calls: &mut Calls,
-    mut late_rx: mpsc::UnboundedReceiver<Late>,
+    mut answers: Answers,
     is_lean: bool,
+    lasts: Arc<()>,
 ) {
+    let mut is_connected = Some(lasts);
     let mut buf = Vec::new();
     let mut rx = Some(app.events.subscribe());
     let mut slow: Option<Slow> = None;
@@ -224,7 +237,7 @@ async fn talk(
                 }
                 Next::Closed => { rx = None; continue }
             },
-            Some(late) = late_rx.recv(), if idle => {
+            Some(late) = answers.late.recv(), if idle => {
                 calls.begin(Job::Late(late));
                 continue;
             }
@@ -232,19 +245,27 @@ async fn talk(
                 calls.begin_next();
                 continue;
             }
+            line = read_line(&mut rd, &mut buf, MAX_LINE), if end.is_none() && calls.has_room() => {
+                match line {
+                    Line::Got(line, _) if line.trim().is_empty() => {}
+                    Line::Got(line, _) => calls.take(&line),
+                    Line::TooLong => end = Some(line),
+                    Line::Eof => {
+                        end = Some(line);
+                        drop(is_connected.take());
+                    }
+                }
+                continue;
+            }
+            Some(output) = answers.output.recv(), if idle => {
+                calls.begin(Job::Late(output));
+                continue;
+            }
             () = std::future::ready(()), if idle && end.is_some() => {
                 if let Some(Line::TooLong) = end {
                     refuse_long(&mut rd, &mut wr, rx.as_ref()).await;
                 }
                 break;
-            }
-            line = read_line(&mut rd, &mut buf, MAX_LINE), if end.is_none() && calls.has_room() => {
-                match line {
-                    Line::Got(line, _) if line.trim().is_empty() => {}
-                    Line::Got(line, _) => calls.take(&line),
-                    Line::TooLong | Line::Eof => end = Some(line),
-                }
-                continue;
             }
         };
         let written = match &mut slow {
@@ -351,6 +372,8 @@ struct Sub {
     views_seen: crate::features::views::Seen,
     looks: canvas_chats::Looks,
     terminals: Option<Arc<terminals::Window>>,
+    connection: Weak<()>,
+    output: Option<mpsc::UnboundedSender<Late>>,
     owner: Owner,
     is_lean: bool,
     stop: bool,
@@ -374,6 +397,8 @@ impl Sub {
     fn another(&mut self, app: &App) -> Self {
         Self {
             terminals: Some(its_window(app, self)),
+            connection: self.connection.clone(),
+            output: self.output.clone(),
             owner: self.owner.clone(),
             is_lean: self.is_lean,
             ..Self::default()
@@ -576,6 +601,11 @@ const CAN: &[Can] = &[Can::Numbers, Can::Once, Can::Files];
 
 fn can_do(request: &Request) -> bool {
     request.needs().iter().all(|need| CAN.contains(need))
+}
+
+fn can(app: &App) -> Vec<Can> {
+    let terminals = (app.terminals.are_installed()).then_some(Can::Terminals);
+    CAN.iter().copied().chain(terminals).collect()
 }
 
 fn cannot_yet() -> RpcError {
@@ -1294,7 +1324,7 @@ fn respond(
                 skip,
             };
             let asked = terminals::read(app, &its_window(app, sub), wanted);
-            when_done(app, id, late, asked)
+            when_done(app, id, sub.output.as_ref().unwrap_or(late), asked)
         }
         Call::TerminalWrite {
             shell,
@@ -1335,7 +1365,7 @@ fn resume(app: &App, id: u64, asked: missed::Asked, sub: &mut Sub) -> Result<Str
 fn its_window(app: &App, sub: &mut Sub) -> Arc<terminals::Window> {
     let window = sub
         .terminals
-        .get_or_insert_with(|| terminals::Window::new(app));
+        .get_or_insert_with(|| terminals::Window::new(app, sub.connection.clone()));
     window.clone()
 }
 
@@ -1347,7 +1377,7 @@ fn when_done<T: serde::Serialize + Send + 'static>(
 ) -> Option<Response> {
     match asked {
         Ok(done) => {
-            spawn_async_response(app, id, late, async move { done.await.and_then(to_value) });
+            spawn_late(app, id, late, done, |_, done| to_value(done));
             None
         }
         Err(e) => Some(Response {
@@ -2335,7 +2365,7 @@ fn dispatch(app: &Arc<App>, id: u64, call: Call, sub: &mut Sub) -> Result<Value,
             replaced: (app.program.as_ref()).is_some_and(super::super::program::Program::replaced),
             locked: false,
             pid: std::process::id(),
-            can: CAN.to_vec(),
+            can: can(app),
             machine: app.machine.clone(),
             at: Some(app.stands_at()),
             now: Some(now_ms()),

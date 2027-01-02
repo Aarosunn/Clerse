@@ -12,14 +12,16 @@ use clerse_protocol::{
     TerminalOutput, TerminalState,
 };
 use keeper::{Fail, Hears, Keeper, Line, read as read_answer};
+use keys::Keys;
 use std::collections::HashMap;
 use std::path::{Path, PathBuf};
 use std::sync::atomic::{AtomicU64, Ordering};
-use std::sync::{Arc, Mutex};
+use std::sync::{Arc, Mutex, Weak};
 use std::time::Duration;
-use tokio::sync::Notify;
+use tokio::sync::{Notify, OwnedSemaphorePermit, Semaphore};
 
 mod keeper;
+mod keys;
 mod shell;
 mod watch;
 
@@ -31,6 +33,8 @@ const READ_WAIT: Duration = Duration::from_secs(40);
 const TRIES: usize = 4;
 const MOST_TYPED: usize = 1024 * 1024;
 const MAX_NAME: usize = 80;
+const MOST_READ: u32 = 256 * 1024;
+const ANSWERS_NOT_YET_SENT: usize = 32;
 
 #[derive(Default)]
 pub(crate) struct Terminals {
@@ -53,6 +57,10 @@ impl Terminals {
             keeper: Arc::new(Keeper::new(folder, program)),
             ..Self::default()
         })
+    }
+
+    pub(crate) fn are_installed(&self) -> bool {
+        self.keeper.is_installed()
     }
 
     fn looks_again_after_this(&self) -> LooksAgain {
@@ -125,10 +133,13 @@ pub(crate) struct Window {
     id: u64,
     line: Line,
     terminals: Arc<Terminals>,
+    connection: Weak<()>,
+    places: Arc<Semaphore>,
+    keys: Mutex<Keys>,
 }
 
 impl Window {
-    pub(crate) fn new(app: &App) -> Arc<Self> {
+    pub(crate) fn new(app: &App, connection: Weak<()>) -> Arc<Self> {
         let terminals = app.terminals.clone();
         let hears = Hears::Connected(terminals.look_again.clone());
         let (line, serves) = Line::to(terminals.keeper.clone(), hears);
@@ -137,6 +148,9 @@ impl Window {
             id: terminals.windows.fetch_add(1, Ordering::SeqCst),
             line,
             terminals,
+            connection,
+            places: Arc::new(Semaphore::new(ANSWERS_NOT_YET_SENT)),
+            keys: Mutex::default(),
         })
     }
 }
@@ -557,11 +571,32 @@ pub(crate) struct Wanted {
     pub skip: bool,
 }
 
+#[derive(serde::Serialize)]
+#[serde(transparent)]
+pub(crate) struct Unsent {
+    output: TerminalOutput,
+    #[serde(skip)]
+    _place: Option<OwnedSemaphorePermit>,
+}
+
+fn place_for(
+    output: &TerminalOutput,
+    places: Arc<Semaphore>,
+) -> Result<Option<OwnedSemaphorePermit>, RpcError> {
+    if output.shown.pieces.is_empty() {
+        return Ok(None);
+    }
+    places.try_acquire_owned().map(Some).map_err(|_| {
+        let why = "Too much of what terminals show waits for this window.";
+        RpcError::new(ErrorCode::Busy, why)
+    })
+}
+
 pub(crate) fn read(
     app: &App,
     window: &Window,
     wanted: Wanted,
-) -> Result<impl Future<Output = Result<TerminalOutput, RpcError>> + use<>, RpcError> {
+) -> Result<impl Future<Output = Result<Unsent, RpcError>> + use<>, RpcError> {
     let Wanted {
         shell,
         from,
@@ -569,6 +604,9 @@ pub(crate) fn read(
         most,
         skip,
     } = wanted;
+    if most.is_some_and(|most| !(1..=MOST_READ).contains(&most)) {
+        return Err(bad_request("`most` is from 1 to 262144 bytes"));
+    }
     is_of_an_open_card(app, &shell)?;
     let call = Call::Read {
         shell: shell.clone(),
@@ -578,12 +616,15 @@ pub(crate) fn read(
         skip,
     };
     let waits = window.line.ask(call).map_err(Fail::into_words)?;
-    let (terminals, window) = (app.terminals.clone(), window.id);
+    let (terminals, places) = (app.terminals.clone(), window.places.clone());
+    let window = window.id;
     Ok(async move {
         let answer = waits.answer_within(READ_WAIT).await;
         let shown = read_answer(answer.map_err(Fail::into_words)?.value)?;
         let answers = terminals.answers(&shell, window);
-        Ok(TerminalOutput { shown, answers })
+        let output = TerminalOutput { shown, answers };
+        let _place = place_for(&output, places)?;
+        Ok(Unsent { output, _place })
     })
 }
 
@@ -600,6 +641,7 @@ pub(crate) fn write(
         return Err(bad_request("At most 1 MB can be typed at once."));
     }
     is_of_an_open_card(app, &shell)?;
+    let turn = lock(&window.keys).next_turn(&shell, data.0.len())?;
     if !answer {
         app.terminals.is_used(&shell, window.id);
     }
@@ -608,8 +650,11 @@ pub(crate) fn write(
         data,
         answer,
     };
-    let waits = window.line.ask(call).map_err(Fail::into_words)?;
-    Ok(async move { waits.answer().await.map(drop).map_err(Fail::into_words) })
+    let (line, connection) = (window.line.downgrade(), window.connection.clone());
+    Ok(turn.types(async move {
+        let waits = line.ask_while(connection, call).map_err(Fail::into_words)?;
+        waits.answer().await.map(drop).map_err(Fail::into_words)
+    }))
 }
 
 pub(crate) fn resize(
