@@ -21,7 +21,9 @@ fn text_of(bs: &[Block]) -> String {
                     inl(v, out);
                 }
                 Block::List { items, .. } => items.iter().for_each(|i| go(&i.blocks, out)),
-                Block::CodeBlock { text, .. } | Block::Formula(text) => out.push_str(text),
+                Block::CodeBlock { text, .. }
+                | Block::Formula(text)
+                | Block::Sprig(Piece { source: text, .. }) => out.push_str(text),
                 Block::Quote(b) => go(b, out),
                 Block::Rule => {}
                 Block::Table(t) => {
@@ -423,7 +425,7 @@ fn links_of(blocks: &[Block]) -> Vec<(String, String)> {
                 let cells = t.header.iter().chain(t.rows.iter().flatten());
                 cells.for_each(|c| of_runs(c, &mut out));
             }
-            Block::CodeBlock { .. } | Block::Rule | Block::Formula(_) => {}
+            Block::CodeBlock { .. } | Block::Rule | Block::Formula(_) | Block::Sprig(_) => {}
         }
     }
     out

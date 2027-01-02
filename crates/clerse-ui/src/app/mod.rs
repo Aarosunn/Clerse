@@ -8,6 +8,7 @@ pub mod switcher;
 pub mod ui_map;
 pub mod workbench;
 
+use clerse_theme::sprig::{self, Action};
 use gpui::{App, KeyBinding, actions};
 
 use crate::chat::input;
@@ -49,11 +50,21 @@ pub const CONTEXT: &str = "Canvas";
 pub const ASKED_CONTEXT: &str = "Canvas Asked";
 
 pub fn bind_keys(cx: &mut App) {
+    let core = core_keys();
+    let (of_sprigs, left_out) = sprig_keys(&core);
+    for why in left_out {
+        eprintln!("clerse-ui: {why}");
+    }
+    cx.bind_keys(core);
+    cx.bind_keys(of_sprigs);
+}
+
+fn core_keys() -> Vec<KeyBinding> {
     let canvas = Some("Canvas && !TextInput");
     let write = Some("Canvas && !TextInput && !Asked");
     let text = Some(input::CONTEXT);
     let note = Some(note::NOTE_CONTEXT);
-    cx.bind_keys([
+    vec![
         KeyBinding::new("j", SelectNext, canvas),
         KeyBinding::new("k", SelectPrev, canvas),
         KeyBinding::new("enter", FocusComposer, write),
@@ -106,9 +117,31 @@ pub fn bind_keys(cx: &mut App) {
         KeyBinding::new("ctrl-z", note::Undo, note),
         KeyBinding::new("ctrl-shift-z", note::Redo, note),
         KeyBinding::new("ctrl-y", note::Redo, note),
-        KeyBinding::new("ctrl-shift-m", note::SwitchMath, note),
+        KeyBinding::new(
+            note::MATH.action.key,
+            note::Act(note::MATH.action.name),
+            note,
+        ),
         KeyBinding::new("shift-enter", note::NewLine, note),
         KeyBinding::new("escape", note::Cancel, Some(note::FIELD_CONTEXT)),
         KeyBinding::new("enter", EditAbout, Some(crate::chat::window::ABOUT_CONTEXT)),
-    ]);
+    ]
+}
+
+fn sprig_keys(core: &[KeyBinding]) -> (Vec<KeyBinding>, Vec<String>) {
+    let (mut bound, mut left_out) = (Vec::<KeyBinding>::new(), vec![]);
+    for half in sprig::on() {
+        let Action { name, key } = half.typing.action;
+        let binding = KeyBinding::new(key, note::Act(name), Some(note::NOTE_CONTEXT));
+        let mut taken = core.iter().chain(&bound);
+        if taken.any(|known| known.keystrokes() == binding.keystrokes()) {
+            let sprig = half.text.about.name;
+            left_out.push(format!(
+                "{name:?} of the sprig {sprig:?} has no key, for {key} is taken"
+            ));
+        } else {
+            bound.push(binding);
+        }
+    }
+    (bound, left_out)
 }

@@ -1,10 +1,12 @@
+mod boxes;
 mod field;
 mod math;
 mod math_text;
 mod switch;
 mod text;
+use boxes::typings;
 pub use field::*;
-use math::MathField;
+pub use math::MATH;
 use math_text::MathText;
 use text::NoteText;
 
@@ -21,9 +23,11 @@ use gpui::{
 use super::input::{Backspace, Down, End, HistoryStep, Home, Left, Right, Submit, Submitted, Up};
 use super::note_buffer::NoteBuffer;
 use super::text_pos::{floor_boundary, next_boundary, range8, utf16_at};
-use clerse_math::edit::{Editor, Go};
 use clerse_theme::components as ui;
 use clerse_theme::motion;
+use clerse_theme::sprig::{
+    BoxEditor, Button, Edit, Go, NewBox, RowStep, Rows, Start, TextChanged, Typing, Undone,
+};
 use clerse_theme::tokens::{
     ACCENT_TEXT, NOTE_PLACEHOLDER, TEXT, TEXT_PLACEHOLDER, TITLE_SELECTION_A, TYPE_BODY, color,
     color_a, u,
@@ -49,11 +53,14 @@ actions!(
         Paste,
         Undo,
         Redo,
-        SwitchMath,
         NewLine,
         Cancel
     ]
 );
+
+#[derive(Clone, PartialEq, gpui::Action)]
+#[action(namespace = note_editor, no_json)]
+pub struct Act(pub &'static str);
 
 pub const NOTE_CONTEXT: &str = "NoteEditor";
 
@@ -98,8 +105,8 @@ pub struct NoteEditor {
     pub bounds: Bounds<Pixels>,
     view: Option<gpui::EntityId>,
     buf: NoteBuffer,
-    math: Option<Box<MathField>>,
-    undone_math: Option<Box<MathField>>,
+    math: Option<Box<dyn BoxEditor>>,
+    undone_math: Option<Box<dyn BoxEditor>>,
     selecting: bool,
     wanted_x: Option<Pixels>,
     scroll: Option<gpui::ScrollHandle>,
@@ -297,7 +304,7 @@ impl NoteEditor {
         self.scroll_to_caret = true;
     }
     pub fn caret(&self) -> usize {
-        (self.math.as_ref()).map_or_else(|| self.buf.cursor(), |m| m.caret())
+        (self.math.as_ref()).map_or_else(|| self.buf.cursor(), |m| m.caret_byte())
     }
     pub fn replace(&mut self, range: Range<usize>, text: &str, cx: &mut Context<Self>) {
         self.buf.replace(Some(range), text);
@@ -400,7 +407,7 @@ impl NoteEditor {
     }
 
     fn go(&mut self, go: Go, select: bool, cx: &mut Context<Self>) {
-        if self.move_in_math(cx, |e| e.go(go, select)) {
+        if self.change_math(&Edit::Go { to: go, select }, cx) {
             return;
         }
         self.moved(cx, |b| match go {
@@ -414,13 +421,13 @@ impl NoteEditor {
     }
 
     fn backspace(&mut self, _: &Backspace, _: &mut Window, cx: &mut Context<Self>) {
-        if !self.change_math(cx, Editor::backspace) && self.buf.backspace() {
+        if !self.change_math(&Edit::Backspace, cx) && self.buf.backspace() {
             self.undone_math = None;
             self.changed(cx);
         }
     }
     fn delete(&mut self, _: &Delete, _: &mut Window, cx: &mut Context<Self>) {
-        if !self.change_math(cx, Editor::delete) && self.buf.delete() {
+        if !self.change_math(&Edit::Delete, cx) && self.buf.delete() {
             self.undone_math = None;
             self.changed(cx);
         }
@@ -492,7 +499,7 @@ impl NoteEditor {
         self.step_row(true, true, w, cx);
     }
     fn select_all(&mut self, _: &SelectAll, _: &mut Window, cx: &mut Context<Self>) {
-        if !self.move_in_math(cx, Editor::select_all) {
+        if !self.change_math(&Edit::SelectAll, cx) {
             self.moved(cx, NoteBuffer::select_all);
         }
     }
@@ -536,7 +543,7 @@ impl NoteEditor {
         }
     }
     fn redo(&mut self, _: &Redo, _: &mut Window, cx: &mut Context<Self>) {
-        if self.change_math(cx, Editor::redo) {
+        if self.change_math(&Edit::Redo, cx) {
             return;
         }
         if self.buf.redo() {
@@ -676,7 +683,7 @@ impl EntityInputHandler for NoteEditor {
         _: &mut Context<Self>,
     ) -> Option<usize> {
         let at = match &self.math {
-            Some(m) => m.byte_of(&m.stand_under(p)?.cursor),
+            Some(m) => m.byte_under(p)?,
             None => floor_boundary(self.text(), self.layout.as_ref()?.index_at(p)),
         };
         Some(self.utf16(at))
@@ -741,7 +748,7 @@ impl NoteEditor {
             .on_action(cx.listener(Self::paste))
             .on_action(cx.listener(Self::undo))
             .on_action(cx.listener(Self::redo))
-            .on_action(cx.listener(Self::switch_math))
+            .on_action(cx.listener(Self::act))
             .on_mouse_down(MouseButton::Left, cx.listener(Self::mouse_down))
             .on_mouse_move(cx.listener(Self::mouse_move))
             .on_mouse_up(MouseButton::Left, cx.listener(Self::mouse_up))
