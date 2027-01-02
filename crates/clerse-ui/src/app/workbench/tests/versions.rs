@@ -724,6 +724,31 @@ fn a_chat_gone_to_right_after_its_window_turned_keeps_the_branch(cx: &mut TestAp
 }
 
 #[gpui::test]
+fn a_message_that_just_came_to_the_hidden_line_does_not_turn_the_window(cx: &mut TestAppContext) {
+    type Go = fn(&mut Workbench, &mut Window, &mut gpui::Context<Workbench>);
+    let goes: [(&str, Go); 2] = [
+        ("the key of the chat before", |t, w, cx| {
+            t.with_live(w, cx, |l| l.model.cycle_chat(-1));
+        }),
+        ("a press on its card", |t, w, cx| {
+            t.win_event(WinEvent::Select(crate::viewer::view_win(9)), w, cx);
+        }),
+    ];
+    let shown = goes.map(|(way, go)| {
+        let (wb, cx) = open_beside_chat_20(cx, true);
+        click_on(cx, "rail-chat-2");
+        let node = said(23, Some(22), Role::User, "And the docs");
+        let came = Incoming::msg(ServerMsg::event(Event::NodeCreated { node }));
+        wb.update_in(cx, |t, w, cx| {
+            t.hear(w, cx, [came]);
+            go(t, w, cx);
+        });
+        (way, box_branch(&wb, cx, 1))
+    });
+    assert_eq!(shown, goes.map(|(way, _)| (way, "try-a-table".into())));
+}
+
+#[gpui::test]
 fn minimise_is_refused_while_it_answers_and_without_its_message(cx: &mut TestAppContext) {
     let (wb, cx) = open_versions(cx);
     let refused = |cx: &mut VisualTestContext| {
