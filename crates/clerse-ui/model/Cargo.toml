@@ -44,3 +44,7 @@ gpui = { workspace = true, features = ["test-support"] }
 gpui_platform.workspace = true
 clerse-theme = { workspace = true, features = ["test-support"] }
 tempfile.workspace = true
+
+[target.'cfg(target_os = "linux")'.dev-dependencies]
+clerse-far = { path = "../../clerse-far" }
+rustix = { version = "1", features = ["event"] }

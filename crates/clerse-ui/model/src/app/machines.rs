@@ -41,3 +41,6 @@ pub fn check_ssh_name(_: &str) -> Result<(), String> {
 pub fn met(_: &Path, _: &str, _: &MachineId) -> Result<(), String> {
     Ok(())
 }
+
+#[cfg(test)]
+pub(crate) mod tests;

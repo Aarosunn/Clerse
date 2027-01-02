@@ -56,3 +56,6 @@ pub fn lock_path(of: &Path) -> PathBuf {
 pub fn holder(_: &Path) -> io::Result<Held> {
     Ok(Held::NotNamedYet)
 }
+
+#[cfg(test)]
+mod tests;

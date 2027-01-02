@@ -39,3 +39,52 @@ impl Model {
         Ok(path.to_owned())
     }
 }
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use clerse_protocol::Hex32;
+
+    fn met(digit: &str, clock_ahead: i64) -> Met {
+        Met {
+            machine: MachineId(Hex32::try_from(digit.repeat(32)).unwrap()),
+            can: vec![],
+            at: None,
+            clock_ahead,
+        }
+    }
+
+    #[test]
+    fn a_path_of_another_machine_is_never_one_of_this_disk() {
+        let file = Path::new("/etc/hostname");
+        let mut model = Model::new("/w");
+        assert_eq!(model.on_this_disk(file), Ok(file.to_owned()));
+        model.is_of_far_machine("Server");
+        assert!(
+            model.on_this_disk(file).is_err(),
+            "not even before it is met"
+        );
+        model.meet(&met("a", 0));
+        let far = model.on_this_disk(file).unwrap_err();
+        assert_eq!(far.machine, MachineKey::Far(met("a", 0).machine));
+        assert_eq!(far.path, "/etc/hostname");
+    }
+
+    #[test]
+    fn times_of_another_machine_are_compared_with_its_clock() {
+        let mut model = Model::new("/w");
+        let hour = 3_600_000;
+        assert!((model.unix_ms() - unix_ms()).abs() < hour / 2);
+        model.meet(&met("a", -hour));
+        assert!((model.unix_ms() - unix_ms() + hour).abs() < hour / 2);
+    }
+
+    #[test]
+    fn each_machine_keeps_its_things_in_a_folder_of_its_own() {
+        let far = |digit| MachineKey::Far(met(digit, 0).machine).kept_in().unwrap();
+        assert_eq!(MachineKey::Here.kept_in(), Some(data_dir()));
+        assert_ne!(far("a"), far("b"));
+        assert!(far("a").ends_with(format!("far/{}", "a".repeat(32))));
+        assert_eq!(MachineKey::NotMet.kept_in(), None);
+    }
+}

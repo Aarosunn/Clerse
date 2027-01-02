@@ -71,3 +71,6 @@ impl Finder {
         Err(words::of_ssh(&self.machine, None, ""))
     }
 }
+
+#[cfg(all(test, target_os = "linux"))]
+mod tests;
