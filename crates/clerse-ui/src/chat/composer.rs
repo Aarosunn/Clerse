@@ -23,11 +23,6 @@ use crate::canvas::scene::{Body, Composer, WinId};
 use crate::derive::{EMPTY_WIN, Lack, lacks};
 use crate::state::{Mode, View};
 
-pub const CACHE_RESET_CUE: &str = "Next message re-reads the chat (cache reset)";
-
-pub const BYPASS_OFF_CUE: &str = "Bypass off here: pick it again if you want it";
-pub const NO_BYPASS_CUE: &str = "Bypass off: this account has none";
-
 fn mode_in(l: &Live, win: WinId, account: AccountId) -> Option<PermissionMode> {
     match l.daemon_window.get(&win) {
         Some(dw) => {
@@ -1197,14 +1192,6 @@ mod history_tests {
             h.push(format!("msg-{i}"));
         }
         assert_eq!(h.typed("msg-0"), "abc", "the walk goes on at the oldest");
-    }
-
-    #[test]
-    fn cache_reset_cue_matches_ux_copy() {
-        assert_eq!(
-            CACHE_RESET_CUE,
-            "Next message re-reads the chat (cache reset)"
-        );
     }
 
     #[test]
