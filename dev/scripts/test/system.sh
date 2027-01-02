@@ -124,6 +124,7 @@ try_steps() {
   trap 'exit 143' TERM INT
   mkdir -p "$top/$display"
   live_init "$top/$display" 2>"$top/$display/init.log" || { line "$display" window fail "$(<"$top/$display/init.log")"; exit 1; }
+  echo "$live_work" >"$top/$display/work"
   mkdir -m 700 "$live_work/run" && export XDG_RUNTIME_DIR=$live_work/run
   for step in "${steps[@]}"; do
     log=$live_work/step-$step.log
@@ -137,12 +138,19 @@ try_steps() {
   done
 }
 
-started_by() { grep -lzxF "SYSTEM_RUN=$1" /proc/[0-9]*/environ 2>/dev/null | cut -d/ -f3; }
+started_by() {
+  grep -lzxF "SYSTEM_RUN=$1" /proc/[0-9]*/environ 2>/dev/null | cut -d/ -f3
+  [ ! -e "$top/$display/work" ] || daemon_of "$(<"$top/$display/work")/data"
+}
 
 clean_step() {
-  local i pid left=
-  for i in $(seq 30); do [ -n "$(started_by "$1")" ] || break; sleep 0.1; done
-  for pid in $(started_by "$1"); do
+  local i pid pids left=
+  for i in $(seq 30); do
+    pids=$(started_by "$1") || { left=" a daemon that nobody can name,"; break; }
+    [ -n "$pids" ] || break
+    sleep 0.1
+  done
+  for pid in $pids; do
     left+=" $(cat "/proc/$pid/comm" 2>/dev/null) ($pid),"
     kill -KILL "$pid" 2>/dev/null
   done
@@ -153,7 +161,7 @@ clean_step() {
 child= stopped=
 try_display() {
   local display=$1 run=$1-$$-$RANDOM missing step rc=0
-  rm -f "${top:?}/${display:?}.txt" "${top:?}/${display:?}.png" "${top:?}/${display:?}-failed.png" "${top:?}/${display:?}/leftover.txt"
+  rm -f "${top:?}/${display:?}.txt" "${top:?}/${display:?}.png" "${top:?}/${display:?}-failed.png" "${top:?}/${display:?}/leftover.txt" "${top:?}/${display:?}/work"
   missing=$(lacks "$display")
   if [ -n "$missing" ]; then
     for step in "${steps[@]}" clean; do line "$display" "$step" untried "$missing"; done

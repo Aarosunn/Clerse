@@ -3,14 +3,17 @@
 #
 #   dev/scripts/test/checks.sh <out-dir>
 #
-# Sessions of lib/live.sh with a daemon and no window (fake claude, no quota); half a minute. Build first (`cargo build`).
+# Sessions of lib/live.sh with a daemon and no window (fake claude, no quota); a minute. Build first (`cargo build`).
 #   count      a CLI that works is counted, and the daemon's guard is not
 #   none       a session that leaves nothing: live_stop says 0
 #   left       a process that a CLI put out of the daemon's reach is found after the session and stopped; live_stop says 1
+#   daemon     lib/sway.sh: a daemon is found by its folder and ended, also one that waits for it; one that cannot be told or
+#              does not stop is a fault
 #   died       a daemon that is gone though nobody stopped it is seen by the sampler's last look
 #   sampler    a sampler that ended early is a fault of the session
 #   map        an element that is not drawn is gone; without a map, or with a dead app, nothing is
 #   growth     lib/soak.py: files and memory that grow and turns that fail are named, a flat phase is not
+#   files      lib/soak.py counts the open files of a process, which the daemon shows nobody
 #   wrappers   lib/realrun.py runs-dir, which tools/perf.sh and perf-gate.sh ask for cap-run, finds .runs from a linked worktree
 #   binaries   lib/daemon_client.py takes the build of CARGO_TARGET_DIR, never an older one in .target
 # Exits 1 when a check did not see its fault.
@@ -53,6 +56,28 @@ is "left: named" "$(cut -d' ' -f2- "$live_out/leftover.txt")" "sleep 300"
 sleep 0.2
 is "left: stopped" "$([ -e "/proc/$(cut -d' ' -f1 "$live_out/leftover.txt")" ]; echo $?)" 1
 
+session daemon
+theirs=$live_daemon_pid live_daemon_pid=
+is "daemon: found" "$(daemon_of "$CLERSE_DATA_DIR")" "$theirs"
+is "daemon: a folder without one" "$(daemon_of "$live_work"; echo $?)" 0
+cp "$CLERSE_DATA_DIR/canvas.db.lock" "$live_work/number"
+echo "{\"pid\":$$}" >"$CLERSE_DATA_DIR/canvas.db.lock"
+is "daemon: a number of somebody else" "$(daemon_of "$CLERSE_DATA_DIR" 2>/dev/null; echo $?)" 1
+cp "$live_work/number" "$CLERSE_DATA_DIR/canvas.db.lock"
+CLERSE_SOCKET=$live_work/second.sock "$live_bin/clerse-daemon" 2>/dev/null & second=$!
+mv "$CLERSE_SOCKET" "$CLERSE_SOCKET.old"
+live_stop
+is "daemon: live_stop" $? 0
+is "daemon: both ended" "$(ps -o stat= -p "$theirs,$second" | grep -vc Z)" 0
+
+session stuck
+kill -STOP "$live_daemon_pid"
+theirs=$live_daemon_pid live_daemon_pid=
+live_stop 2>/dev/null
+is "stuck: live_stop" $? 1
+is "stuck: named" "$(cut -c-27 "$live_out/leftover.txt")" "? the daemon of the app did"
+is "stuck: ended" "$(ps -o stat= -p "$theirs" | grep -vc Z)" 0
+
 true & dead_pid=$!
 wait "$dead_pid"
 session died
@@ -84,11 +109,12 @@ live_stop
 python3 - "$root/dev/scripts/lib" "$top" <<'PY' || failed=1
 import contextlib
 import io
+import os
 import sys
 from pathlib import Path
 
 sys.path.insert(0, sys.argv[1])
-from soak import Soak
+from soak import Soak, open_files
 
 
 def growth(files=0, failed=0, memory=0):
@@ -104,6 +130,12 @@ seen = [growth(), growth(memory=1), growth(files=1), growth(failed=3), growth(me
 if seen != [0, 0, 1, 1, 1]:
     sys.exit(f"FAIL growth: faults named {seen}, not [0, 0, 1, 1, 1]")
 print("PASS growth")
+before = open_files(os.getpid())
+with open(os.devnull), open(os.devnull):
+    more = open_files(os.getpid()) - before
+if more != 2:
+    sys.exit(f"FAIL files: two more were counted as {more}")
+print("PASS files")
 PY
 
 repo=$(mktemp -d "$top/wrappers.XXXXXX")
