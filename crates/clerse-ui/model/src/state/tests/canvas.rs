@@ -761,6 +761,14 @@ fn with_set_messages(ids: &[i64]) -> Model {
 }
 
 fn waits_in_inbox(m: &mut Model, schedules: &[i64], paused: bool) {
+    let held = match paused {
+        true => json!({"paused": "stopped"}),
+        false => json!({}),
+    };
+    waits_held_by(m, schedules, &held);
+}
+
+fn waits_held_by(m: &mut Model, schedules: &[i64], held: &Value) {
     let message = |id: &i64| {
         json!({
             "id": id + 100, "node_id": 20, "writer": "owner", "state": "waiting",
@@ -770,7 +778,7 @@ fn waits_in_inbox(m: &mut Model, schedules: &[i64], paused: bool) {
     let waiting: Vec<_> = schedules.iter().map(message).collect();
     let inbox = json!({
         "node_id": 20, "project_id": 1, "receives": true, "in_row": 0,
-        "paused": paused.then_some("stopped"), "waiting": waiting,
+        "paused": held["paused"], "asks_about": held["asks_about"], "waiting": waiting,
     });
     let inbox = serde_json::from_value(inbox).unwrap();
     m.apply(Event::ChatInboxUpdated { inbox });
@@ -805,6 +813,11 @@ fn a_set_message_that_waits_counts_as_his_send_until_it_is_gone_or_held() {
     let mut m = waits();
     waits_in_inbox(&mut m, &[7, 8], true);
     assert!(!stands_in_the_middle(&mut m, 20), "they are held back");
+
+    let mut m = waits();
+    let asks = json!({"asks_about": {"driver": "claude", "path": "/tmp/a"}});
+    waits_held_by(&mut m, &[7, 8], &asks);
+    assert!(!stands_in_the_middle(&mut m, 20), "the folder holds them");
 
     let mut m = waits();
     m.canvas.renumber(20, 21);

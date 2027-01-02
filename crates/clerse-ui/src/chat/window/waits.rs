@@ -10,6 +10,7 @@ const SHOWN_FIRST: usize = 2;
 pub struct Waits {
     pub chat: NodeId,
     pub halted: Option<String>,
+    pub asks: bool,
     pub rows: Vec<WaitsFrom>,
 }
 
@@ -120,7 +121,7 @@ impl Tray {
     }
 
     pub(super) fn more_to_come(&self) -> bool {
-        (self.of.as_ref()).is_some_and(|w| w.halted.is_none() && !w.rows.is_empty())
+        (self.of.as_ref()).is_some_and(|w| w.halted.is_none() && !w.asks && !w.rows.is_empty())
     }
 
     pub(super) fn step(&mut self, now: f64) -> bool {

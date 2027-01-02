@@ -267,6 +267,7 @@ pub(crate) async fn delete_branch(app: &Arc<App>, node_id: NodeId) -> Result<(),
                     saved_prompts::announce(app, node.project_id, head, vec![]);
                 }
                 schedules::windows_went_or_came(app, &ids);
+                app.inbox_changed.notify_waiters();
                 return Ok(());
             }
         };
