@@ -696,7 +696,15 @@ async fn the_log_of_a_reply_whose_task_died_has_its_number_and_no_words() {
     let mut events = app.events.subscribe();
     crate::log::take_said();
     in_task(&app, node, async { panic!("cut inside quokka") });
-    tokio::time::sleep(std::time::Duration::from_secs(10)).await;
+    let told = async {
+        loop {
+            if let Event::Error { message, .. } = &events.recv().await.unwrap().1.event {
+                break message.clone();
+            }
+        }
+    };
+    let told = tokio::time::timeout(std::time::Duration::from_secs(5), told).await;
+    let told = told.expect("the chat is told");
     let line = format!("clerse-daemon: turn task for node {reply} died");
     assert_eq!(crate::log::take_said(), [line]);
 
@@ -705,13 +713,10 @@ async fn the_log_of_a_reply_whose_task_died_has_its_number_and_no_words() {
     assert!(shown.starts_with("turn task failed: task "), "{shown}");
     let why = " panicked with message \"cut inside quokka\"";
     assert!(shown.ends_with(why), "{shown}");
-    let mut told = vec![];
+    assert_eq!(told, shown);
     while let Ok((_, e)) = events.try_recv() {
-        if let Event::Error { message, .. } = &e.event {
-            told.push(message.clone());
-        }
+        assert!(!matches!(e.event, Event::Error { .. }), "told twice");
     }
-    assert_eq!(told, [shown]);
 }
 
 #[tokio::test(start_paused = true)]
