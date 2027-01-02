@@ -88,7 +88,8 @@ def packages(commit):
 
 
 def uses(commit):
-    """{(crate, package): why} of all that our crates name in their Cargo.toml, and what the top one says of young versions."""
+    """{(crate, package): (crate is not core, why, kinds)} of all that our crates name in their Cargo.toml, the names of
+    all crates, and what the top one says of young versions. A kind is "", "dev" or "build"."""
     paths = [p for p in git("ls-tree", "-r", "-z", "--name-only", commit).split("\0") if Path(p).name == "Cargo.toml"]
     files = {path: tomllib.loads(git("show", f"{commit}:{path}")) for path in paths}
     top = files["Cargo.toml"].get("workspace", {})
@@ -99,15 +100,31 @@ def uses(commit):
             continue
         crate, why = file["package"]["name"], file["package"].get("metadata", {}).get("why", {})
         for table in [file, *file.get("target", {}).values()]:
-            for kind in ("dependencies", "dev-dependencies", "build-dependencies", "dev_dependencies", "build_dependencies"):
-                for name, said in table.get(kind, {}).items():
+            for key in ("dependencies", "dev-dependencies", "build-dependencies", "dev_dependencies", "build_dependencies"):
+                for name, said in table.get(key, {}).items():
                     if isinstance(said, dict) and said.get("workspace"):
                         said = top.get("dependencies", {}).get(name, {})
                     if isinstance(said, dict):
                         name = said.get("package", name)
                     if name not in ours:
-                        found[crate, name] = (path.startswith(VENDORED) or crate in NOT_CORE, str(why.get(name, "")).strip())
-    return found, top.get("metadata", {}).get("young", {})
+                        elsewhere = path.startswith(VENDORED) or crate in NOT_CORE
+                        _, _, kinds = found.setdefault((crate, name), (elsewhere, str(why.get(name, "")).strip(), set()))
+                        kinds.add(key[:-len("dependencies")].strip("-_"))
+    return found, {f["package"]["name"] for f in files.values() if "package" in f}, top.get("metadata", {}).get("young", {})
+
+
+def taken_over(begun, used, crates):
+    """{crate: packages} that a crate takes over which did not exist before: a core crate used them already, and not only
+    in its tests when the new one ships them."""
+    core = {}
+    for (_, name), (elsewhere, _, kinds) in used.items():
+        if not elsewhere:
+            core.setdefault(name, set()).update(kinds)
+    found = {}
+    for (crate, name), (_, _, kinds) in sorted(begun.items()):
+        if crate not in crates and name in core and kinds - {"dev"} <= core[name]:
+            found.setdefault(crate, []).append(name)
+    return found
 
 
 def published(name, version):
@@ -167,10 +184,14 @@ def main():
     stops, tells = [], []
     old = base()
     before, now = packages(old), packages("HEAD")
-    (used, _), (using, young) = uses(old), uses("HEAD")
+    (used, crates, _), (using, _, young) = uses(old), uses("HEAD")
     new = {package: source for package, source in now.items() if before.get(package) != source}
     begun = {pair: about for pair, about in using.items() if pair not in used}
-    print(f"compared with {old[:12]}: {len(new)} new versions, {len(begun)} new packages in our crates")
+    moved = taken_over(begun, used, crates)
+    count = sum(map(len, moved.values()))
+    print(f"compared with {old[:12]}: {len(new)} new versions, {len(begun) - count} new packages in our crates, {count} taken over by new crates")
+    for crate, names in moved.items():
+        tells.append(f"{crate} is a new crate and takes over what core used before: {', '.join(names)}")
 
     fixed = None
     for (name, version), source in sorted(new.items()):
@@ -198,8 +219,10 @@ def main():
         else:
             stops.append(f"{what}: {problem}, and this job does not mend {given[1]}")
 
-    for (crate, name), (elsewhere, why) in sorted(begun.items()):
+    for (crate, name), (elsewhere, why, _) in sorted(begun.items()):
         what = f"{crate} {name}"
+        if name in moved.get(crate, []):
+            continue
         if what in OWNER_SAID_YES:
             tells.append(f"{what}: a new package. The owner said yes: {OWNER_SAID_YES[what]}")
         elif not elsewhere:

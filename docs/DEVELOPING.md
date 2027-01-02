@@ -48,7 +48,7 @@ GitHub runs `dev/scripts/ci/new-packages.py` for each job, as the part `packages
 
 So a fault that becomes known today turns no job red that has nothing to do with it. If the advisories, crates.io or the base cannot be reached, the check fails after three tries.
 
-- **A new package** is one that a crate newly names in its `Cargo.toml`, also when `Cargo.lock` has it already. What a package brings along needs no yes and no line, but the rest of the table counts for it.
+- **A new package** is one that a crate newly names in its `Cargo.toml`, also when `Cargo.lock` has it already. What a package brings along needs no yes and no line, but the rest of the table counts for it. A crate that did not exist before may take over, without a yes or a line, what a core crate already used, but not ship what core used only in its tests.
 - **Core** is every crate but those in `NOT_CORE` in the script: the crates for formulas, Gen UI and terminals, and two for development (see [SPRIGS.md](spec/SPRIGS.md)). A new crate is core until the owner puts it there. The copies in `crates/vendor/` are not core.
 - **The line that says why** goes in the `Cargo.toml` of the crate:
 
