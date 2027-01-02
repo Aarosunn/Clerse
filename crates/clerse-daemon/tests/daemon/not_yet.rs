@@ -9,11 +9,6 @@ fn place() -> Value {
     json!({"run": RUN, "n": 88120})
 }
 
-async fn is_refused(c: &mut Client, asked: Value) {
-    let says = is_refused_as(c, asked.clone(), ErrorCode::BadRequest).await;
-    assert_eq!(says, "This daemon cannot do that yet.", "{asked}");
-}
-
 async fn is_refused_as(c: &mut Client, mut asked: Value, code: ErrorCode) -> String {
     asked["id"] = json!(3_921_740_012_345_678_u64);
     let answer = c.raw(&format!("{asked}\n")).await;
@@ -32,6 +27,8 @@ async fn each_call_for_another_machine_is_refused_with_the_same_words() {
     let env = Env::new("allow").await;
     let mut c = env.client().await;
     let (project, _) = c.setup(&env.proj()).await;
+    let mut stranger = env.stranger().await;
+    let mut words = vec![];
     for (method, params) in [
         ("events.resume", json!({})),
         (
@@ -39,9 +36,18 @@ async fn each_call_for_another_machine_is_refused_with_the_same_words() {
             json!({"project_id": project, "common": place(),
                 "projects": [{"project_id": project, "after": place()}]}),
         ),
+        (
+            "picture.read",
+            json!({"view_id": 1, "from": 0, "most": 16384}),
+        ),
+        ("dir.list", json!({})),
+        ("upload.begin", json!({"upload": UPLOAD, "bytes": 2})),
+        ("terminal.list", json!({"project_id": project})),
     ] {
-        is_refused(&mut c, json!({"method": method, "params": params})).await;
+        let asked = json!({"method": method, "params": params});
+        words.push(is_refused_as(&mut stranger, asked, ErrorCode::NotAllowed).await);
     }
+    assert!(words.iter().all(|w| *w == words[0]), "{words:?}");
 }
 
 async fn all_of(c: &mut Client, project: i64, root: i64) -> Vec<Value> {
@@ -63,23 +69,11 @@ async fn an_old_call_with_a_new_field_is_refused_and_changes_nothing() {
     let (project, root) = c.setup(&env.proj()).await;
     let note = json!({"kind": "note", "title": "idea", "text": "try x"});
     let view = json!({"project_id": project, "item": note});
-    let view = c.ask("view.create", view).await["id"].clone();
+    c.ask("view.create", view).await;
     let saved = json!({"node_id": root, "text": "later"});
     c.ask("inbox.save", saved).await;
     let before = all_of(&mut c, project, root).await;
 
-    for (method, params) in [
-        (
-            "canvas.set",
-            json!({"project_id": project, "layout": {"selected": root}, "seen": place()}),
-        ),
-        (
-            "view.update",
-            json!({"view_id": view, "item": {"kind": "note", "title": "new"}, "seen": place()}),
-        ),
-    ] {
-        is_refused(&mut c, json!({"method": method, "params": params})).await;
-    }
     for once in [
         json!({"since": place()}),
         json!({"since": place(), "drop": true}),
@@ -118,7 +112,7 @@ async fn a_client_that_says_who_it_is_gets_in_and_an_answer_without_new_fields()
     assert_eq!(refused.0, "bad_request", "{}", refused.1);
     let who = json!({"key": env.key(), "client": UPLOAD, "lean": true});
     let version = c.ask("daemon.version", who).await;
-    assert_eq!(version["can"], json!(["once", "files"]));
+    assert_eq!(version["can"], json!(["numbers", "once", "files"]));
     assert_eq!(version["lean"], true);
     for new in ["machine", "now", "locked"] {
         assert_eq!(version.get(new), None, "{version}");

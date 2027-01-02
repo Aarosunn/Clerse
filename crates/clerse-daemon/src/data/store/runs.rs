@@ -1,6 +1,8 @@
-use super::{DbResult, Store};
-use clerse_protocol::{Hex32, Place, RunId};
-use rusqlite::{named_params, params};
+use super::changes::{floor_on, note_on, raise_floor_on};
+use super::{Change, DbResult, Store, Thing, now_ms};
+use clerse_protocol::{CatchUp, Hex32, Place, ProjectId, RunId};
+use rusqlite::{Connection, named_params, params};
+use std::collections::HashMap;
 
 const TAKEN_AT_ONCE: u64 = 100_000;
 
@@ -8,6 +10,8 @@ pub(crate) struct Numbers {
     at: Place,
     up_to: u64,
     has_ended: bool,
+    floor: u64,
+    running: HashMap<Thing, (ProjectId, u64)>,
 }
 
 impl Numbers {
@@ -18,7 +22,14 @@ impl Numbers {
                            FROM event_runs)
                      RETURNING run, first_n, up_to";
         let more = named_params! {":more": (TAKEN_AT_ONCE - 1) as i64};
-        store.db().query_row(begin, more, |r| {
+        let crashed =
+            "SELECT coalesce(max(up_to) FILTER (WHERE last_n IS NULL), 0) FROM event_runs";
+        let mut db = store.db();
+        let tx = db.transaction()?;
+        let crashed: i64 = tx.query_row(crashed, [], |r| r.get(0))?;
+        raise_floor_on(&tx, crashed as u64)?;
+        let floor = floor_on(&tx)?;
+        let numbers = tx.query_row(begin, more, |r| {
             let run = Hex32::try_from(r.get::<_, String>(0)?).expect("16 bytes in hex");
             Ok(Self {
                 at: Place {
@@ -27,8 +38,12 @@ impl Numbers {
                 },
                 up_to: r.get::<_, i64>(2)? as u64,
                 has_ended: false,
+                floor,
+                running: HashMap::new(),
             })
-        })
+        })?;
+        tx.commit()?;
+        Ok(numbers)
     }
 
     pub(crate) fn at(&self) -> Place {
@@ -40,7 +55,7 @@ impl Numbers {
             return Ok(None);
         }
         if self.at.n == self.up_to {
-            self.store_in(store, "up_to", self.up_to + TAKEN_AT_ONCE)?;
+            self.store_in(&store.db(), "up_to", self.up_to + TAKEN_AT_ONCE)?;
             self.up_to += TAKEN_AT_ONCE;
         }
         self.at.n += 1;
@@ -49,13 +64,103 @@ impl Numbers {
 
     pub(crate) fn end(&mut self, store: &Store) -> DbResult<()> {
         self.has_ended = true;
-        self.store_in(store, "last_n", self.at.n)
+        let mut db = store.db();
+        let tx = db.transaction()?;
+        for (thing, (project, n)) in &self.running {
+            note_on(&tx, (*thing, *project), *n, now_ms())?;
+        }
+        raise_floor_on(&tx, self.floor)?;
+        self.store_in(&tx, "last_n", self.at.n)?;
+        tx.commit()
     }
 
-    fn store_in(&self, store: &Store, column: &str, n: u64) -> DbResult<()> {
+    pub(crate) fn give(&mut self, store: &Store, change: Change) -> Option<u64> {
+        let (lost_up_to, given, done) = match self.next(store) {
+            Ok(Some(n)) => (n - 1, Some(n), self.note(store, change, n)),
+            Ok(None) => (self.at.n, None, self.changed_after_the_end(store, &change)),
+            Err(e) => (self.at.n, None, Err(e)),
+        };
+        if let Err(e) = done {
+            eprintln!("clerse-daemon: clients will read anew, a change is not noted: {e}");
+            self.floor = self.floor.max(lost_up_to);
+        }
+        given
+    }
+
+    pub(crate) fn lose_places(&mut self) {
+        self.floor = self.at.n;
+    }
+
+    fn note(&mut self, store: &Store, change: Change, n: u64) -> DbResult<()> {
+        match change {
+            Change::Nothing => {}
+            Change::Running(thing, project) => {
+                self.running.insert(thing, (project, n));
+            }
+            Change::Stored(things) => {
+                let mut db = store.db();
+                let tx = db.transaction()?;
+                for thing in &things {
+                    note_on(&tx, *thing, n, now_ms())?;
+                }
+                tx.commit()?;
+                for (thing, _) in &things {
+                    self.running.remove(thing);
+                }
+            }
+        }
+        Ok(())
+    }
+
+    fn changed_after_the_end(&self, store: &Store, change: &Change) -> DbResult<()> {
+        if matches!(change, Change::Stored(_)) {
+            let run = String::from(self.at.run.0.clone());
+            let reopen = "UPDATE event_runs SET last_n = NULL WHERE run = ?1";
+            store.db().execute(reopen, [run])?;
+        }
+        Ok(())
+    }
+
+    pub(crate) fn drop_long_gone(&mut self, store: &Store, before: i64) -> DbResult<()> {
+        if let Some(n) = store.drop_long_gone(before)? {
+            self.floor = self.floor.max(n);
+        }
+        Ok(())
+    }
+
+    pub(crate) fn is_good(&self, store: &Store, place: &Place) -> DbResult<CatchUp> {
+        let last = match place.run == self.at.run {
+            true => Some((0, self.at.n)),
+            false => store.numbers_of_run(&place.run)?,
+        };
+        Ok(match last {
+            Some((_, last)) if place.n > last => CatchUp::Other,
+            None => CatchUp::Other,
+            Some(_) if place.n <= self.floor => CatchUp::Old,
+            Some(_) => CatchUp::Missed,
+        })
+    }
+
+    pub(crate) fn changed_since(
+        &self,
+        store: &Store,
+        project: ProjectId,
+        after: u64,
+        most: usize,
+    ) -> DbResult<Vec<(Thing, u64)>> {
+        let stored = store.changed_since(project, after, most)?;
+        let running = (self.running.iter())
+            .filter(|(_, (of, n))| *of == project && *n > after)
+            .map(|(thing, (_, n))| (*thing, *n));
+        let mut all: HashMap<Thing, u64> = stored.into_iter().collect();
+        all.extend(running);
+        Ok(all.into_iter().collect())
+    }
+
+    fn store_in(&self, db: &Connection, column: &str, n: u64) -> DbResult<()> {
         let set = format!("UPDATE event_runs SET {column} = ?2 WHERE run = ?1");
         let run = String::from(self.at.run.0.clone());
-        store.db().execute(&set, params![run, n as i64])?;
+        db.execute(&set, params![run, n as i64])?;
         Ok(())
     }
 }
@@ -150,5 +255,42 @@ mod tests {
         }
         store.db().execute_batch("DROP TRIGGER refused").unwrap();
         give(&mut numbers, &store, 1);
+    }
+
+    fn floor(store: &Store) -> u64 {
+        let floor = store.get_setting("global", "events_floor").unwrap();
+        floor.and_then(|n| n.as_u64()).unwrap_or(0)
+    }
+
+    #[test]
+    fn places_from_before_a_crash_are_too_old_and_those_before_an_orderly_end_are_not() {
+        let dir = tempfile::tempdir().unwrap();
+        let mut wanted = 0;
+        for ends in [true, true, false, true, false, false] {
+            let store = open(&dir);
+            let mut numbers = Numbers::begin(&store).unwrap();
+            assert_eq!(floor(&store), wanted);
+            give(&mut numbers, &store, 3);
+            match ends {
+                true => numbers.end(&store).unwrap(),
+                false => wanted = numbers.up_to,
+            }
+        }
+    }
+
+    #[test]
+    fn after_a_migration_every_place_from_before_is_too_old() {
+        let dir = tempfile::tempdir().unwrap();
+        let store = open(&dir);
+        let mut numbers = Numbers::begin(&store).unwrap();
+        give(&mut numbers, &store, 3);
+        let last = numbers.at().n;
+        numbers.end(&store).unwrap();
+        drop(store);
+        let newer = [super::super::MIGRATIONS, &["SELECT 1;"]].concat();
+        for _ in 0..2 {
+            let store = Store::open_with(&dir.path().join("runs.db"), &newer).unwrap();
+            assert_eq!(floor(&store), last, "also if it ends before its run begins");
+        }
     }
 }
