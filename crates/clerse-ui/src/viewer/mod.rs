@@ -527,6 +527,7 @@ pub fn item_for_tool(n: &Node, t: usize) -> Option<ViewItem> {
         media_type: None,
         data: None,
         versions: vec![],
+        data_bytes: None,
     })
 }
 
@@ -600,6 +601,7 @@ pub fn state_call(view_id: ViewId, state: ViewState) -> Call {
         unlink: false,
         place: None,
         tile: false,
+        seen: None,
     }
 }
 
@@ -612,6 +614,7 @@ pub(crate) fn item_call(view_id: ViewId, item: ViewItem) -> Call {
         unlink: false,
         place: None,
         tile: false,
+        seen: None,
     }
 }
 
@@ -850,6 +853,7 @@ pub fn open_progress(model: &Model, node: NodeId) -> (Vec<Call>, Option<ViewId>)
         media_type: None,
         data: None,
         versions: vec![],
+        data_bytes: None,
     };
     (vec![create_call(project_id, node, None, item)], None)
 }
@@ -867,6 +871,7 @@ pub fn state_step(model: &Model, id: ViewId, to: ViewState) -> Option<(Call, Cal
         unlink,
         place: None,
         tile: false,
+        seen: None,
     };
     // The daemon sends every linked View along, whatever its state (PROTOCOL.md, "Linked Views").
     let linked = v.linked_id.filter(|_| to == ViewState::Closed);
@@ -895,6 +900,7 @@ pub fn file_item(path: &std::path::Path) -> Result<ViewItem, String> {
         media_type: None,
         data: None,
         versions: vec![],
+        data_bytes: None,
     };
     if a.kind == clerse_protocol::AttachmentKind::Image {
         item.kind = ViewKind::Image;
@@ -1061,6 +1067,7 @@ pub fn window_view(model: &Model, chat: NodeId, kind: &str) -> Result<Vec<Call>,
         media_type: None,
         data: None,
         versions: vec![],
+        data_bytes: None,
     };
     Ok(vec![create_call(project_id, node, Some(chat), item)])
 }
@@ -1095,6 +1102,7 @@ fn empty_note(
         media_type: None,
         data: None,
         versions: vec![],
+        data_bytes: None,
     };
     Ok(vec![create_call(project_id, node, linked_id, item)])
 }
@@ -1121,6 +1129,7 @@ pub fn reply_note(model: &Model, reply: NodeId, text: &str) -> Result<Vec<Call>,
         media_type: None,
         data: None,
         versions: vec![],
+        data_bytes: None,
     };
     Ok(vec![create_call(project_id, reply, None, item)])
 }

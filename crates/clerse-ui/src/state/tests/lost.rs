@@ -233,7 +233,7 @@ fn an_archived_canvas_a_setting_and_a_collection_wait_for_the_daemon() {
     );
     assert_eq!(m.projects[1].state, ItemState::Archived);
     for secs in [70, 80] {
-        let set = m.perform(Action::Send(timeout(secs)));
+        let set = m.perform(Action::Send(Box::new(timeout(secs))));
         assert_eq!(not_sent(&mut m, &set), [true]);
     }
     assert_eq!(m.timeout_secs, Some(80));

@@ -1363,6 +1363,7 @@ fn a_message_is_its_images_and_one_text() {
         name: name.into(),
         media_type: (kind == AttachmentKind::Image).then(|| "image/png".into()),
         data: data.into(),
+        upload: None,
     };
     let prompt = Prompt {
         text: PromptText::own("look"),
@@ -1398,6 +1399,7 @@ fn a_message_of_only_an_image_has_no_text() {
         name: "i".into(),
         media_type: Some("image/png".into()),
         data: "aGk=".into(),
+        upload: None,
     };
     let prompt = Prompt {
         text: PromptText::own(""),
@@ -1766,6 +1768,7 @@ async fn what_cannot_be_handed_to_codex_is_logged_without_its_details() {
         name: "Quittenbaum".into(),
         media_type: Some("image/png".into()),
         data: "?".into(),
+        upload: None,
     };
     for (attachments, why) in [
         (vec![image], "an image could not be handed to Codex"),

@@ -148,6 +148,7 @@ pub fn image_input(name: &str, media_type: &str, bytes: &[u8]) -> Result<Attachm
         name: name.into(),
         media_type: Some(media_type.into()),
         data: base64::engine::general_purpose::STANDARD.encode(bytes),
+        upload: None,
     })
 }
 
@@ -210,6 +211,7 @@ pub fn read_file(path: &Path) -> Result<AttachmentInput, NotAttached> {
         name: name.to_string(),
         media_type: None,
         data: String::from_utf8(bytes).map_err(|_| Refusal::NotText(name.into()))?,
+        upload: None,
     })
 }
 
@@ -248,6 +250,7 @@ impl TerminalText {
             name,
             media_type: None,
             data: self.text,
+            upload: None,
         })
     }
 }
@@ -425,6 +428,7 @@ mod tests {
             name: format!("{i}.rs"),
             media_type: None,
             data: "x".repeat(size as usize),
+            upload: None,
         };
         let mut list = vec![];
         for i in 0..4 {
@@ -457,6 +461,7 @@ mod tests {
             name: n.into(),
             media_type: None,
             data: d.into(),
+            upload: None,
         };
         let mut l = vec![];
         assert_eq!(push(&mut l, file("a.txt", "one")), Ok(true));
@@ -541,6 +546,7 @@ mod tests {
             name: n.into(),
             media_type: None,
             data: "x".into(),
+            upload: None,
         };
         let mut l = vec![];
         push(&mut l, one("a")).unwrap();

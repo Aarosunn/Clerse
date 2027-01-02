@@ -118,6 +118,7 @@ fn file() -> AttachmentInput {
         name: "notes.txt".into(),
         media_type: None,
         data: "a file".into(),
+        upload: None,
     }
 }
 
@@ -649,6 +650,7 @@ fn what_was_typed_on_a_card_comes_back_to_it(cx: &mut TestAppContext) {
         media_type: None,
         data: None,
         versions: vec![],
+        data_bytes: None,
     };
     let cards = [a_view(3, item(Note, "x")), a_view(4, item(List, ""))];
     let (wb, cx) = app(cx, chat(NodeStatus::Done));
@@ -1045,6 +1047,7 @@ fn half_a_step_waits_for_its_workspace(cx: &mut TestAppContext) {
         media_type: None,
         data: None,
         versions: vec![],
+        data_bytes: None,
     };
     let (wb, cx) = app(cx, chat(NodeStatus::Done));
     let answers = |cx: &mut VisualTestContext, project_id: i64, nodes, views: serde_json::Value| {

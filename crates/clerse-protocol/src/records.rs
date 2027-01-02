@@ -7,6 +7,7 @@ mod canvas_chats;
 mod chat_inbox;
 mod copies;
 mod permissions;
+mod remote;
 mod repos;
 mod schedules;
 mod terminals;
@@ -18,6 +19,7 @@ pub use chat_inbox::*;
 pub use copies::*;
 use permissions::some_mode;
 pub use permissions::*;
+pub use remote::*;
 pub use repos::*;
 pub use schedules::*;
 pub use terminals::*;
@@ -71,6 +73,16 @@ pub struct DaemonVersion {
     pub locked: bool,
     #[serde(default)]
     pub pid: u32,
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    pub can: Vec<Can>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub machine: Option<Machine>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub at: Option<Place>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub now: Option<i64>,
+    #[serde(default, skip_serializing_if = "std::ops::Not::not")]
+    pub lean: bool,
 }
 
 #[derive(Serialize, Deserialize, Debug, Clone, PartialEq, Eq)]
@@ -597,6 +609,8 @@ pub struct AttachmentInput {
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub media_type: Option<String>,
     pub data: String,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub upload: Option<UploadId>,
 }
 
 pub const MAX_ATTACHMENTS: usize = 20;

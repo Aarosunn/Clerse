@@ -9,6 +9,7 @@ fn draft(text: &str, files: &[&str]) -> Unsent {
         name: "notes.txt".into(),
         media_type: None,
         data: data.to_string(),
+        upload: None,
     };
     Unsent {
         project: Some(Made { id: 1, at: 10 }),

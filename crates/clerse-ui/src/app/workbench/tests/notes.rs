@@ -14,6 +14,7 @@ pub(super) fn note_item(text: &str) -> ViewItem {
         media_type: None,
         data: None,
         versions: vec![],
+        data_bytes: None,
     }
 }
 
@@ -458,6 +459,7 @@ fn our_text_goes_out(view_id: i64) -> Call {
         unlink: false,
         place: None,
         tile: false,
+        seen: None,
     }
 }
 

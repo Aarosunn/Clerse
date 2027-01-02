@@ -141,11 +141,11 @@ fn three() -> Live<'static> {
 }
 
 fn set(key: &str, value: Value) -> Action {
-    Action::Send(Call::SettingsSet {
+    Action::Send(Box::new(Call::SettingsSet {
         scope: "global".into(),
         key: key.into(),
         value,
-    })
+    }))
 }
 
 const WORK: CollectionId = 2;

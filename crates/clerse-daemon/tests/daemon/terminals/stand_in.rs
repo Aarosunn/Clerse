@@ -242,7 +242,11 @@ impl Keeper {
         let Request { id, call } = request;
         let outcome = self.carries_out(call).await;
         let outcome = outcome.map_or_else(Outcome::Error, Outcome::Result);
-        let said = encode(&Said::Response(Response { id, outcome }));
+        let said = encode(&Said::Response(Response {
+            id,
+            again: false,
+            outcome,
+        }));
         let _it_is_gone = out.lock().await.write_all(said.as_bytes()).await;
     }
 

@@ -339,25 +339,25 @@ impl Model {
                 self.menu.say(self.status.clone());
                 calls
             }
-            Action::Send(call) => match &call {
+            Action::Send(call) => match &*call {
                 Call::PermissionRespond { .. } => {
                     self.answer_sent(&call);
-                    vec![call]
+                    vec![*call]
                 }
-                Call::ProjectUpdate { .. } => vec![call],
-                Call::CollectionAdd { .. } | Call::ProjectCreate { .. } => vec![call],
-                Call::AccountUpdate { .. } | Call::AccountAdd { .. } => vec![call],
+                Call::ProjectUpdate { .. } => vec![*call],
+                Call::CollectionAdd { .. } | Call::ProjectCreate { .. } => vec![*call],
+                Call::AccountUpdate { .. } | Call::AccountAdd { .. } => vec![*call],
                 Call::ChatUpdate {
                     by: clerse_protocol::Author::Owner,
                     ..
-                } => vec![call],
+                } => vec![*call],
                 Call::SettingsSet { scope, key, .. }
                     if scope == "global"
                         && (MENU_SETTINGS.contains(&key.as_str()) || AgentSetting::is_key(key)) =>
                 {
-                    vec![call]
+                    vec![*call]
                 }
-                Call::FolderAnswer { .. } => vec![call],
+                Call::FolderAnswer { .. } => vec![*call],
                 Call::ShellStop { shell_id } => self.stop_shell(*shell_id),
                 Call::ProjectList { .. }
                 | Call::ProjectUpdateMany { .. }
@@ -470,7 +470,15 @@ impl Model {
                 | Call::SessionList { .. }
                 | Call::SessionOpen { .. }
                 | Call::SessionLine { .. }
-                | Call::SessionElsewhere { .. } => {
+                | Call::SessionElsewhere { .. }
+                | Call::EventsResume { .. }
+                | Call::PictureRead { .. }
+                | Call::DirList { .. }
+                | Call::FileRead { .. }
+                | Call::FileSave { .. }
+                | Call::UploadBegin { .. }
+                | Call::UploadPiece { .. }
+                | Call::UploadDrop { .. } => {
                     self.menu.say(format!("Not sent: {}", method_name(&call)));
                     vec![]
                 }

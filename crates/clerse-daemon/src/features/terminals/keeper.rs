@@ -302,7 +302,7 @@ impl<'a> Talk<'a> {
         }
     }
 
-    fn answered(&self, Response { id, outcome }: Response) {
+    fn answered(&self, Response { id, outcome, .. }: Response) {
         let waiting = lock(&self.waiting).remove(&id);
         let protocol = self.protocol.load(Ordering::SeqCst);
         if let Some(mut waiting) = waiting {
