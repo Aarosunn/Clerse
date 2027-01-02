@@ -4,7 +4,7 @@ use std::process::Command;
 
 const READY: &str = "CLERSE_VT_LIBRARY";
 
-const TEXTS: [(&str, &str); 12] = [
+const TEXTS: [(&str, &str); 14] = [
     ("LICENSE", "Aaron Sun"),
     ("fig-commands.txt", "withfig/autocomplete"),
     ("icons.txt", "Lucide"),
@@ -12,9 +12,17 @@ const TEXTS: [(&str, &str); 12] = [
     ("stix-two-math-font.txt", "The STIX Fonts Project Authors"),
     ("ghostty.txt", "Ghostty"),
     ("simdutf.txt", "The simdutf authors"),
+    (
+        "simdutf-pytorch.txt",
+        "Copyright (c) 2016-     Facebook, Inc",
+    ),
     ("highway.txt", "The Highway Project Authors"),
     ("uucode.txt", "Jacob Sandlund"),
-    ("uucode-unicode.txt", "UNICODE LICENSE V3"),
+    ("uucode-unicode.txt", "Copyright © 1991-2025 Unicode, Inc."),
+    (
+        "hoehrmann-utf8.txt",
+        "Copyright (c) 2008-2009 Bjoern Hoehrmann",
+    ),
     ("wuffs.txt", "The Wuffs Authors"),
     ("translate_c.txt", "Zig contributors"),
 ];
