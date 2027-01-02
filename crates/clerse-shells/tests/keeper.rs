@@ -591,7 +591,7 @@ fn is_refused(mut connection: Daemon) {
 fn nobody_comes_in_while_the_lock_of_the_data_folder_is_free() {
     let (mut data, mut daemon) = started();
     daemon.says_hello();
-    data.lock = None;
+    data.lock.take().unwrap().unlock().unwrap();
     is_refused(data.connects());
     daemon.says_hello();
     data.hold(std::process::id());
