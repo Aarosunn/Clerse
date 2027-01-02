@@ -27,6 +27,7 @@ mod links;
 mod messages;
 mod models;
 mod new_chats;
+mod not_yet;
 mod outputs;
 mod own_turns;
 mod permissions;
