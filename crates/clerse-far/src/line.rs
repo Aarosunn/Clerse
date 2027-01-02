@@ -1,6 +1,5 @@
 use std::io::{Read, Write};
 use std::net::{Shutdown, SocketAddr, TcpListener, TcpStream};
-use std::ops::Range;
 use std::sync::mpsc::{Receiver, SyncSender, sync_channel};
 use std::sync::{Arc, Condvar, Mutex, MutexGuard};
 use std::thread::JoinHandle;
@@ -8,20 +7,11 @@ use std::time::{Duration, Instant};
 
 const CHUNK: usize = 16 * 1024;
 const CHUNKS_UNDER_WAY: usize = 256;
-const SEED: &str = "CLERSE_FAR_SEED";
-
-#[derive(Clone, Copy, Debug, PartialEq, Eq)]
-pub enum Way {
-    There,
-    Back,
-}
 
 pub struct Line {
     at: SocketAddr,
     road: Arc<Road>,
     door: Option<JoinHandle<()>>,
-    seed: u64,
-    chance: Mutex<fastrand::Rng>,
 }
 
 #[derive(Default)]
@@ -35,7 +25,6 @@ struct Now {
     round_trip: Duration,
     bytes_per_second: Option<u64>,
     swallows: bool,
-    cut_after: [Option<u64>; 2],
     cuts: u64,
     ended: bool,
     open: Vec<TcpStream>,
@@ -48,12 +37,6 @@ struct Chunk {
 
 impl Line {
     pub fn to(far: SocketAddr) -> Line {
-        let given = std::env::var(SEED).ok();
-        let given = given.map(|seed| seed.parse().expect("CLERSE_FAR_SEED is a number"));
-        Line::seeded(far, given.unwrap_or_else(|| fastrand::u64(..)))
-    }
-
-    pub fn seeded(far: SocketAddr, seed: u64) -> Line {
         let listener = TcpListener::bind("127.0.0.1:0").unwrap();
         let at = listener.local_addr().unwrap();
         let road = Arc::new(Road::default());
@@ -74,8 +57,6 @@ impl Line {
             at,
             road,
             door: Some(door),
-            seed,
-            chance: Mutex::new(fastrand::Rng::with_seed(seed)),
         }
     }
 
@@ -102,18 +83,6 @@ impl Line {
 
     pub fn cut(&self) {
         self.road.cut();
-    }
-
-    pub fn cut_after(&self, way: Way, bytes: u64) {
-        self.road
-            .set(|now| now.cut_after[way as usize] = Some(bytes));
-    }
-
-    pub fn cut_at_random(&self, way: Way, within: Range<u64>) -> u64 {
-        let bytes = self.chance.lock().unwrap().u64(within);
-        eprintln!("cut after {bytes} bytes {way:?}, {SEED}={}", self.seed);
-        self.cut_after(way, bytes);
-        bytes
     }
 }
 
@@ -162,21 +131,6 @@ impl Road {
             }
         }
     }
-
-    fn before_the_cut(&self, way: Way, bytes: usize) -> (usize, bool) {
-        let left = &mut self.now().cut_after[way as usize];
-        match *left {
-            Some(most) if most <= bytes as u64 => {
-                *left = None;
-                (most as usize, true)
-            }
-            Some(most) => {
-                *left = Some(most - bytes as u64);
-                (bytes, false)
-            }
-            None => (bytes, false),
-        }
-    }
 }
 
 fn connect(road: &Arc<Road>, near: TcpStream, far: TcpStream) {
@@ -189,16 +143,13 @@ fn connect(road: &Arc<Road>, near: TcpStream, far: TcpStream) {
         now.open.extend([same(&near), same(&far)]);
         now.cuts
     };
-    for (way, from, to) in [
-        (Way::There, same(&near), same(&far)),
-        (Way::Back, far, near),
-    ] {
+    for (from, to) in [(same(&near), same(&far)), (far, near)] {
         let (sends, arriving) = sync_channel(CHUNKS_UNDER_WAY);
         let source = same(&from);
         let of_reader = road.clone();
         std::thread::spawn(move || take(&of_reader, cuts, from, &sends));
         let of_writer = road.clone();
-        std::thread::spawn(move || give(&of_writer, cuts, way, &arriving, to, &source));
+        std::thread::spawn(move || give(&of_writer, cuts, &arriving, to, &source));
     }
 }
 
@@ -225,14 +176,7 @@ fn take(road: &Road, cuts: u64, mut from: TcpStream, sends: &SyncSender<Chunk>) 
     }
 }
 
-fn give(
-    road: &Road,
-    cuts: u64,
-    way: Way,
-    arriving: &Receiver<Chunk>,
-    mut to: TcpStream,
-    source: &TcpStream,
-) {
+fn give(road: &Road, cuts: u64, arriving: &Receiver<Chunk>, mut to: TcpStream, source: &TcpStream) {
     for Chunk { due, bytes } in arriving {
         if !road.is_open_at(due, cuts) {
             return;
@@ -242,11 +186,7 @@ fn give(
             let _ = to.shutdown(Shutdown::Write);
             return;
         }
-        let (most, is_cut) = road.before_the_cut(way, bytes.len());
-        let receiver_is_gone = to.write_all(&bytes[..most]).is_err();
-        if is_cut {
-            return road.cut();
-        }
+        let receiver_is_gone = to.write_all(&bytes).is_err();
         if receiver_is_gone {
             let _ = source.shutdown(Shutdown::Both);
             return;

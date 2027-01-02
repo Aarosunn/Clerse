@@ -4,5 +4,5 @@ mod line;
 mod machine;
 mod programs;
 
-pub use line::{Line, Way};
+pub use line::Line;
 pub use machine::{Machine, SOCKET};

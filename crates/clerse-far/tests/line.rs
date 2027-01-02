@@ -1,6 +1,6 @@
 #![cfg(target_os = "linux")]
 
-use clerse_far::{Line, Way};
+use clerse_far::Line;
 use std::io::{ErrorKind, Read, Write};
 use std::net::{SocketAddr, TcpListener, TcpStream};
 use std::time::{Duration, Instant};
@@ -97,40 +97,4 @@ fn swallowed_and_cut_are_told_apart() {
     assert_eq!(until_the_end(&mut stream), 0);
     line.carry_on();
     there_and_back(&mut connect(&line), b"a new connection");
-}
-
-#[test]
-fn a_chosen_cut_comes_after_that_many_bytes() {
-    let line = Line::to(echo());
-    for (way, bytes) in [(Way::Back, 0), (Way::Back, 12_345), (Way::There, 54_321)] {
-        line.cut_after(way, bytes);
-        let mut stream = connect(&line);
-        let mut sends = stream.try_clone().unwrap();
-        std::thread::spawn(move || sends.write_all(&[7; 200_000]));
-        let came = until_the_end(&mut stream) as u64;
-        match way {
-            Way::Back => assert_eq!(came, bytes),
-            Way::There => assert!(came <= bytes, "{came}"),
-        }
-    }
-}
-
-#[test]
-fn a_random_cut_comes_again_with_the_same_seed() {
-    let cuts = |seed| {
-        let line = Line::seeded(echo(), seed);
-        let cut = |_| {
-            let told = line.cut_at_random(Way::Back, 1..100_000);
-            let mut stream = connect(&line);
-            let mut sends = stream.try_clone().unwrap();
-            std::thread::spawn(move || sends.write_all(&[7; 200_000]));
-            assert_eq!(until_the_end(&mut stream) as u64, told);
-            told
-        };
-        (0..5).map(cut).collect::<Vec<_>>()
-    };
-    let first = cuts(42);
-    assert_eq!(first, cuts(42));
-    assert_ne!(first, cuts(43));
-    assert!(first.windows(2).any(|two| two[0] != two[1]), "{first:?}");
 }
