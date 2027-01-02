@@ -191,6 +191,7 @@ pub struct Workbench {
     splash_keys: Option<gpui::Subscription>,
     pub(crate) _tasks: Vec<Task<()>>,
     pub(crate) looking_at_docked_files: Option<Task<()>>,
+    far_folders: Option<far_folders::FarFolders>,
     pub(crate) read_docked_file: crate::views::docked::ReadFile,
     pub(crate) note_saves: crate::viewer::NoteSaves,
     pub(crate) typed_when_cleared: Option<String>,
@@ -368,6 +369,7 @@ impl Workbench {
         };
         let mut this = Self::build(empty, Source::Live(Box::new(l)), window, cx);
         this.work_for_docked_turns(window, cx);
+        this.work_over_the_far_line(window, cx);
         this.refresh(cx);
         this
     }
@@ -438,6 +440,9 @@ impl Workbench {
         })
         .detach();
         cx.subscribe_in(&path_input, window, |t, _, e: &Submitted, w, cx| {
+            if t.far_folder_picked(&e.0, w, cx) {
+                return;
+            }
             if let Some(l) = (t.live_mut()).filter(|l| l.model.mode == Mode::AddProject) {
                 l.model.path_input.set(&e.0);
                 t.model_key("enter", false, w, cx);
@@ -566,6 +571,7 @@ impl Workbench {
             splash_keys: None,
             _tasks: vec![],
             looking_at_docked_files: None,
+            far_folders: None,
             read_docked_file: crate::views::docked::read_file,
             note_saves: Default::default(),
             typed_when_cleared: None,
@@ -681,6 +687,7 @@ mod about;
 mod attempts;
 mod clicks;
 mod describing;
+mod far_folders;
 mod held;
 mod inbox;
 mod jump;
@@ -963,7 +970,7 @@ impl Render for Workbench {
             .child(content)
             .children(self.box_without_window())
             .children(menu)
-            .children(adding.then(|| self.add_project_overlay(win_h)))
+            .children(adding.then(|| self.add_project_overlay(win_h, cx)))
             .children(help.then(|| self.help_overlay(cx)))
             .children(self.shell_ask_overlay(win_h, cx))
             .children(self.words_popup(cx))

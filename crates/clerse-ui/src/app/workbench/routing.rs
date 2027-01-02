@@ -417,6 +417,10 @@ impl Workbench {
         let Some(l) = self.live_mut() else { return };
         let in_input = input.read(cx).focus.is_focused(window);
         let in_path = path_input.read(cx).focus.is_focused(window);
+        if l.model.mode != Mode::AddProject {
+            self.far_folders = None;
+        }
+        let Some(l) = self.live_mut() else { return };
         match l.model.mode {
             _ if popover || elsewhere => {}
             Mode::Insert if !in_input => window.focus(&input.read(cx).focus.clone(), cx),
@@ -804,6 +808,9 @@ impl Workbench {
         then: impl FnOnce(&mut Live, String) + 'static,
     ) {
         self.flush_note_saves(cx);
+        if (self.live_ref()).is_some_and(|l| l.model.far_machine().is_some()) {
+            return self.pick_far_folder(window, cx, then);
+        }
         if let Some(why) = self
             .live_ref()
             .and_then(|l| l.model.folders_are_elsewhere())

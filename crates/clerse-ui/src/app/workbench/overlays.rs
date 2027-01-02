@@ -363,7 +363,7 @@ impl Workbench {
         div().size_full().occlude().child(view).into_any_element()
     }
 
-    pub(crate) fn add_project_overlay(&self, h: f32) -> AnyElement {
+    pub(crate) fn add_project_overlay(&self, h: f32, cx: &mut Context<Self>) -> AnyElement {
         centred(
             h,
             ui::palette_panel(620.)
@@ -372,6 +372,7 @@ impl Workbench {
                     "Add a workspace",
                     self.path_input.clone(),
                 ))
+                .children(self.far_folder_rows(cx))
                 .child(ui::palette_footer(&[("↵", "add"), ("esc", "cancel")])),
             140.,
         )
