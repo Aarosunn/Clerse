@@ -17,6 +17,9 @@ pub fn data_dir() -> PathBuf {
     project_dirs().data_dir().to_path_buf()
 }
 
+/// Not v0.1.0's `clerse.db` (ADR 0027).
+pub const DB_FILE: &str = "canvas.db";
+
 pub fn clerse_home() -> PathBuf {
     if let Some(p) = std::env::var_os("CLERSE_HOME").filter(|p| !p.is_empty()) {
         return p.into();

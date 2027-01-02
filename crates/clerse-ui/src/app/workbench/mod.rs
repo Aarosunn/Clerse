@@ -280,7 +280,7 @@ impl Workbench {
             connection::run_ticker(window, cx),
         ]);
         this.keep_unsent_with(
-            super::unsent::Keeper::start(super::unsent::dir()),
+            super::unsent::Keeper::start(clerse_protocol::data_dir().join("unsent")),
             window,
             cx,
         );

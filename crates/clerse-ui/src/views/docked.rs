@@ -118,7 +118,7 @@ fn store_for_a_turn(
     let answer = async move |cx: &mut AsyncWindowContext| {
         let socket = t.read_with(cx, |t, _| {
             let conn = t.live_ref()?.conn.as_ref()?;
-            Some(conn.socket().to_path_buf())
+            Some(conn.socket()?.to_path_buf())
         });
         let Ok(Some(socket)) = socket else { return };
         let store = async move { store_text_on_its_own_connection(&socket, project, view, &text) };

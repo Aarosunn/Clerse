@@ -1099,6 +1099,8 @@ mod keys;
 pub mod looks;
 mod lost;
 mod lost_answers;
+mod machine;
+pub use machine::{FarPath, MachineKey};
 mod nav;
 pub mod no_daemon;
 mod notes;

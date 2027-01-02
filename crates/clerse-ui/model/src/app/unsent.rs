@@ -11,6 +11,7 @@ use std::time::{Duration, Instant};
 
 use futures::channel::mpsc::{UnboundedReceiver, UnboundedSender, unbounded};
 
+use crate::state::MachineKey;
 use crate::state::unsent::Unsent;
 
 const LOOK: Duration = Duration::from_secs(5);
@@ -23,8 +24,8 @@ const LOCK: &str = "lock";
 const NOTHING: &str = "[]";
 const ENDED: &str = "the part of Clerse that writes it has stopped";
 
-pub fn dir() -> PathBuf {
-    clerse_protocol::data_dir().join("unsent")
+pub fn dir(_: &MachineKey) -> Option<PathBuf> {
+    Some(clerse_protocol::data_dir().join("unsent"))
 }
 
 enum Job {
