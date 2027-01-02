@@ -21,9 +21,9 @@ use crate::in_time::in_place;
 use crate::{App, EVENTS_KEPT, NO_PROJECT, execution, lock};
 use clerse_protocol::Can;
 use clerse_protocol::{
-    AwayTile, Call, CanvasLayout, ChatRepos, DaemonVersion, ErrorCode, Event, EventMsg, Node,
-    NodeId, Outcome, PROTOCOL, ProjectId, Request, Response, RpcError, SectionLayout, SectionTile,
-    ShellId, TileTree, View, encode, is_like_a_terminals, terminal_method,
+    AwayTile, Call, CanvasLayout, ChatRepos, ClientId, DaemonVersion, ErrorCode, Event, EventMsg,
+    Node, NodeId, Outcome, PROTOCOL, ProjectId, Request, Response, RpcError, SectionLayout,
+    SectionTile, ShellId, TileTree, View, encode, is_like_a_terminals, terminal_method,
 };
 use jiff::Timestamp;
 use jiff::tz::{Offset, TimeZone};
@@ -33,7 +33,7 @@ use std::fs::File;
 use std::io;
 use std::os::unix::fs::FileTypeExt;
 use std::path::Path;
-use std::sync::{Arc, OnceLock};
+use std::sync::{Arc, Mutex, OnceLock};
 use tokio::io::{AsyncBufReadExt, AsyncWriteExt, BufReader};
 use tokio::net::unix::{OwnedReadHalf, OwnedWriteHalf};
 use tokio::net::{UnixListener, UnixStream};
@@ -112,9 +112,41 @@ pub(crate) async fn accept_loop<F: Future<Output = ()> + Send + 'static>(
 }
 
 pub(crate) async fn serve(app: Arc<App>, stream: UnixStream) {
-    if let Some((rd, wr, first)) = door::enter(&app, stream).await {
-        serve_open(app, rd, wr, &first).await;
+    let Some((rd, wr, first)) = door::enter(&app, stream).await else {
+        return;
+    };
+    let Some(client) = client_of(&first) else {
+        return serve_open(app, rd, wr, &first).await;
+    };
+    let mut newer = close_the_older(&app, client).await;
+    let is_over = tokio::select! {
+        biased;
+        is_over = &mut newer => is_over.ok(),
+        () = serve_open(app.clone(), rd, wr, &first) => None,
+    };
+    drop(is_over);
+    drop(newer);
+    crate::in_time::lock(&app.apps).retain(|_, newer| !newer.is_closed());
+}
+
+type IsOver = oneshot::Sender<()>;
+pub(crate) type Apps = Mutex<HashMap<ClientId, oneshot::Sender<IsOver>>>;
+
+fn client_of(first: &str) -> Option<ClientId> {
+    match serde_json::from_str::<Request>(first).ok()?.call {
+        Call::DaemonVersion { client, .. } => client,
+        _ => None,
     }
+}
+
+async fn close_the_older(app: &App, client: ClientId) -> oneshot::Receiver<IsOver> {
+    let (this, newer) = oneshot::channel();
+    let older = crate::in_time::lock(&app.apps).insert(client, this);
+    let (is_over, over) = oneshot::channel();
+    if older.is_some_and(|older| older.send(is_over).is_ok()) {
+        let _ = over.await;
+    }
+    newer
 }
 
 /// Its events wait while one of its requests is carried out: a client sees an answer, then what it
@@ -1979,7 +2011,7 @@ fn dispatch(app: &Arc<App>, id: u64, call: Call, sub: &mut Sub) -> Result<Value,
                     "old_words_gone cannot be set: Clerse sets it once the old words are gone",
                 ));
             }
-            if crate::data::store::is_of_the_requests(&key) {
+            if crate::data::store::is_kept_by_clerse(&key) {
                 return Err(bad_request(format!(
                     "{key} cannot be set: Clerse keeps it itself"
                 )));
@@ -2114,9 +2146,9 @@ fn dispatch(app: &Arc<App>, id: u64, call: Call, sub: &mut Sub) -> Result<Value,
             locked: false,
             pid: std::process::id(),
             can: CAN.to_vec(),
-            machine: None,
+            machine: app.machine.clone(),
             at: Some(app.stands_at()),
-            now: None,
+            now: Some(now_ms()),
             lean: sub.is_lean,
         }),
         Call::DaemonStop { force } => {

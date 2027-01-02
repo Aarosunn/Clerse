@@ -63,7 +63,7 @@ use projects::{PROJECT_COLS, project_from_row};
 pub(crate) use purge::{ListedSession, SessionsOfTheChat};
 pub(crate) use repos::{FirstRepos, works_in};
 use requests::done_on;
-pub(crate) use requests::{Asked, Known, Noted, is_of_the_requests, still_at, while_at};
+pub(crate) use requests::{Asked, Known, Noted, is_kept_by_clerse, still_at, while_at};
 pub(crate) use runs::Numbers;
 pub(crate) use schedules::{Alarm, Came, Go, NewSchedule, next_after};
 #[cfg(test)]
