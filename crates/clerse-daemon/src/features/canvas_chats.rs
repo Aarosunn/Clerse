@@ -1,5 +1,5 @@
 use crate::App;
-use crate::data::store::{DbResult, Opened};
+use crate::data::store::{DbResult, Kind, Opened, Thing};
 use crate::errors::{bad_request, internal, not_found};
 use crate::features::agents::refuse_agents_chat;
 use crate::features::canvas::{Arranged, Middle, OnCanvas, PLACES, Room, arrange, make_room};
@@ -342,8 +342,8 @@ pub(crate) fn settle(
     canvas: ProjectId,
     middle: Middle,
 ) -> Result<CanvasChats, RpcError> {
-    give_places(app, canvas, middle)?;
-    announce(app, canvas)
+    let settled = give_places(app, canvas, middle).and_then(|()| announce(app, canvas));
+    settled.inspect_err(|_| app.lose_places())
 }
 
 pub(crate) fn settle_with_one_back(
@@ -362,7 +362,11 @@ pub(crate) fn settle_with_one_back(
 pub(crate) fn settle_all_at_start(app: &App) -> Result<(), RpcError> {
     let _order = app.canvases_stored();
     for project in app.store.list_projects().map_err(internal)? {
+        let before = read(app, project.id)?;
         give_places(app, project.id, Middle::LastUsedIfNoChatHasAPlace)?;
+        if read(app, project.id)? != before {
+            app.note(Thing::of(Kind::CanvasChats, project.id), project.id);
+        }
     }
     Ok(())
 }

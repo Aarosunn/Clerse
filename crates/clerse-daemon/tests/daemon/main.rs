@@ -42,6 +42,7 @@ mod read_chats;
 mod remote;
 mod repos;
 mod resend;
+mod resume;
 mod rough;
 mod same_folder;
 mod saved_prompts;

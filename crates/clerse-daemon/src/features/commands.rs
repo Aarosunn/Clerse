@@ -2,6 +2,7 @@
 //! accounts in one chat have different ones.
 
 use crate::App;
+use crate::data::store::DbResult;
 use crate::drivers::event::{CommandMeta, CommandsLine};
 use crate::errors::{internal, not_found};
 use crate::execution::start::root_of;
@@ -119,6 +120,15 @@ fn load(app: &App, whose: Whose) -> Result<Vec<SlashCommand>, rusqlite::Error> {
     Ok(match account.is_some_and(|a| a.driver == Driver::Claude) {
         true => with_terminal_only(stored),
         false => stored,
+    })
+}
+
+pub(crate) fn event(app: &App, chat_root: NodeId, account: AccountId) -> DbResult<Event> {
+    let whose = Whose { chat_root, account };
+    Ok(Event::ChatCommandsUpdated {
+        node_id: chat_root,
+        account_id: account,
+        commands: load(app, whose)?,
     })
 }
 
