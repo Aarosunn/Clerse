@@ -2,6 +2,7 @@
 //! `docs/spec/PROTOCOL.md`. All times are unix milliseconds, UTC, by the daemon's clock.
 
 mod accounts;
+mod bridge;
 mod edits;
 mod events;
 mod figures;
@@ -13,6 +14,7 @@ mod paths;
 mod records;
 
 pub use accounts::*;
+pub use bridge::*;
 pub use edits::*;
 pub use events::*;
 pub use helper_note::{HelperNote, HelperState, in_quotes, read_helper_note, start_helper_note};

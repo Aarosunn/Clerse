@@ -26,6 +26,7 @@ impl Model {
         self.connected = true;
         self.subscribed = None;
         self.unreachable = None;
+        self.unreachable_when_late = None;
         self.pressed = None;
         if self.closed.is_none() {
             self.status = CONNECTED.into();
@@ -89,6 +90,7 @@ impl Model {
 
     pub fn on_unreachable(&mut self, mut no: NoDaemon) {
         if self.closed.is_some() {
+            self.unreachable_when_late = (!self.is_of_this_machine()).then_some(no);
             return;
         }
         if let Some(press) = self.pressed {
@@ -109,6 +111,7 @@ impl Model {
     pub(crate) fn closes(&mut self, why: &str) {
         self.connected = false;
         self.closed = Some(why.into());
+        self.unreachable_when_late = None;
         self.elsewhere.forget_asked();
         self.resume.connection_lost();
         self.on_stuck(false);
@@ -173,8 +176,12 @@ impl Model {
     pub fn on_late(&mut self) {
         match self.closed.take() {
             Some(why) if !self.connected => {
+                let found = self.unreachable_when_late.take();
                 self.closes(&why);
                 self.goes_away(&why);
+                if let Some(no) = found {
+                    self.on_unreachable(no);
+                }
             }
             Some(_) => self.status = READING.into(),
             None => {}

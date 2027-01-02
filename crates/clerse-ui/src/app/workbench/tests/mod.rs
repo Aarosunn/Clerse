@@ -35,6 +35,7 @@ mod edges;
 mod edits;
 mod erased_text;
 mod expand;
+mod far;
 mod figure_btw;
 mod figures;
 mod fold;

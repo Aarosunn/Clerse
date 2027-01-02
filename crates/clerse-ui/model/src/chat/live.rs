@@ -358,7 +358,8 @@ impl Live {
     }
 
     pub fn on_incoming(&mut self, msg: Incoming) {
-        self.on_incoming_at(msg, unix_ms());
+        let now_ms = self.model.unix_ms();
+        self.on_incoming_at(msg, now_ms);
     }
 
     pub fn on_incoming_at(&mut self, msg: Incoming, now_ms: i64) {
@@ -501,7 +502,7 @@ impl Live {
                 item,
                 node,
                 ms,
-                ended_ms,
+                ended_ms: self.model.by_our_clock(ended_ms),
             });
         }
         for v in out.values_mut() {

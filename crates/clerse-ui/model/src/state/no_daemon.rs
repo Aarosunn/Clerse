@@ -27,13 +27,28 @@ pub enum NoDaemon {
     BeforeVersions,
     Newer { replaced: bool },
     PutAside(String),
+    Far { is: FarState, why: String },
+}
+
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum FarState {
+    Opening,
+    NeedsYou,
+    Offline,
+    NoClerse,
 }
 
 impl NoDaemon {
     pub fn title(&self) -> &'static str {
         match self {
-            NoDaemon::Down(_) | NoDaemon::Locked(_) => "Your canvases can't be opened",
-            NoDaemon::Starting(_) => "Opening your canvases",
+            NoDaemon::Starting(_)
+            | NoDaemon::Far {
+                is: FarState::Opening,
+                ..
+            } => "Opening your canvases",
+            NoDaemon::Down(_) | NoDaemon::Locked(_) | NoDaemon::Far { .. } => {
+                "Your canvases can't be opened"
+            }
             NoDaemon::Newer { replaced: false } => "A newer Clerse still runs",
             NoDaemon::PutAside(_) => "Clerse starts empty",
             _ => "Clerse was updated",
@@ -42,7 +57,7 @@ impl NoDaemon {
 
     pub fn why(&self) -> String {
         match self {
-            NoDaemon::Down(why) | NoDaemon::Locked(why) => why.clone(),
+            NoDaemon::Down(why) | NoDaemon::Locked(why) | NoDaemon::Far { why, .. } => why.clone(),
             NoDaemon::Starting(None) => {
                 "This takes longer than usual. They show as soon as they are ready.".into()
             }
@@ -71,7 +86,11 @@ impl NoDaemon {
 
     pub fn offers(&self) -> Option<Press> {
         match self {
-            NoDaemon::Down(_) | NoDaemon::Locked(_) => Some(Press::TryAgain),
+            NoDaemon::Far {
+                is: FarState::Opening,
+                ..
+            } => None,
+            NoDaemon::Down(_) | NoDaemon::Locked(_) | NoDaemon::Far { .. } => Some(Press::TryAgain),
             NoDaemon::Old {
                 restarting: false, ..
             } => Some(Press::RestartNow),
@@ -82,7 +101,8 @@ impl NoDaemon {
 
     pub fn pressed(&mut self, press: Press) {
         match (&mut *self, press) {
-            (NoDaemon::Down(_) | NoDaemon::Locked(_), _) | (NoDaemon::PutAside(_), Press::GoOn) => {
+            (NoDaemon::Down(_) | NoDaemon::Locked(_) | NoDaemon::Far { .. }, _)
+            | (NoDaemon::PutAside(_), Press::GoOn) => {
                 *self = NoDaemon::Starting(None);
             }
             (NoDaemon::Old { restarting, .. }, Press::RestartNow) => *restarting = true,

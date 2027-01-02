@@ -15,7 +15,6 @@ use crate::app::client::again::Settled;
 use crate::app::unsent::{Keeper, Said};
 use crate::btw::AskOn;
 use crate::chat::attach;
-use crate::chat::live::unix_ms;
 use crate::chat::queue::{Held, Message, Until};
 use crate::chat::slash::sessions::bare_wipe;
 use crate::state::BtwMode;
@@ -194,7 +193,7 @@ impl Workbench {
 
     pub(crate) fn look_for_erased(&mut self) {
         let Some(l) = self.live_mut() else { return };
-        let list = l.model.wiped_text_request(l.now_ms(), unix_ms());
+        let list = l.model.wiped_text_request(l.now_ms(), l.model.unix_ms());
         l.ask(list.into_iter().collect());
         self.kept.changed |= l.model.take_text_marks_changed();
     }
