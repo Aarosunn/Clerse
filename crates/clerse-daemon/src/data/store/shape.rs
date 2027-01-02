@@ -88,7 +88,7 @@ mod tests {
     const FIRST: &str = include_str!("old/v0.2.0-dev.sql");
     const ROWS_OF_V0_2_1: &str = include_str!("old/v0.2.1.sql");
 
-    const LOCKED_FOR: &str = "0.2.3";
+    const LOCKED_FOR: &str = "0.2.6";
     const RELEASED: [Option<u64>; MIGRATIONS.len()] = [
         Some(0xa502_1ab1_0544_76ae),
         Some(0x7d17_caf0_1286_bdaf),
@@ -103,10 +103,10 @@ mod tests {
         Some(0x23c2_2e15_b590_be0f),
         Some(0x5968_7b1c_32ed_23c2),
         Some(0x0a36_d65c_1248_804d),
-        None,
-        None,
-        None,
-        None,
+        Some(0xd643_8341_58ff_d75e),
+        Some(0x32fe_b508_3fb8_fd94),
+        Some(0xa9c1_45fd_6c99_3794),
+        Some(0xb557_dcb6_146b_b1f2),
     ];
 
     /// FNV-1a: std's hasher may change between releases (std's `DefaultHasher` docs).
