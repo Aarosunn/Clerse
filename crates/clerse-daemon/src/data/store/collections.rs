@@ -1,4 +1,4 @@
-use super::{DbResult, PROJECT_COLS, Store, enum_str, now_ms, project_from_row};
+use super::{DbResult, PROJECT_COLS, Store, done_on, enum_str, now_ms, project_from_row};
 use clerse_protocol::{Collection, CollectionId, INBOX, Project, ProjectId, RulesGo};
 use rusqlite::{Connection, OptionalExtension, params};
 
@@ -26,20 +26,23 @@ impl Store {
     }
 
     pub(crate) fn add_collection(&self, name: &str) -> Outcome<Collection> {
-        let db = self.db();
-        if name_taken(&db, name)? {
-            return Ok(Err(Refusal::NameTaken));
-        }
-        db.execute(
-            "INSERT INTO collections (name, sort_order)
-             SELECT ?1, MAX(sort_order) + 1 FROM collections",
-            [name],
-        )?;
-        Ok(Ok(Collection {
-            id: db.last_insert_rowid(),
-            name: name.to_owned(),
-            position: live_count(&db)? - 1,
-        }))
+        self.in_one(|db| {
+            if name_taken(db, name)? {
+                return Ok(Err(Refusal::NameTaken));
+            }
+            db.execute(
+                "INSERT INTO collections (name, sort_order)
+                 SELECT ?1, MAX(sort_order) + 1 FROM collections",
+                [name],
+            )?;
+            let id = db.last_insert_rowid();
+            done_on(db, &["collection.add"], &[id])?;
+            Ok(Ok(Collection {
+                id,
+                name: name.to_owned(),
+                position: live_count(db)? - 1,
+            }))
+        })
     }
 
     pub(crate) fn move_collection(&self, id: CollectionId, to: u32) -> Outcome<(Collection, bool)> {
@@ -80,6 +83,7 @@ impl Store {
             "UPDATE collections SET sort_order = ?2 WHERE id = ?1",
             params![id, to_order],
         )?;
+        done_on(&tx, &["collection.move"], &[])?;
         tx.commit()?;
         Ok(Ok((Collection { position: to, ..c }, true)))
     }
@@ -106,6 +110,7 @@ impl Store {
             params![id, now_ms()],
         )?;
         let moved = projects_by_id(&tx, &ids)?;
+        done_on(&tx, &["collection.delete"], &ids)?;
         tx.commit()?;
         Ok(Ok(moved))
     }
@@ -161,6 +166,7 @@ impl Store {
         ids.sort_unstable();
         let moved = projects_by_id(&tx, &ids)?;
         let (c, _) = live(&tx, id)?.expect("just restored");
+        done_on(&tx, &["collection.restore"], &[])?;
         tx.commit()?;
         Ok(Ok((c, Some(moved))))
     }
@@ -172,7 +178,7 @@ impl Store {
         id: CollectionId,
         home: Option<&str>,
     ) -> Outcome<Project> {
-        let db = self.db();
+        let mut db = self.db();
         let sql = format!("SELECT {PROJECT_COLS} FROM projects WHERE path = ?1");
         if let Some(p) = db.query_row(&sql, [path], project_from_row).optional()? {
             return Ok(Ok(p));
@@ -184,12 +190,16 @@ impl Store {
             Some(_) => RulesGo::Clerse,
             None => RulesGo::Repo,
         };
-        db.execute(
+        let tx = db.transaction()?;
+        tx.execute(
             "INSERT INTO projects (path, name, created_at, collection_id, home, rules_go)
              VALUES (?1, ?2, ?3, ?4, ?5, ?6)",
             params![path, name, now_ms(), id, home, enum_str(&rules_go)],
         )?;
-        Ok(Ok(db.query_row(&sql, [path], project_from_row)?))
+        let added = tx.query_row(&sql, [path], project_from_row)?;
+        done_on(&tx, &["project.add", "project.create"], &[added.id])?;
+        tx.commit()?;
+        Ok(Ok(added))
     }
 }
 

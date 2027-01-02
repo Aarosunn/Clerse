@@ -413,6 +413,17 @@ pub(crate) async fn start(
     }
 }
 
+pub(crate) async fn get(
+    app: &App,
+    window: &Window,
+    id: TerminalId,
+) -> Result<Option<Terminal>, RpcError> {
+    let (seen, being_changed) = app.terminals.look(&window.line).await;
+    let card = app.store.terminal(id).map_err(internal)?;
+    let card = card.filter(|card| card.closed_at.is_none());
+    Ok(card.map(|card| seen.terminal(card, &being_changed)))
+}
+
 pub(crate) async fn rename(
     app: &App,
     window: &Window,

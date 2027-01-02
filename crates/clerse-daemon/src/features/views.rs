@@ -279,6 +279,14 @@ pub(crate) fn list(
     Ok(views)
 }
 
+pub(crate) fn get(app: &App, id: ViewId, seen: &mut Seen) -> Result<View, RpcError> {
+    let written = app.view_changes();
+    let view = app.store.get_view(id).map_err(internal)?;
+    let view = view.ok_or_else(|| not_found(format!("no view {id}")))?;
+    seen.insert(id, written.get(&id).copied().unwrap_or(0));
+    Ok(view)
+}
+
 pub(crate) fn delete(app: &App, id: ViewId) -> Result<(), RpcError> {
     let _order = app.view_changes();
     let v = app

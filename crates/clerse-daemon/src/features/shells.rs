@@ -526,7 +526,7 @@ pub(crate) fn output(app: &App, id: ShellId, from: u64) -> Result<ShellOutput, R
     Ok(piece(&kept.as_bytes()[from..], from as u64, false, false))
 }
 
-fn get(app: &App, id: ShellId) -> Result<Shell, RpcError> {
+pub(crate) fn get(app: &App, id: ShellId) -> Result<Shell, RpcError> {
     (app.store.shell(id).map_err(internal)?).ok_or_else(|| not_found(format!("no shell {id}")))
 }
 

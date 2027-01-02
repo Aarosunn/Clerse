@@ -2,7 +2,9 @@ use super::erased_plans::{empty_log, forget_plans_no_card_shows};
 use super::path::{in_chat_sql, newest_reply_in_chat};
 use super::plans::{PlanRow, plan_at, plan_shown_in};
 use super::settings::set_setting_on;
-use super::{DbResult, NODE_SELECT, Store, enum_str, is_hidden_db, node_from_row, now_ms, to_json};
+use super::{
+    DbResult, NODE_SELECT, Store, done_on, enum_str, is_hidden_db, node_from_row, now_ms, to_json,
+};
 use clerse_protocol::{
     Node, NodeContent, NodeId, ProjectId, ToolCall, View, ViewId, ViewItem, ViewKind, ViewState,
 };
@@ -20,14 +22,15 @@ impl Store {
         item: ViewItem,
     ) -> DbResult<View> {
         let now = now_ms();
-        let db = self.db();
-        db.execute(
+        let mut db = self.db();
+        let tx = db.transaction()?;
+        tx.execute(
             "INSERT INTO views (project_id, node_id, linked_id, state, item_json, created_at, updated_at)
              VALUES (?1, ?2, ?3, ?4, ?5, ?6, ?6)",
             params![project_id, node_id, linked_id, enum_str(&state), to_json(&item), now],
         )?;
         let mut view = View {
-            id: db.last_insert_rowid(),
+            id: tx.last_insert_rowid(),
             project_id,
             node_id,
             linked_id,
@@ -39,7 +42,9 @@ impl Store {
             created_at: now,
             updated_at: now,
         };
-        fill_unlisted(&db, &mut view)?;
+        fill_unlisted(&tx, &mut view)?;
+        done_on(&tx, &["view.create"], &[view.id])?;
+        tx.commit()?;
         Ok(view)
     }
 
@@ -104,9 +109,10 @@ impl Store {
 
     pub(crate) fn save_view(&self, v: &mut View) -> DbResult<()> {
         v.updated_at = now_ms();
-        let db = self.db();
-        fill_unlisted(&db, v)?;
-        db.execute(
+        let mut db = self.db();
+        let tx = db.transaction()?;
+        fill_unlisted(&tx, v)?;
+        tx.execute(
             "UPDATE views SET linked_id = ?2, state = ?3, item_json = ?4, place_json = ?5,
                     updated_at = ?6 WHERE id = ?1",
             params![
@@ -118,7 +124,8 @@ impl Store {
                 v.updated_at
             ],
         )?;
-        Ok(())
+        done_on(&tx, &["view.create", "view.update"], &[v.id])?;
+        tx.commit()
     }
 
     pub(crate) fn soft_delete_view(&self, id: ViewId) -> DbResult<bool> {
@@ -129,6 +136,7 @@ impl Store {
             params![id, now_ms()],
         )? > 0;
         let forgot = forget_plans_no_card_shows(&mut tx)?;
+        done_on(&tx, &["view.delete"], &[])?;
         tx.commit()?;
         if forgot && let Err(e) = empty_log(&db) {
             eprintln!("clerse-daemon: View {id} is deleted, and its plan of an erased chat: {e}");
@@ -137,10 +145,15 @@ impl Store {
     }
 
     pub(crate) fn restore_view(&self, id: ViewId) -> DbResult<bool> {
-        Ok(self.db().execute(
-            "UPDATE views SET deleted_at = NULL WHERE id = ?1 AND deleted_at IS NOT NULL",
-            [id],
-        )? > 0)
+        self.in_one(|db| {
+            let back =
+                "UPDATE views SET deleted_at = NULL WHERE id = ?1 AND deleted_at IS NOT NULL";
+            let is_back = db.execute(back, [id])? > 0;
+            if is_back {
+                done_on(db, &["view.restore"], &[])?;
+            }
+            Ok(is_back)
+        })
     }
 }
 

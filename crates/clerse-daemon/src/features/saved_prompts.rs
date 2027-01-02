@@ -23,6 +23,11 @@ pub(crate) fn list(app: &App, project_id: ProjectId) -> Result<Vec<SavedPrompt>,
     Ok(all)
 }
 
+pub(crate) fn get(app: &App, id: SavedPromptId) -> Result<SavedPrompt, RpcError> {
+    let _order = app.clear_changes();
+    one(prompts(app, window_of(app, id)?.id)?, id)
+}
+
 pub(crate) fn save(
     app: &App,
     node_id: NodeId,
