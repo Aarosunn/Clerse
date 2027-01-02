@@ -313,7 +313,7 @@ fn a_machine_out_of_reach_without_clerse_and_without_a_daemon_are_told_apart() {
     let far = far("allow");
     on(&far, "mkdir empty; ln -s ~/empty .local/lib/clerse/data");
     let found = no(laptop.to("Server", &far).find());
-    let expected = (FarState::NeedsYou, "Clerse does not run on Server.".into());
+    let expected = (FarState::Opening, "Starting Clerse on Server…".into());
     assert_eq!(found, expected);
 
     on(

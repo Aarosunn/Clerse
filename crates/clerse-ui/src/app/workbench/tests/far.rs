@@ -30,7 +30,7 @@ fn refused_by_ssh(dir: &Path) -> Way {
     )))
 }
 
-fn perform(wb: &Entity<Workbench>, cx: &mut VisualTestContext, action: Action) {
+pub(super) fn perform(wb: &Entity<Workbench>, cx: &mut VisualTestContext, action: Action) {
     wb.update_in(cx, |t, w, cx| {
         t.with_live(w, cx, |l| {
             let calls = l.model.perform(action);
@@ -106,12 +106,16 @@ fn a_folder_of_another_machine_is_not_looked_for_on_this_one(cx: &mut TestAppCon
     });
 }
 
-struct FarDaemon {
+pub(super) struct FarDaemon {
     dir: tempfile::TempDir,
 }
 
 impl FarDaemon {
-    fn new() -> FarDaemon {
+    pub(super) fn path(&self, name: &str) -> std::path::PathBuf {
+        self.dir.path().join(name)
+    }
+
+    pub(super) fn new() -> FarDaemon {
         let dir = tempfile::tempdir().unwrap();
         let at = dir.path().display();
         let list = json!({"version": 1, "machines": [{"name": "Server", "ssh": "far"}]});
@@ -170,11 +174,14 @@ read -r _ < '{at}/line'
     }
 }
 
-fn is_connected(wb: &Entity<Workbench>, cx: &mut VisualTestContext) -> bool {
+pub(super) fn is_connected(wb: &Entity<Workbench>, cx: &mut VisualTestContext) -> bool {
     wb.read_with(cx, |t, _| t.live_ref().unwrap().model.connected)
 }
 
-fn says(wb: &Entity<Workbench>, cx: &mut VisualTestContext) -> Option<(String, Option<Press>)> {
+pub(super) fn says(
+    wb: &Entity<Workbench>,
+    cx: &mut VisualTestContext,
+) -> Option<(String, Option<Press>)> {
     wb.read_with(cx, |t, _| {
         let no = t.live_ref().unwrap().model.unreachable();
         no.map(|no| (no.why(), no.offers()))

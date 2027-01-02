@@ -1,3 +1,5 @@
+mod teller;
+
 use clerse_protocol::{InstallLine, Installing};
 use std::process::ExitCode;
 

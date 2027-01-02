@@ -25,6 +25,7 @@ mod figures;
 mod folder;
 mod fresh;
 mod harness;
+mod install;
 mod links;
 mod machine;
 mod messages;

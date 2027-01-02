@@ -21,7 +21,10 @@ pub(super) struct Reach {
 
 pub(super) enum What {
     Start,
-    Put { programs: Arc<Programs>, force: bool },
+    Put {
+        programs: Arc<Programs>,
+        force: bool,
+    },
 }
 
 pub(super) enum End {
@@ -70,3 +73,6 @@ impl Updater {
 fn free_bytes(_row_of_df: &str) -> Option<u64> {
     None
 }
+
+#[cfg(all(test, target_os = "linux"))]
+mod tests;
