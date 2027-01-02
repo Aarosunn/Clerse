@@ -20,6 +20,8 @@ pub fn line(message: Arguments) {
     }
 }
 
+pub fn panics_without_words() {}
+
 #[cfg(test)]
 thread_local! {
     static SAID: std::cell::RefCell<Vec<String>> = const { std::cell::RefCell::new(Vec::new()) };

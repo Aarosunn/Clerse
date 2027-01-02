@@ -688,6 +688,33 @@ async fn a_reply_whose_task_died_ends_once_it_can_be_read() {
 }
 
 #[tokio::test(start_paused = true)]
+async fn the_log_of_a_reply_whose_task_died_has_its_number_and_no_words() {
+    let (_dir, app, [.., reply]) = chat();
+    let mut node = app.store.get_node(reply).unwrap().unwrap();
+    node.status = NodeStatus::Streaming;
+    app.store.save_node(&node).unwrap();
+    let mut events = app.events.subscribe();
+    crate::log::take_said();
+    in_task(&app, node, async { panic!("cut inside quokka") });
+    tokio::time::sleep(std::time::Duration::from_secs(10)).await;
+    let line = format!("clerse-daemon: turn task for node {reply} died");
+    assert_eq!(crate::log::take_said(), [line]);
+
+    let node = app.store.get_node(reply).unwrap().unwrap();
+    let shown = node.content.error.unwrap();
+    assert!(shown.starts_with("turn task failed: task "), "{shown}");
+    let why = " panicked with message \"cut inside quokka\"";
+    assert!(shown.ends_with(why), "{shown}");
+    let mut told = vec![];
+    while let Ok((_, e)) = events.try_recv() {
+        if let Event::Error { message, .. } = &e.event {
+            told.push(message.clone());
+        }
+    }
+    assert_eq!(told, [shown]);
+}
+
+#[tokio::test(start_paused = true)]
 async fn an_agents_reply_whose_task_died_names_the_agent() {
     for unreadable in [true, false] {
         let (_dir, app, [.., parent]) = chat();
