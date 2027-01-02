@@ -50,7 +50,6 @@ pub fn target(d: &Drawn, now: &Solved, held: Held, row: Row, at: (f32, f32)) -> 
     }
 }
 
-/// A terminal never lands in a window, tab or symbol of Views, nor a View in one of terminals.
 pub fn fits(s: &SectionLayout, held: Held, on: ViewsWindowId) -> bool {
     let kind = |w| windows::find(s, w).map(windows::kind);
     match held {

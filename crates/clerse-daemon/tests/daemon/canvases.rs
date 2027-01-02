@@ -294,8 +294,12 @@ fn terminal(id: i64) -> Value {
 }
 
 fn cards(id: i64, cards: &[Value]) -> Value {
-    json!({"id": id, "number": 1, "name": "", "empty": false, "minimised": false, "used": 0,
-        "cards": cards})
+    let mut window =
+        json!({"id": id, "number": 1, "name": "", "empty": false, "minimised": false, "used": 0});
+    if !cards.is_empty() {
+        window["cards"] = json!(cards);
+    }
+    window
 }
 
 fn section(root: i64, windows: &[Value]) -> Value {

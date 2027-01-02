@@ -90,18 +90,14 @@ pub struct CanvasLayout {
     /// One per chat whose section was arranged or moved; a chat without one gets the default.
     #[serde(skip_serializing_if = "Vec::is_empty")]
     pub sections: Vec<SectionLayout>,
-    /// Terminal windows that stand in no section.
     #[serde(skip_serializing_if = "Vec::is_empty")]
     pub free: Vec<FreeWindow>,
-    /// Terminals that stand in no window.
     #[serde(skip_serializing_if = "Vec::is_empty")]
     pub free_cards: Vec<FreeCard>,
 }
 
-/// Tabs that share one place on the canvas.
 #[derive(Serialize, Deserialize, Debug, Clone, PartialEq)]
 pub struct FreeWindow {
-    /// The client gives it, as it does those of `tabs`: each once among all free windows.
     pub id: ViewsWindowId,
     pub place: ViewPlace,
     #[serde(default)]
@@ -117,8 +113,7 @@ pub struct FreeCard {
 }
 
 impl CanvasLayout {
-    /// Each card has one place. Of several that list it, the sections of chats `first` keep it, then
-    /// what stands free, then the other sections, each in their order.
+    /// A card listed twice stays in the sections of chats `first`, else free, else in the first section.
     pub fn one_place(&mut self, first: &[NodeId]) {
         let (first, others): (Vec<_>, Vec<_>) =
             (self.sections.iter_mut()).partition(|s| first.contains(&s.root));
@@ -295,7 +290,6 @@ impl ViewsWindow {
         self.cards.iter().chain(tiled).chain(left).copied()
     }
 
-    /// One opened by hand waits for Views. `None`: nothing is left in it that says.
     pub fn kind(&self) -> Option<CardKind> {
         let waits = self.empty.then_some(CardKind::View);
         self.names().next().map(Card::kind).or(waits)
@@ -316,11 +310,8 @@ pub enum CardKind {
 #[derive(Serialize, Deserialize, Debug, Clone, Copy, PartialEq, Eq, Hash, PartialOrd, Ord)]
 #[serde(untagged)]
 pub enum Card {
-    /// Its bare number, as before there were terminals.
     View(ViewId),
-    Terminal {
-        terminal: TerminalId,
-    },
+    Terminal { terminal: TerminalId },
 }
 
 impl Card {
