@@ -2401,3 +2401,46 @@ done
         assert!(!said.concat().contains("Quittenbaum"), "{said:?}");
     }
 }
+
+#[tokio::test]
+async fn an_antigravity_that_stops_short_is_logged_with_what_the_chat_shows() {
+    use std::os::unix::fs::PermissionsExt;
+    for (stop, why) in [
+        ("max_tokens", "the reply reached the length limit"),
+        (
+            "max_turn_requests",
+            "the turn reached the limit of requests",
+        ),
+        ("refusal", "the agent refused to go on"),
+    ] {
+        let (dir, _app, mut turn) = new_turn();
+        let bin = dir.path().join("agy");
+        let agy = r#"#!/bin/sh
+while read -r line; do
+    id=$(echo "$line" | grep -oE '"id":[0-9]+' | head -n 1)
+    case "$line" in
+        *'"initialize"'*)
+            result='{"protocolVersion":1,"agentInfo":{"version":"1.6.0"},"agentCapabilities":{}}' ;;
+        *'"session/prompt"'*)
+            result='{"stopReason":"STOP"}' ;;
+        *)
+            result='{"sessionId":"s","configOptions":[{"id":"mode","category":"mode","currentValue":"auto"}]}' ;;
+    esac
+    echo "{$id,\"result\":$result}"
+done
+"#;
+        std::fs::write(&bin, agy.replace("STOP", stop)).unwrap();
+        std::fs::set_permissions(&bin, std::fs::Permissions::from_mode(0o755)).unwrap();
+        turn.setup.cli.bin = bin;
+        turn.setup.cli.driver = Driver::Antigravity;
+        crate::log::take_said();
+        turn.run_once(None, &Origin::New, &prompt()).await;
+        assert_eq!(turn.node.content.error.as_deref(), Some(why));
+        let said = crate::log::take_said();
+        let id = turn.node.id;
+        let failed = format!("clerse-daemon: turn for node {id} failed: CliError");
+        assert!(said.contains(&failed), "{said:?}");
+        let warned = said.iter().filter(|s| s.contains(why)).collect::<Vec<_>>();
+        assert_eq!(warned, [&format!("clerse-daemon: warn: {why}")], "{said:?}");
+    }
+}
