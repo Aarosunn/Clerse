@@ -243,8 +243,11 @@ fn the_first_line_of_a_file_says_what_it_is() {
     let text = std::fs::read_to_string(chat_file(&far, 10)).unwrap();
     let (line, json) = text.split_once('\n').unwrap();
     let mut line: serde_json::Value = serde_json::from_str(line).unwrap();
-    let sum = line.as_object_mut().unwrap().remove("sha256").unwrap();
-    assert_eq!(sum.as_str().unwrap().len(), 64);
+    let sum = line.as_object_mut().unwrap().remove("crc32").unwrap();
+    let mut expected = flate2::Crc::new();
+    let without_sum = text.replacen(&format!("\"crc32\":{sum}"), "\"crc32\":0", 1);
+    expected.update(without_sum.replacen('\n', "", 1).as_bytes());
+    assert_eq!(sum, expected.sum());
     let expected = serde_json::json!({
         "clerse_copy": 1, "release": RELEASE, "machine": "1".repeat(32), "what": "chat", "id": 10,
         "at": {"run": "a".repeat(32), "n": 85}, "bytes": json.len(),

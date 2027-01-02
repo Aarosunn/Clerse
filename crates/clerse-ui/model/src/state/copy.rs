@@ -9,10 +9,10 @@ use clerse_protocol::{
     Aside, CanvasChat, CanvasLayout, ChatNodes, Collection, MachineId, NodeId, Place, Project,
     ProjectId, RunId, View,
 };
+use flate2::Crc;
 use rustix::fs::OFlags;
 use serde::de::DeserializeOwned;
 use serde::{Deserialize, Serialize};
-use sha2::{Digest, Sha256};
 
 const FORM: u32 = 1;
 const MOST_BYTES: u64 = 500_000_000;
@@ -125,7 +125,7 @@ struct FirstLine {
     #[serde(flatten)]
     what: What,
     bytes: usize,
-    sha256: String,
+    crc32: u32,
 }
 
 pub struct MachineCopy {
@@ -437,10 +437,12 @@ impl MachineCopy {
             machine: self.machine.clone(),
             what,
             bytes: content.len(),
-            sha256: String::new(),
+            crc32: 0,
         };
-        let sum = Sha256::new().chain_update(json(&line));
-        line.sha256 = format!("{:x}", sum.chain_update(content).finalize());
+        let mut sum = Crc::new();
+        sum.update(&json(&line));
+        sum.update(content);
+        line.crc32 = sum.sum();
         line
     }
 }
