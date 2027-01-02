@@ -62,7 +62,7 @@ When the command returns, the keeper answers. So the keeper hangs on no process 
 - **Login variables stay.** The rule in `CLAUDE.md` that removes `ANTHROPIC_API_KEY` and its like is for the CLIs that Clerse drives, so that they use the user's login. Here Clerse drives nothing. It is the user's own shell, with what the user set for it.
 - **"Something runs in it"** means: another program than the shell has the foreground, or one is stopped with Ctrl+Z **[C]**. A command put in the background with `&` does not count, because helpers of a prompt can run there all the time, and then each closing would ask (not tried). The keeper looks 200 ms after the last byte in or out **[C]**, so a quiet terminal costs nothing.
 - **Closing** sends SIGHUP to all in the shell's session, and SIGKILL after 3 s **[C]**. What moved to a session of its own goes on, as in any terminal.
-- **`exit` closes the card** (as drawn), also while no window is open. If the shell ended before anything was typed in it, the card stays with what it showed and the reason **[C]**: else a broken shell setting would only be a card that vanishes.
+- **`exit` closes the card** (as drawn), also while no window is open. If the shell ended before anything was typed in it, the card stays with what it showed and the reason **[C]**: else a broken shell setting would only be a card that vanishes. What the engine answers to a program's question is not typed: such a `write` says `answer` **[C]**, or a prompt that asks where the cursor is would count as the user.
 
 ## What is kept, and how a late window gets a right picture
 
@@ -139,7 +139,7 @@ After an update a new daemon meets an old keeper, and after a step back an old d
 
 ## Calls between app and daemon
 
-Designed, not built. `PROTOCOL.md` gets them with the job that builds them. The protocol number then goes up, because an older app cannot read a layout with terminals in it.
+The formats are in `clerse-protocol` and `PROTOCOL.md`; nothing is behind them yet, and the daemon refuses each call with `bad_request`, "This daemon cannot do that yet." The protocol number goes up later, with terminals in the canvas layout, because an older app cannot read one.
 
 | Call | Params | Result |
 |---|---|---|
@@ -148,12 +148,12 @@ Designed, not built. `PROTOCOL.md` gets them with the job that builds them. The 
 | `terminal.start` | `{terminal_id, cols, rows}` | `Terminal` with a new shell in the same folder: after a lost one, or when a closed card comes back by undo. `bad_request`: its shell lives |
 | `terminal.rename` | `{terminal_id, name}` | `Terminal`; an empty name takes it away |
 | `terminal.close` | `{terminal_id, anyway?}` | `null` when the shell is gone. `busy`: something runs in it and `anyway` is not set; the keeper looks and closes in one step. `internal`: the keeper cannot be reached, and the card stays |
-| `terminal.read` | `{shell, from?, wait?}` | `TerminalOutput`. With `wait` it answers once there is something after `from` or the shell has ended, after 30 s at the latest |
-| `terminal.write` | `{shell, data}` | `null` once all of it is taken. At most 1 MB. The app sends the next only after the answer, so the order holds |
+| `terminal.read` | `{shell, from?, wait?, most?, skip?}` | `TerminalOutput`. `from`: left out, 0. `most` (1 to 262,144 bytes) and `skip` are for a slow line (`REMOTE.md` §7); until that is built they do nothing. With `wait` it answers once there is something after `from` or the shell has ended, after 30 s at the latest |
+| `terminal.write` | `{shell, data, answer?}` | `null` once all of it is taken. `answer`: the engine wrote this, not the user. At most 1 MB. The app sends the next only after the answer, so the order holds |
 | `terminal.resize` | `{shell, cols, rows}` | `null` |
 
-- **Terminal**: `id, project_id, folder, name?, shell, state` (`open` \| `ended` \| `lost` \| `away`: not reached now \| `other_version`; else `unknown`)`, busy` (something runs in it)`, cols, rows` (its size now)`, exit_code?, opened_at`.
-- **TerminalOutput**: `from, end, start?, pieces: {cols, rows, data}[], answers` (this window answers questions)`, ended?`. A `from` larger than asked: what is between is gone, begin anew with `start`.
+- **Terminal**: `id, project_id, folder, name?, shell, state` (`open` \| `ended` \| `lost` \| `away`: not reached now \| `other_version`; else `unknown`)`, busy` (something runs in it)`, cols?, rows?` (its size now; left out when nobody knows it, as with `lost` and `away` after a start of the daemon **[C]**)`, exit_code?, opened_at`.
+- **TerminalOutput**: `from, end, start?, pieces: {cols, rows, data}[], answers` (this window answers questions)`, skipped?, ended?`. `end` is the number behind the last byte of this answer. A `from` larger than asked: what is between is gone, begin anew with `start`; `skipped`: so many bytes were left out because `skip` was asked. `ended {code?, signal?, typed}` comes only with the answer that reaches the last byte kept **[C]**, so nobody stops reading too early.
 - `data` and `start` are base64, because keys and output are not always text.
 - `terminal.read` and `terminal.write` answer when done and do not hold up the connection.
 - Whoever names a `shell` that is no longer the card's gets `not_found`.
@@ -165,7 +165,18 @@ Designed, not built. `PROTOCOL.md` gets them with the job that builds them. The 
 
 Neither goes into the event log **[C]**: what counts is in the table, and `busy` would write down when somebody ran something. So `App::emit` leaves both out, as it does text deltas.
 
-**Between daemon and keeper** the same style, one JSON object a line, with the types in a module of their own in `clerse-protocol` and a part of `PROTOCOL.md` that is not for clients: `hello`, `list`, `open {shell, program, folder, env, cols, rows}` (the same `shell` twice gives the same one), `read`, `write`, `resize`, `close`, and the event `shell_changed {shell, cols, rows, busy, ended?}`.
+**Between daemon and keeper** the same style, one JSON object a line, with the types in a module of their own in `clerse-protocol` and a part of `PROTOCOL.md` that is not for clients: `hello`, `list`, `open {shell, program, folder, env, cols, rows}` (the same `shell` twice gives the same one), `read`, `write`, `resize`, `close`, and the event `shell_changed {shell, cols, rows, busy, ended?}`. `open` also has `args?` **[C]**: a login shell and the marks of commands need some, and a keeper once started cannot learn it later. `env` is pairs of base64, for it holds keys; it is never named in an error or `Debug`. `read` and `write` take what the calls above take. The keeper's protocol number is its own and begins at 1; it goes up only for what an older side would get wrong, never for an addition.
+
+**`hello`, `list` and `close` to the letter** (a test holds them, and `PROTOCOL.md` has every line):
+
+    {"id":1,"method":"hello","params":{}}                          {"id":1,"result":{"protocol":1,"release":"0.2.7"}}
+    {"id":2,"method":"list","params":{}}                           {"id":2,"result":[{"shell":"<32 hex>","cols":80,"rows":24,"busy":false,"ended":{"code":1,"typed":false}}]}
+    {"id":3,"method":"close","params":{"shell":"<32 hex>","anyway":true}}    {"id":3,"result":null}
+
+- `ended` is there once the shell has ended, with `code` or `signal`, or neither if the system told none. `typed`: the user typed in it, that is, a `write` without `answer` was taken. After a start of the daemon only the keeper knows that, and "The shell" above goes by it. `list` holds ended shells until they are closed.
+- `close` gives `null` when the shell is gone, and makes the keeper forget an ended one. `busy`: something runs in it and `anyway` is not set. `not_found`: it knows no such shell, so it is closed already.
+- Who may not come in gets `not_allowed` as the answer to its first call, and the connection ends. So the daemon can tell a no from silence.
+- With a keeper of another number the daemon uses only these three, and learns from `list` what has ended.
 
 ## Agents
 
@@ -204,7 +215,8 @@ Nothing is readable by itself, because somebody may type a password. An agent ne
 | What held before the cut: the small reader, `start`, the cut outside sequences (`Kept::start` in `crates/clerse-shells`) | built; nothing uses it yet |
 | The program `clerse-shells`: lock, socket, who may come in, limits, versions, its end, no core dump | designed, not ordered |
 | The table `terminals` (a migration) | designed, not ordered |
-| The calls and events between app and daemon, and the daemon's side of the keeper | designed, not ordered |
+| The formats of all calls, between app and daemon and between daemon and keeper (`records/terminals.rs`, `messages.rs` and `keeper.rs` in `clerse-protocol`) | built; the daemon refuses each call |
+| What is behind these calls, the two events, and the daemon's side of the keeper | designed, not built |
 | Terminals in the canvas layout, free ones too; `/wipe` with `keep_window` `false` counts them as cards | designed, not ordered |
 | The app starts the daemon in a session of its own | built |
 | The package installs `clerse-shells` beside the daemon | designed, not ordered |

@@ -446,6 +446,14 @@ impl Model {
                 | Call::ShellOutput { .. }
                 | Call::ToolOutput { .. }
                 | Call::ShellTell { .. }
+                | Call::TerminalList { .. }
+                | Call::TerminalOpen { .. }
+                | Call::TerminalStart { .. }
+                | Call::TerminalRename { .. }
+                | Call::TerminalClose { .. }
+                | Call::TerminalRead { .. }
+                | Call::TerminalWrite { .. }
+                | Call::TerminalResize { .. }
                 | Call::ChatDescribe { .. }
                 | Call::ChatSetMode { .. }
                 | Call::ChatGetMode { .. }

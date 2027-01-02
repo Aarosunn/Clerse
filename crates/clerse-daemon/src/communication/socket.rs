@@ -20,7 +20,7 @@ use clerse_protocol::Can;
 use clerse_protocol::{
     AwayTile, Call, CanvasLayout, ChatRepos, DaemonVersion, ErrorCode, Event, EventMsg, Node,
     NodeId, Outcome, PROTOCOL, ProjectId, Request, Response, RpcError, SectionLayout, SectionTile,
-    ShellId, TileTree, encode,
+    ShellId, TileTree, encode, is_like_a_terminals, terminal_method,
 };
 use jiff::Timestamp;
 use jiff::tz::{Offset, TimeZone};
@@ -334,6 +334,8 @@ fn changes_no_answer(call: &Call) -> bool {
         | Call::ShellList { .. }
         | Call::ShellRunning {}
         | Call::ShellOutput { .. }
+        | Call::TerminalList { .. }
+        | Call::TerminalRead { .. }
         | Call::ToolOutput { .. }
         | Call::ChatGetMode { .. }
         | Call::ChatGetRemoteControl { .. }
@@ -420,6 +422,12 @@ fn changes_no_answer(call: &Call) -> bool {
         | Call::ShellStop { .. }
         | Call::ShellTell { .. }
         | Call::FileSave { .. }
+        | Call::TerminalOpen { .. }
+        | Call::TerminalStart { .. }
+        | Call::TerminalRename { .. }
+        | Call::TerminalClose { .. }
+        | Call::TerminalWrite { .. }
+        | Call::TerminalResize { .. }
         | Call::DaemonStop { .. } => false,
     }
 }
@@ -789,14 +797,19 @@ impl Drop for Answer {
 }
 
 pub(super) fn no_request(line: &str, e: &serde_json::Error) -> Response {
-    let id = serde_json::from_str::<Value>(line)
-        .ok()
-        .and_then(|v| v["id"].as_u64())
-        .unwrap_or(0);
+    let given = serde_json::from_str::<Value>(line).unwrap_or_default();
+    let why = match given["method"].as_str() {
+        Some(method) if !is_like_a_terminals(method) => e.to_string(),
+        _ if !e.is_data() => e.to_string(),
+        method => match method.and_then(terminal_method) {
+            Some(method) => format!("the params of {method} do not read"),
+            None => "it is no call that reads".to_owned(),
+        },
+    };
     Response {
-        id,
+        id: given["id"].as_u64().unwrap_or(0),
         again: false,
-        outcome: Outcome::Error(bad_request(format!("invalid request: {e}"))),
+        outcome: Outcome::Error(bad_request(format!("invalid request: {why}"))),
     }
 }
 
@@ -1898,7 +1911,15 @@ fn dispatch(app: &Arc<App>, id: u64, call: Call, sub: &mut Sub) -> Result<Value,
         | Call::FileSave { .. }
         | Call::UploadBegin { .. }
         | Call::UploadPiece { .. }
-        | Call::UploadDrop { .. } => Err(cannot_yet()),
+        | Call::UploadDrop { .. }
+        | Call::TerminalList { .. }
+        | Call::TerminalOpen { .. }
+        | Call::TerminalStart { .. }
+        | Call::TerminalRename { .. }
+        | Call::TerminalClose { .. }
+        | Call::TerminalRead { .. }
+        | Call::TerminalWrite { .. }
+        | Call::TerminalResize { .. } => Err(cannot_yet()),
         Call::NodeList { .. }
         | Call::ChatDescribe { .. }
         | Call::ProjectFiles { .. }

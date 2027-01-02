@@ -7,9 +7,11 @@ use crate::records::{
     ViewItem, ViewPlace, ViewState, When, WipeId,
 };
 use crate::records::{Can, ClientId, Once, Place, ReadUpTo, UploadId};
+use crate::records::{ShellName, TerminalBytes, TerminalId};
 use serde::{Deserialize, Serialize};
 use serde_json::Value;
 use std::collections::BTreeMap;
+use std::fmt;
 
 #[derive(Serialize, Deserialize, Debug, Clone, PartialEq)]
 pub struct Request {
@@ -509,6 +511,60 @@ pub enum Call {
     /// running one.
     #[serde(rename = "shell.tell")]
     ShellTell { shell_id: ShellId },
+
+    #[serde(rename = "terminal.list")]
+    TerminalList { project_id: ProjectId },
+    #[serde(rename = "terminal.open")]
+    TerminalOpen {
+        project_id: ProjectId,
+        #[serde(default, skip_serializing_if = "Option::is_none")]
+        node_id: Option<NodeId>,
+        cols: u16,
+        rows: u16,
+    },
+    #[serde(rename = "terminal.start")]
+    TerminalStart {
+        terminal_id: TerminalId,
+        cols: u16,
+        rows: u16,
+    },
+    #[serde(rename = "terminal.rename")]
+    TerminalRename {
+        terminal_id: TerminalId,
+        name: String,
+    },
+    #[serde(rename = "terminal.close")]
+    TerminalClose {
+        terminal_id: TerminalId,
+        #[serde(default, skip_serializing_if = "std::ops::Not::not")]
+        anyway: bool,
+    },
+    #[serde(rename = "terminal.read")]
+    TerminalRead {
+        shell: ShellName,
+        #[serde(default)]
+        from: u64,
+        #[serde(default, skip_serializing_if = "std::ops::Not::not")]
+        wait: bool,
+        #[serde(default, skip_serializing_if = "Option::is_none")]
+        most: Option<u32>,
+        #[serde(default, skip_serializing_if = "std::ops::Not::not")]
+        skip: bool,
+    },
+    #[serde(rename = "terminal.write")]
+    TerminalWrite {
+        shell: ShellName,
+        data: TerminalBytes,
+        #[serde(default, skip_serializing_if = "std::ops::Not::not")]
+        answer: bool,
+    },
+    #[serde(rename = "terminal.resize")]
+    TerminalResize {
+        shell: ShellName,
+        cols: u16,
+        rows: u16,
+    },
+
     /// → [`ChatDescribed`], stored on the chat's root as the agent's (ADR 0014).
     #[serde(rename = "chat.describe")]
     ChatDescribe { node_id: NodeId },
@@ -681,6 +737,8 @@ impl Call {
                 | Call::ShellList { .. }
                 | Call::ShellRunning { .. }
                 | Call::ShellOutput { .. }
+                | Call::TerminalList { .. }
+                | Call::TerminalRead { .. }
                 | Call::ToolOutput { .. }
                 | Call::ChatGetMode { .. }
                 | Call::ChatGetRemoteControl { .. }
@@ -707,6 +765,8 @@ impl Call {
                 | Call::UploadBegin { .. }
                 | Call::UploadPiece { .. }
                 | Call::UploadDrop { .. }
+                | Call::TerminalWrite { .. }
+                | Call::TerminalResize { .. }
                 | Call::CanvasShow { .. }
                 | Call::AccountModels { .. }
                 | Call::ChatCommands { .. }
@@ -822,11 +882,38 @@ pub struct Response {
     pub outcome: Outcome,
 }
 
-#[derive(Serialize, Deserialize, Debug, Clone, PartialEq)]
+#[derive(Serialize, Deserialize, Clone, PartialEq)]
 #[serde(rename_all = "snake_case")]
 pub enum Outcome {
     Result(Value),
     Error(RpcError),
+}
+
+const NOT_SHOWN: &str = "Result(not shown)";
+
+const TERMINAL_FIELDS: [&str; 8] = [
+    "from", "end", "start", "pieces", "data", "answers", "skipped", "ended",
+];
+
+fn has_a_terminals_field(value: &Value) -> bool {
+    match value {
+        Value::Object(fields) => fields.iter().any(|(name, value)| {
+            TERMINAL_FIELDS.contains(&name.as_str()) || has_a_terminals_field(value)
+        }),
+        Value::Array(all) => all.iter().any(has_a_terminals_field),
+        _ => false,
+    }
+}
+
+impl fmt::Debug for Outcome {
+    fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
+        match self {
+            Self::Result(Value::String(_) | Value::Array(_)) => f.write_str(NOT_SHOWN),
+            Self::Result(value) if has_a_terminals_field(value) => f.write_str(NOT_SHOWN),
+            Self::Result(value) => f.debug_tuple("Result").field(value).finish(),
+            Self::Error(error) => f.debug_tuple("Error").field(error).finish(),
+        }
+    }
 }
 
 #[derive(Serialize, Deserialize, Debug, Clone, PartialEq)]

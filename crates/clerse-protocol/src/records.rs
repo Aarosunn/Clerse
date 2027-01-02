@@ -10,6 +10,7 @@ mod permissions;
 mod remote;
 mod repos;
 mod schedules;
+mod terminals;
 mod tools;
 mod usage;
 pub use canvas::*;
@@ -21,6 +22,7 @@ pub use permissions::*;
 pub use remote::*;
 pub use repos::*;
 pub use schedules::*;
+pub use terminals::*;
 pub use tools::*;
 pub use usage::*;
 

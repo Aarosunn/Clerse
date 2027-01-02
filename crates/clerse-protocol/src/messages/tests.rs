@@ -569,7 +569,7 @@ fn an_id_that_is_not_32_lowercase_hex_digits_is_refused() {
     assert!(serde_json::from_value::<Request>(bad).is_err());
 }
 
-const IGNORE_ONCE: [&str; 56] = [
+const IGNORE_ONCE: [&str; 60] = [
     "project.list",
     "collection.list",
     "node.list",
@@ -601,6 +601,8 @@ const IGNORE_ONCE: [&str; 56] = [
     "shell.list",
     "shell.running",
     "shell.output",
+    "terminal.list",
+    "terminal.read",
     "tool.output",
     "chat.get_mode",
     "chat.get_remote_control",
@@ -621,6 +623,8 @@ const IGNORE_ONCE: [&str; 56] = [
     "upload.begin",
     "upload.piece",
     "upload.drop",
+    "terminal.write",
+    "terminal.resize",
     "canvas.show",
     "account.models",
     "chat.commands",
@@ -639,7 +643,7 @@ fn once_counts_for_every_method_but_the_ones_remote_md_leaves_out() {
         "layout": {}, "item": {"kind": "note", "title": "t"}, "when": {"kind": "once", "at": 1},
         "request_id": "r", "decision": "deny", "answer": "no", "value": 1, "driver": "claude",
         "head": "h", "session_id": "s", "from": 0, "most": 1, "upload": "0123456789abcdef0123456789abcdef", "bytes": 1,
-        "data": "", "mark": "m"}"#;
+        "data": "", "mark": "m", "terminal_id": 1, "shell": "0f1e", "cols": 80, "rows": 24}"#;
     let params: Value = serde_json::from_str(params).unwrap();
     let unknown = json!({"id": 1, "method": "nope", "params": {}});
     let all = serde_json::from_value::<Request>(unknown)
@@ -654,6 +658,9 @@ fn once_counts_for_every_method_but_the_ones_remote_md_leaves_out() {
         let mut params = params.clone();
         if method.starts_with("daemon.") {
             params = json!({});
+        }
+        if *method == "terminal.write" {
+            params["answer"] = json!(false);
         }
         let once = json!({"since": {"run": RUN, "n": 1}});
         let wire = json!({"id": 1, "method": method, "params": params, "once": once});
