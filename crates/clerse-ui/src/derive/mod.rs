@@ -50,7 +50,7 @@ pub struct UiState {
     pub new_chat_boxes: HashMap<ProjectId, SectionLayout>,
     pub section_hold: Option<SectionLayout>,
     pub view: (f32, f32),
-    pub slid: crate::canvas::room::Slid,
+    pub slid: crate::canvas::section::Slid,
     pub peeked: Vec<(NodeId, clerse_protocol::ViewsWindowId)>,
     pub view_sel: Option<clerse_protocol::ViewId>,
     pub new_chat_size: Option<(f32, f32)>,

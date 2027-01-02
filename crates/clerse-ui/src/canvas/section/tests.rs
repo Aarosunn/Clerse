@@ -735,3 +735,66 @@ fn a_stored_section_takes_its_cards_out_of_the_others() {
     old.one_place(&[]);
     assert_eq!(cards(&old), [vec![7], vec![8]]);
 }
+
+fn chat_at(i: usize, root: NodeId, x: f64, y: f64) -> Drawn {
+    let home = Home::new((600., 500.), false);
+    Drawn {
+        id: crate::canvas::layout::chat_section(i),
+        layout: settle(&home.layout(root, (x, y)), &home, &Open::default()),
+        home,
+        open: Open::default(),
+        views: vec![],
+        flows: false,
+        way: None,
+    }
+}
+
+#[test]
+fn a_grown_section_pushes_its_neighbour() {
+    let a = chat_at(0, 1, 0., 0.);
+    let b = chat_at(1, 20, a.layout.w + 80., 0.);
+    let far = chat_at(2, 30, 0., 5000.);
+    let grown = drag_edges(&a.layout, (100., 0.));
+    let mover = Mover {
+        section: a.id,
+        dir: None,
+    };
+    let all = [a, b.clone(), far];
+    assert!(pushed(&all, &[], None).is_empty(), "80 is clear");
+    let moved = pushed(&all, std::slice::from_ref(&grown), Some(mover));
+    assert_eq!(
+        moved,
+        [SectionLayout {
+            x: b.layout.x + 100.,
+            ..b.layout.clone()
+        }]
+    );
+    let less = SectionLayout {
+        h: b.layout.h - 50.,
+        ..b.layout.clone()
+    };
+    let was = [all[0].layout.clone(), b.layout.clone()];
+    let (drawn, new) = moves(&all, &was, vec![grown.clone(), less.clone()], mover);
+    let pushed = SectionLayout {
+        x: b.layout.x + 100.,
+        ..less
+    };
+    assert_eq!(new, [pushed, grown]);
+    assert_eq!(drawn.len(), 3);
+}
+
+#[test]
+fn a_slide_counts_only_from_the_place_it_began() {
+    let d = chat_at(2, 2, -480., 0.);
+    let shift = Shift {
+        home: -480.,
+        by: -250.,
+    };
+    let mut slid = Slid(HashMap::from([(2, shift)]));
+    assert_eq!(slid.drawn(&d).layout.x, -730.);
+    assert_eq!(slid.drawn(&chat_at(2, 2, -500., 0.)).layout.x, -500.);
+    assert_eq!(slid.take(2), Some(shift));
+    assert_eq!(slid.by(&d.layout), 0.);
+    slid.put_back(2, shift);
+    assert_eq!(slid.by(&d.layout), -250.);
+}
