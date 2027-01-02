@@ -30,7 +30,14 @@ pub(crate) enum Read {
 
 pub(crate) async fn read(sessions: &Sessions, message: &FromPhone) -> Read {
     let (sessions, asked) = (sessions.clone(), message.clone());
-    let said = tokio::task::spawn_blocking(move || said_in(&sessions, &asked)).await;
+    read_by(message, move || said_in(&sessions, &asked)).await
+}
+
+async fn read_by(
+    message: &FromPhone,
+    look: impl FnOnce() -> io::Result<Vec<Said>> + Send + 'static,
+) -> Read {
+    let said = tokio::task::spawn_blocking(look).await;
     let said = match said {
         Ok(Ok(said)) => said,
         Ok(Err(e)) => {
@@ -108,5 +115,25 @@ fn all_said(message: &FromPhone, said: Vec<Said>) -> Read {
     match is_whole {
         true => Read::Whole(message),
         false => Read::Part(message),
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[tokio::test]
+    async fn the_log_of_a_look_for_a_phone_message_that_died_has_no_words() {
+        let message = FromPhone {
+            ids: vec!["q1".into()],
+            session: None,
+            text: None,
+            files: vec![],
+        };
+        crate::log::take_said();
+        let read = read_by(&message, || panic!("cut inside quokka")).await;
+        let line = "clerse-daemon: reading a message from the phone broke off: its task died";
+        assert_eq!(crate::log::take_said(), [line]);
+        assert_eq!(read, all_said(&message, vec![Said::NotThere]));
     }
 }

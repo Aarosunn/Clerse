@@ -85,14 +85,26 @@ impl SessionFile {
 }
 
 pub(super) async fn may_hold_more(app: &App, reply: NodeId) -> bool {
-    holds_more(app, reply).await.unwrap_or_else(|e| {
+    may_hold_more_by(app, reply, |file| file.read(file.end.read_after.as_deref())).await
+}
+
+async fn may_hold_more_by(
+    app: &App,
+    reply: NodeId,
+    read: impl FnOnce(&SessionFile) -> io::Result<SessionRead> + Send + 'static,
+) -> bool {
+    holds_more(app, reply, read).await.unwrap_or_else(|e| {
         let why = e.message;
         eprintln!("clerse-daemon: what was added after node {reply} is not known: {why}");
         true
     })
 }
 
-async fn holds_more(app: &App, reply: NodeId) -> Result<bool, RpcError> {
+async fn holds_more(
+    app: &App,
+    reply: NodeId,
+    read: impl FnOnce(&SessionFile) -> io::Result<SessionRead> + Send + 'static,
+) -> Result<bool, RpcError> {
     let Some(last) = app.store.get_node(reply).map_err(internal)? else {
         return Ok(false);
     };
@@ -103,7 +115,7 @@ async fn holds_more(app: &App, reply: NodeId) -> Result<bool, RpcError> {
         return Ok(false);
     };
     let ours = app.store.our_labels().map_err(internal)?;
-    let look = move || file.read(file.end.read_after.as_deref());
+    let look = move || read(&file);
     let read = tokio::task::spawn_blocking(look).await.map_err(internal)?;
     match read {
         Ok(SessionRead::Messages(read)) => {
