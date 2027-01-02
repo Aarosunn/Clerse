@@ -1192,3 +1192,32 @@ fn what_reads_or_uploads_for_another_machine_holds_up_no_permission_and_a_saved_
         assert_eq!(changes_no_answer(&call), harmless, "{method}");
     }
 }
+
+#[tokio::test]
+async fn an_id_is_not_spent_when_its_upload_was_not_there() {
+    let dir = tempfile::tempdir().unwrap();
+    let (app, project, ..) = with_chat(&dir);
+    let since = app.stands_at();
+    let save = json!({"project_id": project, "path": "a.md", "mark": "m",
+        "upload": "0123456789abcdef0123456789abcdef"});
+    let add = json!({"name": "Work"});
+    for (id, method, params) in [(1, "file.save", save), (2, "collection.add", add)] {
+        let once = json!({"since": since});
+        let line = json!({"id": id, "method": method, "params": params, "once": once});
+        let line = line.to_string();
+        let ask = Ask::new(serde_json::from_str(&line).unwrap(), &line);
+        for code in [
+            ErrorCode::NoUpload,
+            ErrorCode::NoUpload,
+            ErrorCode::Conflict,
+        ] {
+            let Claim::Mine(working) = take_up(&app, &ask) else {
+                panic!("{method} was not carried out before {code:?}");
+            };
+            let outcome = Outcome::Error(RpcError::new(code, "no"));
+            let again = false;
+            working.over(Response { id, again, outcome });
+        }
+        assert!(matches!(take_up(&app, &ask), Claim::Said(_)), "{method}");
+    }
+}
