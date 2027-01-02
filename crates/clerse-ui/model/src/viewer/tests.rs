@@ -78,6 +78,11 @@ fn view(id: ViewId, state: ViewState, item: ViewItem) -> View {
     }
 }
 
+fn read_here(look: docked::Look) -> Option<(ViewId, docked::Known)> {
+    let no_line = crate::state::far_files::FarLine::default();
+    futures::executor::block_on(look.read(&no_line))
+}
+
 #[test]
 fn ids_round_trip_and_never_meet_node_ids() {
     assert_eq!(view_of_win(view_win(7)), Some(7));
@@ -475,7 +480,7 @@ fn a_docked_file_is_read_again_only_when_it_changed_and_no_other_is_read() {
     let look = |m: &mut Model| {
         let looks = m.docked_files_to_read();
         let looked = looks.len();
-        let reads: Vec<_> = looks.into_iter().filter_map(docked::Look::read).collect();
+        let reads: Vec<_> = looks.into_iter().filter_map(read_here).collect();
         (looked, reads.len(), m.docked_files_read(reads))
     };
     assert_eq!(look(&mut m), (1, 1, true));
@@ -1428,7 +1433,7 @@ fn a_file_docked_in_the_chat_that_read_it_counts_once_its_text_was_changed() {
     let shows = |m: &mut Model, text: &str| {
         std::fs::write(&path, text).unwrap();
         let looks = m.docked_files_to_read().into_iter();
-        let reads = looks.filter_map(docked::Look::read).collect();
+        let reads = looks.filter_map(read_here).collect();
         m.docked_files_read(reads);
     };
     let ask = Call::ToolOutput {

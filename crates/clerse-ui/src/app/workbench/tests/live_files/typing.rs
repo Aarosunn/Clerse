@@ -100,7 +100,11 @@ pub(super) fn says(wb: &Entity<Workbench>, cx: &mut VisualTestContext) -> String
 const SAME_LINES: &str =
     "the file was changed in the same lines: what you typed is in a note of its own";
 
-pub(super) fn change(wb: &Entity<Workbench>, cx: &mut VisualTestContext, f: impl FnOnce(&mut Model)) {
+pub(super) fn change(
+    wb: &Entity<Workbench>,
+    cx: &mut VisualTestContext,
+    f: impl FnOnce(&mut Model),
+) {
     wb.update(cx, |t, _| {
         let l = t.live_mut().unwrap();
         f(&mut l.model);

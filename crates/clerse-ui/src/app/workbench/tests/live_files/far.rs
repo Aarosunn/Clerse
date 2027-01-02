@@ -171,10 +171,14 @@ impl<'a> Desk<'a> {
         self.goes_on();
         while !is(self) {
             let said = self.heard.recv_timeout(LIMIT);
-            let said = said.unwrap_or_else(|_| panic!("not {what}: {:?}", self.shows()));
+            let said = said.unwrap_or_else(|_| panic!("not {what}: {:?}", self.card()));
             incoming(&self.wb, self.cx, said);
             self.goes_on();
         }
+    }
+
+    fn card(&mut self) -> Option<Vec<String>> {
+        self.cx.debug_bounds(CARD).map(|_| self.shows())
     }
 
     fn shows(&mut self) -> Vec<String> {
@@ -395,7 +399,7 @@ fn a_folder_of_a_server_is_picked_in_its_own_folders(cx: &mut TestAppContext) {
     server.on("mkdir -p ~/work/app ~/.hidden; echo > ~/work/file");
     let mut desk = Desk::of(&server, open_live(cx));
     desk.cx.simulate_resize(gpui::size(px(1600.), px(1000.)));
-    desk.wb.update_in(desk.cx, |t, w, cx| t.pick_project(w, cx));
+    desk.wb.update_in(desk.cx, Workbench::pick_project);
     desk.until("the home folder", |desk| {
         desk.cx.debug_bounds("far-folder-work").is_some()
     });
