@@ -212,6 +212,8 @@ fn say_missed(n: u64) {
     eprintln!("clerse-daemon: a client that reads too slowly missed {n} events: disconnected");
 }
 
+const NOT_YET: &str = "This daemon cannot do that yet.";
+
 const MAX_LINE: usize = 32 * 1024 * 1024;
 
 pub(super) enum Line {
@@ -332,6 +334,8 @@ fn changes_no_answer(call: &Call) -> bool {
         | Call::ShellList { .. }
         | Call::ShellRunning {}
         | Call::ShellOutput { .. }
+        | Call::TerminalList { .. }
+        | Call::TerminalRead { .. }
         | Call::ToolOutput { .. }
         | Call::ChatGetMode { .. }
         | Call::ChatGetRemoteControl { .. }
@@ -410,12 +414,10 @@ fn changes_no_answer(call: &Call) -> bool {
         | Call::SessionOpen { .. }
         | Call::ShellStop { .. }
         | Call::ShellTell { .. }
-        | Call::TerminalList { .. }
         | Call::TerminalOpen { .. }
         | Call::TerminalStart { .. }
         | Call::TerminalRename { .. }
         | Call::TerminalClose { .. }
-        | Call::TerminalRead { .. }
         | Call::TerminalWrite { .. }
         | Call::TerminalResize { .. }
         | Call::DaemonStop { .. } => false,
@@ -1857,7 +1859,7 @@ fn dispatch(app: &Arc<App>, id: u64, call: Call, sub: &mut Sub) -> Result<Value,
         | Call::TerminalClose { .. }
         | Call::TerminalRead { .. }
         | Call::TerminalWrite { .. }
-        | Call::TerminalResize { .. } => Err(internal("not built")),
+        | Call::TerminalResize { .. } => Err(bad_request(NOT_YET)),
         Call::NodeList { .. }
         | Call::ChatDescribe { .. }
         | Call::ProjectFiles { .. }
