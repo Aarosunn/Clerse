@@ -440,7 +440,7 @@ async fn an_odd_terminal_call_is_refused_without_a_word_of_what_it_holds() {
             r#"{"plum-tart": "plum-tart"}"#,
             r#"{"shell": ["plum-tart"], "project_id": "plum-tart", "terminal_id": "plum-tart"}"#,
             r#"{"shell": "0f1e", "data": "plum-tart", "cols": "plum-tart", "project_id": 1.5,
-                "terminal_id": "plum-tart"}"#,
+                "from": "plum-tart", "terminal_id": "plum-tart"}"#,
         ] {
             let params = params.replace('\n', " ");
             let line = format!(r#"{{"id": 1, "method": "{method}", "params": {params}}}"#);
