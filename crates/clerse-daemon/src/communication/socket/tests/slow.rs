@@ -271,3 +271,58 @@ async fn a_reply_that_still_runs_comes_with_its_text_so_far_also_after_an_orderl
     let its = crate::data::store::Thing::of(crate::data::store::Kind::Node, reply.node.id);
     assert_eq!(rows, [(its, n)], "for the next run");
 }
+
+#[tokio::test]
+async fn what_waits_from_before_goes_to_the_old_canvas_and_what_comes_after_to_the_new_one() {
+    let dir = tempfile::tempdir().unwrap();
+    let (app, old, ..) = with_chat(&dir);
+    let new = app.store.add_project("/p/new", "new").unwrap().id;
+    let mut rx = Some(app.events.subscribe());
+    for (canvas, node_id) in [(old, 1), (new, 2)] {
+        app.emit(canvas, Event::NodeDeleted { node_id });
+    }
+    let at = app.stands_at().n;
+    for (canvas, node_id) in [(old, 3), (new, 4)] {
+        app.emit(canvas, Event::NodeDeleted { node_id });
+    }
+    let gone = |event: &EventMsg| match event.event {
+        Event::NodeDeleted { node_id } => node_id,
+        ref other => panic!("{other:?}"),
+    };
+    let mut slow = Slow::default();
+    let before = slow.before(rx.as_mut(), &app, at, Some(old));
+    let before = before.ok().expect("little waits");
+    assert_eq!(before.iter().map(|e| gone(e)).collect::<Vec<_>>(), [1]);
+    match slow.next(&mut rx, &app, Some(new)).await {
+        Next::Event(event) => assert_eq!(gone(&event), 4),
+        Next::Missed(_) | Next::Closed => panic!("it waits"),
+    }
+}
+
+#[tokio::test]
+async fn each_answered_permission_tells_the_reply_with_the_answer_in_it() {
+    let dir = tempfile::tempdir().unwrap();
+    let (app, _, _, reply) = with_chat(&dir);
+    let mut node = app.store.get_node(reply).unwrap().unwrap();
+    let tool = json!({"id": "call", "name": "Bash", "kind": "command", "input": {}});
+    node.content
+        .tools
+        .push(serde_json::from_value(tool).unwrap());
+    assert!(writes::ask_tool(&app, &mut node, "call"));
+    let mut events = app.events.subscribe();
+    let allowed = clerse_protocol::PermissionOutcome::Allowed;
+    let answer = permissions::PermUpdate {
+        tool_use_id: "call".into(),
+        outcome: allowed,
+        resolved_at: now_ms(),
+        message: None,
+        answers: None,
+    };
+    assert!(writes::answer_tool(&app, &mut node, &answer));
+    let (_, told) = events.try_recv().expect("it is told");
+    let Event::NodeUpdated { node } = &told.event else {
+        panic!("{told:?}");
+    };
+    let permission = node.content.tools[0].permission.as_ref().unwrap();
+    assert_eq!(permission.outcome, allowed);
+}

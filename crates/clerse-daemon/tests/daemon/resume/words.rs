@@ -143,3 +143,23 @@ async fn a_wipe_that_was_not_told_to_the_end_makes_all_places_before_it_too_old(
     let came = back(&mut w.env.client().await, since(w.project, &w.here)).await;
     assert_eq!(came.answer.projects[0].is, CatchUp::Old);
 }
+
+#[tokio::test]
+async fn a_layout_and_a_card_from_before_a_wipe_that_rewrote_them_are_not_kept() {
+    let mut w = world().await;
+    let progress = json!({"kind": "progress", "title": "Progress"});
+    let card = json!({"project_id": w.project, "node_id": w.chat, "item": progress});
+    let card = w.c.ask("view.create", card).await["id"].clone();
+    let section =
+        json!({"root": w.chat, "x": 0.0, "y": 0.0, "w": 900.0, "h": 700.0, "chat_w": 400.0});
+    let layout = json!({"project_id": w.project, "layout": {"sections": [section]}});
+    w.c.ask("canvas.set", layout.clone()).await;
+    let seen = stands_at(&w.env).await;
+    w.c.ask("chat.wipe", json!({"node_id": w.chat})).await;
+    let mut late = w.env.client().await;
+    let item = json!({"view_id": card, "item": progress});
+    for (method, change) in [("canvas.set", layout), ("view.update", item)] {
+        let no = late.try_ask(method, with_seen(change, &seen)).await;
+        assert_eq!(no.expect_err(method).0, "conflict", "{method}");
+    }
+}
