@@ -159,6 +159,46 @@ fn read_anew_is_obeyed() {
 }
 
 #[test]
+fn a_canvas_with_too_many_changes_is_read_anew_alone() {
+    let mut app = a_canvas(true);
+    app.is_cut();
+    app.daemon.says(1, 11, Some(10), "changed");
+    app.daemon.collection(9, "work");
+    app.daemon.too_many_on = Some(1);
+    let asked = comes_back(&mut app);
+    assert_eq!(resumes(&asked), 1, "{asked:?}");
+    assert!(
+        asked.contains(&Call::NodeList { project_id: 1 }),
+        "{asked:?}"
+    );
+    assert!(!asked.contains(&Call::ProjectList {}), "{asked:?}");
+    app.daemon.too_many_on = None;
+    app.is_cut();
+    assert!(!reads_lists(&comes_back(&mut app)));
+    is_as_if_opened_now(app).unwrap();
+}
+
+#[test]
+fn a_list_that_was_refused_leaves_no_place() {
+    let mut daemon = StandIn::new(true);
+    daemon.says(1, 10, None, "first");
+    daemon.aside(1, 5, "side");
+    daemon.fails = Some(Call::AsideList { project_id: 1 });
+    let mut app = App::on(daemon);
+    app.settles();
+    assert!(app.live.model.asides.is_empty());
+    app.is_cut();
+    app.daemon.fails = None;
+    app.asked();
+    let asked = comes_back(&mut app);
+    assert!(
+        asked.contains(&Call::AsideList { project_id: 1 }),
+        "{asked:?}"
+    );
+    is_as_if_opened_now(app).unwrap();
+}
+
+#[test]
 fn a_daemon_without_numbers_is_read_as_ever() {
     let mut app = a_canvas(false);
     app.is_cut();

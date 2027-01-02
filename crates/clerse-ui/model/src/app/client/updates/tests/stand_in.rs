@@ -39,6 +39,8 @@ pub(super) struct StandIn {
     pub(super) n: u64,
     pub(super) bytes: usize,
     pub(super) twice: bool,
+    pub(super) too_many_on: Option<ProjectId>,
+    pub(super) fails: Option<Call>,
     run: usize,
     runs: Vec<(RunId, u64)>,
     changes: BTreeMap<String, (ProjectId, u64)>,
@@ -71,6 +73,8 @@ impl StandIn {
             n: 10,
             bytes: 0,
             twice: false,
+            too_many_on: None,
+            fails: None,
             run: 1,
             runs: vec![],
             changes: BTreeMap::new(),
@@ -255,7 +259,10 @@ impl StandIn {
         self.bytes += read;
         let Request { id, call, .. } = serde_json::from_str(&text).unwrap();
         self.asked.push(call.clone());
-        let (answer, behind) = self.does(&call);
+        let (answer, behind) = match self.fails.as_ref() == Some(&call) {
+            true => (Err("internal"), vec![]),
+            false => self.does(&call),
+        };
         let answer = match answer {
             Ok(result) => json!({"id": id, "result": result}),
             Err(code) => json!({"id": id, "error": {"code": code, "message": "no"}}),
@@ -384,6 +391,7 @@ impl StandIn {
         let whole = common.map(|place| (0, place, self.is(place)));
         let each =
             (projects.iter()).map(|p| match self.kept.projects.contains_key(&p.project_id) {
+                _ if self.too_many_on == Some(p.project_id) => (p.project_id, &p.after, "old"),
                 true => (p.project_id, &p.after, self.is(&p.after)),
                 false => (p.project_id, &p.after, "gone"),
             });
