@@ -1,6 +1,6 @@
 [package]
 name = "clerse-shells"
-description = "One shell in a pseudo terminal of its own: open, type, read, resize, close."
+description = "The shells of the user's terminals, and the program that keeps them running."
 version.workspace = true
 edition.workspace = true
 license.workspace = true
@@ -9,9 +9,12 @@ license.workspace = true
 workspace = true
 
 [target.'cfg(target_os = "linux")'.dependencies]
+clerse-protocol.workspace = true
 libc = "0.2"
 rustix = { version = "1", features = ["event", "process", "pty", "stdio", "termios"] }
-tokio = { workspace = true, features = ["macros", "net", "rt", "sync", "time"] }
+serde_json.workspace = true
+tokio = { workspace = true, features = ["io-util", "macros", "net", "rt", "sync", "time"] }
 
 [dev-dependencies]
+clerse-term.workspace = true
 tempfile.workspace = true

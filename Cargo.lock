@@ -989,8 +989,11 @@ dependencies = [
 name = "clerse-shells"
 version = "0.2.3"
 dependencies = [
+ "clerse-protocol",
+ "clerse-term",
  "libc",
  "rustix",
+ "serde_json",
  "tempfile",
  "tokio",
 ]
