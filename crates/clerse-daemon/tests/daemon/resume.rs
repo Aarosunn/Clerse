@@ -10,6 +10,7 @@ mod starts;
 mod words;
 
 const UNKNOWN_RUN: &str = "c41a000000000000000000000000009e";
+const PICTURE: &str = "iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAYAAAAfFcSJAAAADUlEQVR42mNk+M9QDwADhgGAWjR9awAAAABJRU5ErkJggg==";
 
 struct Back {
     before: Vec<EventMsg>,
@@ -518,4 +519,24 @@ async fn a_client_that_asks_for_no_numbers_hears_what_it_always_heard() {
         }
     }
     assert_eq!(text, "Hello");
+}
+
+#[tokio::test]
+async fn a_lean_client_gets_a_missed_card_without_its_picture() {
+    let env = Env::new("allow").await;
+    let mut works = env.client().await;
+    let (project, _) = works.setup(&env.proj()).await;
+    let here = stands_at(&env).await;
+    let item = json!({"kind": "image", "title": "p", "media_type": "image/png", "data": PICTURE});
+    let card = json!({"project_id": project, "item": item});
+    let card = works.ask("view.create", card).await["id"].clone();
+    for is_lean in [false, true] {
+        let mut c = env.stranger().await;
+        let who = json!({"key": env.key(), "lean": is_lean});
+        c.ask("daemon.version", who).await;
+        let came = back(&mut c, since(project, &here)).await;
+        assert_eq!(came.told(), [format!("view_updated {card}")]);
+        assert_eq!(came.lines.contains(PICTURE), !is_lean);
+        assert_eq!(came.lines.contains("\"data_bytes\""), is_lean);
+    }
 }

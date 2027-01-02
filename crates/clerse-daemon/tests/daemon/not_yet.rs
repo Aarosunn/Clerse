@@ -31,7 +31,11 @@ async fn is_refused_as(c: &mut Client, mut asked: Value, code: ErrorCode) -> Str
 async fn each_call_for_another_machine_is_refused_with_the_same_words() {
     let env = Env::new("allow").await;
     let mut c = env.client().await;
-    is_refused(&mut c, json!({"method": "terminal.list", "params": {}})).await;
+    is_refused(
+        &mut c,
+        json!({"method": "terminal.list", "params": {"project_id": 1}}),
+    )
+    .await;
 }
 
 async fn all_of(c: &mut Client, project: i64, root: i64) -> Vec<Value> {

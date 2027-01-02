@@ -130,3 +130,16 @@ async fn a_deleted_branch_comes_as_deleted_with_all_under_it() {
     }
     assert!(told.contains(&format!("node_updated {first}")));
 }
+
+#[tokio::test]
+async fn a_wipe_that_was_not_told_to_the_end_makes_all_places_before_it_too_old() {
+    let mut w = world().await;
+    w.env.db().refuse("UPDATE OF place ON canvas_chats");
+    let told = w.c.try_ask("chat.wipe", json!({"node_id": w.chat})).await;
+    w.env.db().stop_refusing();
+    told.expect_err("the canvas could not be settled");
+    let wipes: i64 = w.env.db().value("SELECT count(*) FROM wipes", []);
+    assert_eq!(wipes, 1, "it is wiped all the same");
+    let came = back(&mut w.env.client().await, since(w.project, &w.here)).await;
+    assert_eq!(came.answer.projects[0].is, CatchUp::Old);
+}
