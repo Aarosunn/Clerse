@@ -23,7 +23,7 @@ const FAULT: &str = "The keeper of the shells made a mistake with this call.";
 
 type Out = Arc<Mutex<OwnedWriteHalf>>;
 
-enum Done {
+pub(super) enum Done {
     Nothing,
     Hello,
     List,
@@ -131,7 +131,7 @@ async fn answer_all(
     }
 }
 
-async fn carry_out(shells: Arc<Shells>, call: Call) -> Result<Done, RpcError> {
+pub(super) async fn carry_out(shells: Arc<Shells>, call: Call) -> Result<Done, RpcError> {
     match call {
         Call::Hello {} => return Ok(Done::Hello),
         Call::List {} => return Ok(Done::List),

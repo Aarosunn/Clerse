@@ -214,3 +214,45 @@ impl Shells {
         Ok(())
     }
 }
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use crate::keeper::connection::carry_out;
+    use clerse_protocol::keeper::Call;
+    use tokio::time::timeout;
+
+    const LONG: Duration = Duration::from_secs(3600);
+
+    async fn a_waiting_read_while_the_shell_is_opened_takes() -> Duration {
+        let times = Times {
+            empty: LONG,
+            alone: LONG,
+        };
+        let shells = Shells::new(times);
+        let name = ShellName("a".repeat(32));
+        let (_never_tells, shell) = watch::channel(None);
+        let place = Place {
+            name: name.clone(),
+            shell,
+        };
+        shells.change(|all| all.places.push(place));
+        let read = Call::Read {
+            shell: name,
+            from: 0,
+            wait: true,
+            most: None,
+            skip: false,
+        };
+        let asked = Instant::now();
+        let done = timeout(LONG, carry_out(shells, read)).await;
+        assert!(done.is_ok_and(|done| done.is_ok()), "no answer");
+        asked.elapsed()
+    }
+
+    #[tokio::test(start_paused = true)]
+    async fn the_time_of_a_waiting_read_begins_with_its_call() {
+        let took = a_waiting_read_while_the_shell_is_opened_takes().await;
+        assert_eq!(took, Duration::from_secs(30));
+    }
+}
