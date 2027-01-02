@@ -510,7 +510,12 @@ impl Model {
         }
     }
 
-    fn open_path_field(&mut self) {
+    pub fn close_path_field(&mut self) {
+        self.path_input.take();
+        self.set_mode(Mode::Normal);
+    }
+
+    pub fn open_path_field(&mut self) {
         self.path_input.set(&self.cwd.clone());
         self.set_mode(Mode::AddProject);
     }
@@ -618,8 +623,7 @@ impl Model {
                     self.status = "path is empty".into();
                     return vec![];
                 }
-                self.path_input.take();
-                self.set_mode(Mode::Normal);
+                self.close_path_field();
                 return vec![Call::ProjectAdd {
                     path,
                     collection_id: None,

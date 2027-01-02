@@ -125,7 +125,7 @@ fn is_image(path: &Path) -> bool {
     image_type(path).is_some()
 }
 
-fn name_of(path: &Path) -> Cow<'_, str> {
+pub(crate) fn name_of(path: &Path) -> Cow<'_, str> {
     path.file_name()
         .unwrap_or(path.as_os_str())
         .to_string_lossy()
@@ -196,13 +196,25 @@ pub fn read_file(path: &Path) -> Result<AttachmentInput, NotAttached> {
     if !meta.is_file() {
         return Err(NotAttached::Failed(format!("{name}: not a file")));
     }
-    let limit = if image_type(path).is_some() {
-        MAX_IMAGE_BYTES
-    } else {
-        MAX_TEXT_BYTES
-    };
-    within(&name, meta.len(), limit)?;
+    within(&name, meta.len(), limit_of(path))?;
     let bytes = std::fs::read(path).map_err(failed)?;
+    input_of(path, bytes)
+}
+
+pub(crate) fn limit_of(path: &Path) -> u64 {
+    match is_image(path) {
+        true => MAX_IMAGE_BYTES,
+        false => MAX_TEXT_BYTES,
+    }
+}
+
+pub(crate) fn too_big(name: &str, limit: u64) -> String {
+    let name = name.into();
+    Refusal::TooBig { name, limit }.to_string()
+}
+
+pub(crate) fn input_of(path: &Path, bytes: Vec<u8>) -> Result<AttachmentInput, NotAttached> {
+    let name = name_of(path);
     if let Some(mt) = image_type(path) {
         return Ok(image_input(&name, mt, &bytes)?);
     }

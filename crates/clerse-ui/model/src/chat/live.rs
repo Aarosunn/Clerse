@@ -419,11 +419,15 @@ impl Live {
                         Outcome::Result(v) => Ok(v),
                         Outcome::Error(e) => Err(e),
                     };
+                    let is_of_far_files = self.model.is_of_far_files(&call);
                     let read = result.is_ok();
                     let next = self.model.on_answer(r.id, &call, result);
                     self.model.hear_running(now_ms);
                     if read && next.is_empty() {
                         touched = answer_touches(&call);
+                    }
+                    if is_of_far_files {
+                        touched = Some(vec![]);
                     }
                     self.ask(next);
                 }

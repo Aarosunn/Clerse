@@ -1,6 +1,7 @@
 use std::path::{Path, PathBuf};
 
-use clerse_protocol::{MachineId, data_dir};
+use clerse_protocol::{Can, MachineId, ProjectId, data_dir};
+use serde::{Deserialize, Serialize};
 
 use super::{Model, unix_ms};
 use crate::app::client::remote::Met;
@@ -19,10 +20,72 @@ pub struct FarPath {
     pub path: String,
 }
 
+#[derive(Debug, Clone, PartialEq, Eq, Hash, Serialize, Deserialize)]
+pub struct FarFile {
+    pub machine: MachineId,
+    pub project: ProjectId,
+    pub path: String,
+}
+
+/// A file of a chat: what reads or saves it has to say for both what it does.
+#[derive(Debug, Clone, PartialEq, Eq, Hash, Serialize, Deserialize)]
+#[serde(untagged)]
+pub enum FileAt {
+    Here(PathBuf),
+    Far(FarFile),
+}
+
+impl FileAt {
+    fn path(&self) -> &Path {
+        match self {
+            FileAt::Here(path) => path,
+            FileAt::Far(file) => Path::new(&file.path),
+        }
+    }
+
+    pub fn is_absolute(&self) -> bool {
+        self.path().is_absolute()
+    }
+
+    pub fn display(&self) -> std::path::Display<'_> {
+        self.path().display()
+    }
+
+    pub fn name(&self) -> std::path::Display<'_> {
+        let path = self.path();
+        path.file_name().map_or(path, Path::new).display()
+    }
+}
+
+impl From<&Path> for FileAt {
+    fn from(path: &Path) -> FileAt {
+        FileAt::Here(path.into())
+    }
+}
+
+impl From<&PathBuf> for FileAt {
+    fn from(path: &PathBuf) -> FileAt {
+        FileAt::Here(path.into())
+    }
+}
+
+impl From<&str> for FileAt {
+    fn from(path: &str) -> FileAt {
+        FileAt::Here(path.into())
+    }
+}
+
+impl From<&FileAt> for FileAt {
+    fn from(file: &FileAt) -> FileAt {
+        file.clone()
+    }
+}
+
 #[derive(Debug, Clone, Default, PartialEq, Eq)]
 pub(super) struct Of {
     key: MachineKey,
     name: String,
+    can: Vec<Can>,
     clock_ahead: i64,
 }
 
@@ -46,12 +109,18 @@ impl Model {
         self.of = Of {
             key: MachineKey::NotMet,
             name: name.into(),
+            can: vec![],
             clock_ahead: 0,
         };
     }
 
     pub fn meet(&mut self, met: &Met) {
-        self.of.key = MachineKey::Far(met.machine.clone());
+        let key = MachineKey::Far(met.machine.clone());
+        if self.of.key != key {
+            self.far_files.connection_lost();
+        }
+        self.of.key = key;
+        self.of.can.clone_from(&met.can);
         self.of.clock_ahead = met.clock_ahead;
     }
 
@@ -61,6 +130,34 @@ impl Model {
 
     pub fn is_of_this_machine(&self) -> bool {
         self.of.key == MachineKey::Here
+    }
+
+    pub fn far_machine(&self) -> Option<&MachineId> {
+        match &self.of.key {
+            MachineKey::Far(id) if self.of.can.contains(&Can::Files) => Some(id),
+            _ => None,
+        }
+    }
+
+    pub fn file_at(&self, project: ProjectId, path: &str) -> Result<FileAt, FarPath> {
+        let of = self.projects.iter().find(|p| p.id == project);
+        let whole = Path::new(of.map_or("", |p| &p.path)).join(path);
+        match (self.on_this_disk(&whole), self.far_machine()) {
+            (Ok(path), _) => Ok(FileAt::Here(path)),
+            (Err(FarPath { path, .. }), Some(machine)) => Ok(FileAt::Far(FarFile {
+                machine: machine.clone(),
+                project,
+                path,
+            })),
+            (Err(elsewhere), None) => Err(elsewhere),
+        }
+    }
+
+    pub fn named_by_a_tool(&self, project: ProjectId, path: &str) -> Result<FileAt, FarPath> {
+        match self.on_this_disk(Path::new(path)) {
+            Ok(path) => Ok(FileAt::Here(path)),
+            Err(_) => self.file_at(project, path),
+        }
     }
 
     pub fn unix_ms(&self) -> i64 {

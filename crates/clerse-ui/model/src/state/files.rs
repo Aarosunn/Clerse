@@ -1,7 +1,6 @@
 //! What the user typed in the card of an `.md` file until the file has it (ADR 0036).
 
 use std::collections::btree_map::Entry;
-use std::path::{Path, PathBuf};
 
 use super::unsent::{Made, What};
 use super::*;
@@ -15,15 +14,27 @@ const WAITS_FOR_A_CHAT: &str = "the file was changed in the same lines: what you
 #[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
 pub struct TypedInFile {
     pub card: Made,
-    pub path: PathBuf,
+    pub path: FileAt,
     pub base: String,
     pub text: String,
 }
 
-impl TypedInFile {
-    fn name(&self) -> std::path::Display<'_> {
-        let name = self.path.file_name().map_or(&*self.path, Path::new);
-        name.display()
+/// The whole file as it was sent to be saved, and what of it was typed here.
+#[derive(Debug, Clone, PartialEq)]
+pub struct Written {
+    pub typed: String,
+    pub whole: String,
+}
+
+#[derive(Debug)]
+pub struct NotSaved {
+    pub why: String,
+    pub maybe: Option<Written>,
+}
+
+impl From<String> for NotSaved {
+    fn from(why: String) -> NotSaved {
+        NotSaved { why, maybe: None }
     }
 }
 
@@ -32,6 +43,7 @@ pub struct Typed {
     project: ProjectId,
     pub file: TypedInFile,
     is_being_saved: bool,
+    maybe_written: Option<Written>,
     pub not_saved: Option<String>,
     said_in_status: Option<String>,
 }
@@ -42,6 +54,7 @@ impl Typed {
             project,
             file,
             is_being_saved: false,
+            maybe_written: None,
             not_saved: None,
             said_in_status: None,
         }
@@ -53,7 +66,14 @@ impl Model {
         self.typed_in_files.get(&card)
     }
 
-    pub fn type_in_file(&mut self, card: ViewId, path: &Path, base: &str, text: &str) -> Vec<Call> {
+    pub fn type_in_file(
+        &mut self,
+        card: ViewId,
+        path: impl Into<FileAt>,
+        base: &str,
+        text: &str,
+    ) -> Vec<Call> {
+        let path = path.into();
         match self.typed_in_files.get_mut(&card) {
             Some(typed) if typed.file.path == path => {
                 typed.file.text = text.into();
@@ -71,7 +91,7 @@ impl Model {
         {
             let file = TypedInFile {
                 card: v.into(),
-                path: path.into(),
+                path,
                 base: base.into(),
                 text: text.into(),
             };
@@ -100,25 +120,36 @@ impl Model {
         Some(file)
     }
 
-    fn typed_in(&mut self, card: ViewId, path: &Path) -> Option<&mut Typed> {
-        let typed = self.typed_in_files.get_mut(&card);
-        typed.filter(|t| t.file.path == path)
+    pub fn maybe_written(&self, card: ViewId) -> Option<Written> {
+        self.typed_in_files.get(&card)?.maybe_written.clone()
     }
 
-    pub fn file_has(&mut self, card: ViewId, path: &Path, sent: String) {
-        let Some(typed) = self.typed_in(card, path) else {
+    pub fn may_be_written(&mut self, card: ViewId, path: &FileAt, maybe: Option<Written>) {
+        if let Some(typed) = self.typed_in(card, path) {
+            typed.maybe_written = maybe;
+        }
+    }
+
+    fn typed_in(&mut self, card: ViewId, path: &FileAt) -> Option<&mut Typed> {
+        let typed = self.typed_in_files.get_mut(&card);
+        typed.filter(|t| t.file.path == *path)
+    }
+
+    pub fn file_has(&mut self, card: ViewId, path: impl Into<FileAt>, sent: String) {
+        let Some(typed) = self.typed_in(card, &path.into()) else {
             return;
         };
         if typed.file.text == sent {
             return self.nothing_unsaved_in(card);
         }
         typed.is_being_saved = false;
+        typed.maybe_written = None;
         typed.not_saved = None;
         typed.file.base = sent;
     }
 
-    pub fn file_not_saved(&mut self, card: ViewId, path: &Path, why: String) {
-        let Some(typed) = self.typed_in(card, path) else {
+    pub fn file_not_saved(&mut self, card: ViewId, path: impl Into<FileAt>, why: String) {
+        let Some(typed) = self.typed_in(card, &path.into()) else {
             return;
         };
         if typed.file.text == typed.file.base {
@@ -143,7 +174,7 @@ impl Model {
         let Some(typed) = self.typed_in_files.get_mut(&card) else {
             return;
         };
-        let name = typed.file.name();
+        let name = typed.file.path.name();
         let line = (typed.not_saved.as_ref())
             .filter(|_| !is_card_shown)
             .map(|why| format!("what you typed in {name} is not saved, it is tried again: {why}"));
@@ -155,9 +186,14 @@ impl Model {
         }
     }
 
-    pub fn same_lines_in_file(&mut self, card: ViewId, path: &Path, sent: &str) -> Vec<Call> {
+    pub fn same_lines_in_file(
+        &mut self,
+        card: ViewId,
+        path: impl Into<FileAt>,
+        sent: &str,
+    ) -> Vec<Call> {
         let has_cards_of = self.project.filter(|_| self.views_read());
-        let Some(typed) = self.typed_in(card, path) else {
+        let Some(typed) = self.typed_in(card, &path.into()) else {
             return vec![];
         };
         typed.is_being_saved = false;
@@ -173,7 +209,7 @@ impl Model {
 
     fn keep_in_notes(&mut self, project: ProjectId, file: &TypedInFile) {
         if file.text.trim().is_empty() {
-            let name = file.name();
+            let name = file.path.name();
             return self.notice(format!(
                 "{name} keeps its text: your change to it is not saved"
             ));
@@ -213,7 +249,12 @@ impl Model {
         let Some(project) = self.project else {
             return vec![];
         };
+        let is_of_this_daemon = match &file.path {
+            FileAt::Here(_) => self.is_of_this_machine(),
+            FileAt::Far(far) => *self.machine() == MachineKey::Far(far.machine.clone()),
+        };
         match self.typed_in_files.entry(file.card.id) {
+            Entry::Vacant(_) if !is_of_this_daemon => self.keep_in_notes(project, &file),
             Entry::Vacant(e) => drop(e.insert(Typed::new(project, file))),
             Entry::Occupied(_) => self.keep_in_notes(project, &file),
         }

@@ -102,6 +102,7 @@ impl Model {
     pub fn on_closed(&mut self, why: &str) {
         self.connected = false;
         self.closed = Some(why.into());
+        self.far_files.connection_lost();
         self.unreachable_when_late = None;
         self.elsewhere.forget_asked();
         self.resume.connection_lost();
@@ -238,7 +239,7 @@ impl Model {
         tokens
     }
 
-    fn turn_answered(&mut self, call: &Call) -> Option<TurnOut> {
+    pub(super) fn turn_answered(&mut self, call: &Call) -> Option<TurnOut> {
         let (out, from, view) = match call {
             Call::AsideAsk {
                 formula: Some(_), ..
@@ -262,6 +263,9 @@ impl Model {
     /// becomes of each kind: ADR 0036, "Values set without a daemon" and "Clicks are never sent
     /// again".
     pub fn on_lost(&mut self, req: u64, call: &Call) {
+        if self.far_files.lost(call) {
+            return;
+        }
         let entry = self.undo.entry_of(req);
         if self.goes_again(call, entry) {
             self.undo.goes_again(req);
@@ -289,6 +293,9 @@ impl Model {
     }
 
     pub fn on_never_written(&mut self, req: u64, call: &Call) {
+        if self.far_files.lost(call) {
+            return;
+        }
         let entry = self.undo.entry_of(req);
         if self.goes_again(call, entry) {
             self.undo.goes_again(req);
@@ -371,6 +378,9 @@ impl Model {
     }
 
     pub fn on_unwritten(&mut self, call: &Call, token: Option<Token>) -> bool {
+        if self.far_files.lost(call) {
+            return true;
+        }
         let entry = token.and_then(|t| self.undo.entry_waiting(t));
         if self.goes_again(call, entry) {
             if let Some(t) = token {
@@ -658,6 +668,12 @@ impl Model {
         call: &Call,
         result: Result<Value, RpcError>,
     ) -> Vec<Call> {
+        if let Some(next) = self.far_files.answered(call, &result) {
+            return next;
+        }
+        if let Some(next) = self.upload_again(req, call, &result) {
+            return next;
+        }
         let result = readable(call, result);
         let refused = result.is_err()
             && !self.after_another_window(call, &result)
@@ -752,6 +768,9 @@ impl Model {
     }
 
     pub fn on_response(&mut self, call: &Call, result: Result<Value, RpcError>) -> Vec<Call> {
+        if let Some(next) = self.far_files.answered(call, &result) {
+            return next;
+        }
         let result = readable(call, result);
         let refused = result.is_err()
             && !self.after_another_window(call, &result)

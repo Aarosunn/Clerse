@@ -141,7 +141,7 @@ pub struct Win {
     pub about: Option<About>,
     pub side: crate::chat::side::Side,
     pub remote: Option<crate::chat::remote::Remote>,
-    pub live_file: Option<std::path::PathBuf>,
+    pub live_file: Option<crate::state::FileAt>,
 }
 
 impl Win {

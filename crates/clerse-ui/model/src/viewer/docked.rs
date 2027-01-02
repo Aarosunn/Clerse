@@ -1,14 +1,16 @@
 use std::cell::RefCell;
 use std::collections::HashMap;
-use std::path::{Path, PathBuf};
+use std::path::Path;
 use std::rc::{Rc, Weak};
 use std::sync::Arc;
 
 use clerse_protocol::{View, ViewId};
 
+use super::far;
 use super::is_docked;
 use super::on_disk::{Read, Stamp, live_file, text_if_changed};
-use crate::state::Model;
+use crate::state::far_files::{self, FarLine};
+use crate::state::{FarFile, FileAt, Model};
 
 #[derive(Debug, Clone, Default, PartialEq)]
 pub enum Shows {
@@ -70,13 +72,16 @@ pub struct Known {
 
 pub struct Look {
     view: ViewId,
-    path: PathBuf,
+    file: FileAt,
     seen: Option<Stamp>,
 }
 
 impl Look {
-    pub fn read(self) -> Option<(ViewId, Known)> {
-        let found = text_if_changed(&self.path, self.seen)?;
+    pub async fn read(self, line: &FarLine) -> Option<(ViewId, Known)> {
+        let found = match &self.file {
+            FileAt::Here(path) => text_if_changed(path, self.seen),
+            FileAt::Far(file) => far::text_if_changed(line, file, self.seen).await,
+        }?;
         let known = Known {
             stamp: found.stamp_if_read,
             shows: shown_by(&found),
@@ -89,6 +94,11 @@ pub fn file_now(path: &Path) -> Shows {
     text_if_changed(path, None).map_or_default(|read| shown_by(&read))
 }
 
+pub async fn far_file_now(line: &FarLine, file: &FarFile) -> Shows {
+    let read = far::text_if_changed(line, file, None).await;
+    read.map_or_default(|read| shown_by(&read))
+}
+
 fn shown_by(read: &Read<String>) -> Shows {
     match &read.shows {
         Ok(text) => Shows::file(text),
@@ -98,20 +108,23 @@ fn shown_by(read: &Read<String>) -> Shows {
 
 impl Model {
     pub fn docked_files_to_read(&mut self) -> Vec<Look> {
+        let now = clerse_theme::motion::now();
+        let far_is_due = self.far_files.is_due(far_files::Look::DockedFiles, now);
         let mut known = std::mem::take(&mut self.docked_files.known);
         let docked = self.views.iter().filter(|v| is_docked(v));
         let looks = docked.filter_map(|v| {
-            let (path, known) = (live_file(self, v)?, known.remove_entry(&v.id));
-            let look = Look {
+            let (file, known) = (live_file(self, v)?, known.remove_entry(&v.id));
+            let is_due = far_is_due || matches!(file, FileAt::Here(_));
+            let look = is_due.then(|| Look {
                 view: v.id,
-                path,
-                seen: known.as_ref().and_then(|(_, k)| k.stamp),
-            };
+                file,
+                seen: known.as_ref().and_then(|(_, k)| k.stamp.clone()),
+            });
             Some((look, known))
         });
         let (looks, still): (Vec<_>, Vec<_>) = looks.unzip();
         self.docked_files.known = still.into_iter().flatten().collect();
-        looks
+        looks.into_iter().flatten().collect()
     }
 
     pub fn docked_files_read(&mut self, reads: Vec<(ViewId, Known)>) -> bool {

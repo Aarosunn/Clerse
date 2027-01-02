@@ -9,6 +9,7 @@ use clerse_protocol::{
 mod bodies;
 pub mod copy_folder;
 pub mod docked;
+pub mod far;
 pub mod highlight;
 pub mod lines;
 mod note;
@@ -24,9 +25,10 @@ use crate::canvas::scene::{Body, CodeLang, Rect, Want, WinId, WinKind};
 use crate::canvas::section::Drawn;
 use crate::canvas::views_window;
 use crate::derive::{attach_kind, attachment_window, file_name, is_whole_file, kept_in, str_of};
-use crate::state::Model;
 use crate::state::copy_cards::copy_shown_in;
+use crate::state::far_files::{self, FarLine};
 use crate::state::root_of;
+use crate::state::{FileAt, Model};
 use crate::terminal_text::shown;
 
 const VIEW_TAG: u64 = 1 << 60;
@@ -902,12 +904,35 @@ pub fn set_state(model: &mut Model, id: ViewId, to: ViewState, label: &str) -> V
 
 pub fn file_item(path: &std::path::Path) -> Result<ViewItem, String> {
     let a = crate::chat::attach::read_file(path)?;
+    Ok(item_of_file(a, Some(path.display().to_string())))
+}
+
+/// A file the user picked or dropped on a card. The card of a far canvas does not name it: there
+/// its path is that of another file or of none.
+pub fn picked_item(path: &std::path::Path, is_far: bool) -> Result<ViewItem, String> {
+    let mut item = file_item(path)?;
+    if is_far {
+        item.path = None;
+        let size = item.data.as_ref().map_or(0, |data| data.len() / 4 * 3);
+        if size > far_files::LARGEST as usize {
+            return Err(too_large_for_a_far_card(&item.title));
+        }
+    }
+    Ok(item)
+}
+
+fn too_large_for_a_far_card(name: &str) -> String {
+    let kb = far_files::LARGEST / 1024;
+    format!("{name} is over {kb} KB: a card on another machine takes no larger picture yet")
+}
+
+fn item_of_file(a: clerse_protocol::AttachmentInput, path: Option<String>) -> ViewItem {
     let mut item = ViewItem {
         kind: ViewKind::File,
         title: cut(&a.name, 200),
         node_id: None,
         tool_use_id: None,
-        path: Some(path.display().to_string()),
+        path,
         text: None,
         media_type: None,
         data: None,
@@ -921,11 +946,11 @@ pub fn file_item(path: &std::path::Path) -> Result<ViewItem, String> {
     } else {
         item.text = Some(a.data);
     }
-    Ok(item)
+    item
 }
 
 pub struct PinRead {
-    path: std::path::PathBuf,
+    file: FileAt,
     closed: Option<View>,
 }
 
@@ -935,9 +960,9 @@ pub enum Pin {
 }
 
 pub fn plan_pin(model: &mut Model, paths: &[String], here: impl Fn(&View) -> bool) -> Pin {
-    if model.project.is_none() {
+    let Some(project) = model.project else {
         return Pin::Done(vec![]);
-    }
+    };
     let mut pinned = vec![];
     let mut reads = vec![];
     let mut is_elsewhere = false;
@@ -956,9 +981,9 @@ pub fn plan_pin(model: &mut Model, paths: &[String], here: impl Fn(&View) -> boo
                     pinned.push(v.id);
                 }
             }
-            closed => match model.on_this_disk(std::path::Path::new(path)) {
-                Ok(path) => reads.push(PinRead {
-                    path,
+            closed => match model.named_by_a_tool(project, path) {
+                Ok(file) => reads.push(PinRead {
+                    file,
                     closed: closed.cloned(),
                 }),
                 Err(_) => is_elsewhere = true,
@@ -982,10 +1007,14 @@ pub fn plan_pin(model: &mut Model, paths: &[String], here: impl Fn(&View) -> boo
     }
 }
 
-pub fn read_pin(reads: Vec<PinRead>) -> Result<(PinRead, ViewItem), String> {
+pub async fn read_pin(line: &FarLine, reads: Vec<PinRead>) -> Result<(PinRead, ViewItem), String> {
     let mut failed = String::new();
     for read in reads {
-        match file_item(&read.path) {
+        let item = match &read.file {
+            FileAt::Here(path) => file_item(path),
+            FileAt::Far(file) => far::file_item(line, file).await,
+        };
+        match item {
             Ok(item) => return Ok((read, item)),
             Err(e) => failed = e,
         }

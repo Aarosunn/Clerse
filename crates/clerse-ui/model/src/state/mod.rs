@@ -385,6 +385,7 @@ pub struct Model {
     pub views: Vec<clerse_protocol::View>,
     pub docked_files: crate::viewer::docked::DockedFiles,
     pub docked_turns: docked_turns::DockedTurns,
+    pub far_files: far_files::FarFiles,
     unsaved: std::collections::BTreeMap<clerse_protocol::ViewId, notes::Unsaved>,
     cards_again: std::collections::BTreeMap<clerse_protocol::ViewId, u64>,
     other_texts: Vec<notes::Promised>,
@@ -589,6 +590,7 @@ impl Model {
             views: vec![],
             docked_files: Default::default(),
             docked_turns: Default::default(),
+            far_files: Default::default(),
             unsaved: Default::default(),
             cards_again: Default::default(),
             other_texts: vec![],
@@ -1093,6 +1095,7 @@ mod daemon;
 pub mod docked_turns;
 pub mod elsewhere;
 pub mod erase;
+pub mod far_files;
 pub mod files;
 mod fixes;
 mod folder;
@@ -1105,7 +1108,7 @@ pub mod looks;
 mod lost;
 mod lost_answers;
 mod machine;
-pub use machine::{FarPath, MachineKey};
+pub use machine::{FarFile, FarPath, FileAt, MachineKey};
 mod nav;
 pub mod no_daemon;
 mod notes;

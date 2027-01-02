@@ -7,8 +7,8 @@ mod writer;
 use self::writer::{Limits, Writer};
 use crate::state::no_daemon::{Age, NoDaemon, Press, age_of};
 use clerse_protocol::{
-    Call, DaemonVersion, ErrorCode, Node, Outcome, ProjectId, Request, RpcError, ServerMsg, View,
-    ViewId, ViewItem, encode,
+    Call, Can, DaemonVersion, ErrorCode, Node, Outcome, ProjectId, Request, RpcError, ServerMsg,
+    View, ViewId, ViewItem, encode,
 };
 use futures::channel::mpsc::{UnboundedReceiver, unbounded};
 use rustix::process::{Pid, Signal};
@@ -71,7 +71,7 @@ impl Conn {
         let id = self.next_id;
         let line = encode(&Request {
             id,
-            call: call.clone(),
+            call: self.as_it_is_sent(call.clone()),
             once: None,
         });
         if matches!(call, Call::NodeList { .. })
@@ -82,6 +82,20 @@ impl Conn {
         self.writer.push(id, line)?;
         self.pending.insert(id, call);
         Ok(id)
+    }
+
+    fn as_it_is_sent(&self, mut call: Call) -> Call {
+        let takes_uploads = (self.met.as_ref()).is_some_and(|met| met.can.contains(&Can::Files));
+        if let Call::TurnSend { attachments, .. } = &mut call {
+            for file in attachments {
+                match takes_uploads {
+                    true if file.upload.is_some() => file.data.clear(),
+                    true => {}
+                    false => file.upload = None,
+                }
+            }
+        }
+        call
     }
 
     pub fn drain(&mut self) -> Vec<Open> {

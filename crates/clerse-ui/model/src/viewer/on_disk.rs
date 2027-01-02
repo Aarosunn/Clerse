@@ -12,32 +12,27 @@ use super::rights::Rights;
 use crate::canvas::scene::CodeLang;
 use crate::chat::attach::io_error_words;
 use crate::markdown::{Parsed, parse_file};
-use crate::state::Model;
+use crate::state::{FileAt, Model};
 
-const MAX_BYTES: u64 = 1024 * 1024;
-const TOO_LARGE: &str = "the file is larger than 1 MiB";
-const WOULD_BE_TOO_LARGE: &str = "the file would be larger than 1 MiB";
-const NEVER_AT_REST: &str = "something else writes the file all the time";
-const TRIES: usize = 5;
+pub(super) const MAX_BYTES: u64 = 1024 * 1024;
+pub(super) const TOO_LARGE: &str = "the file is larger than 1 MiB";
+pub(super) const WOULD_BE_TOO_LARGE: &str = "the file would be larger than 1 MiB";
+pub(super) const NEVER_AT_REST: &str = "something else writes the file all the time";
+pub(super) const TRIES: usize = 5;
 
-pub fn live_file(model: &Model, v: &View) -> Option<PathBuf> {
+pub fn live_file(model: &Model, v: &View) -> Option<FileAt> {
     let path = v.item.path.as_deref()?;
     if v.item.kind != ViewKind::File || CodeLang::of_path(path) != CodeLang::Markdown {
         return None;
     }
-    let project = model.projects.iter().find(|p| p.id == v.project_id);
-    let folder = project.map_or("", |p| &p.path);
-    let path = Path::new(folder).join(path);
-    model
-        .on_this_disk(&path)
-        .ok()
-        .filter(|path| path.is_absolute())
+    let file = model.file_at(v.project_id, path).ok();
+    file.filter(FileAt::is_absolute)
 }
 
-#[derive(Debug, Clone, Copy, PartialEq)]
-pub struct Stamp {
-    len: u64,
-    modified: SystemTime,
+#[derive(Debug, Clone, PartialEq)]
+pub enum Stamp {
+    OfDisk { len: u64, modified: SystemTime },
+    Mark(String),
 }
 
 #[derive(Debug)]
@@ -50,7 +45,7 @@ pub type Page = Read<Parsed>;
 
 impl Stamp {
     fn of(meta: &Metadata) -> io::Result<Stamp> {
-        Ok(Stamp {
+        Ok(Stamp::OfDisk {
             len: meta.len(),
             modified: meta.modified()?,
         })
@@ -103,7 +98,7 @@ fn why(e: &io::Error) -> String {
 fn read_if_new(path: &Path, seen: Option<Stamp>) -> io::Result<Option<Read<String>>> {
     let meta = std::fs::metadata(path)?;
     let stamp = Stamp::of(&meta)?;
-    if seen == Some(stamp) {
+    if seen.as_ref() == Some(&stamp) {
         return Ok(None);
     }
     let raw = read(path, &meta)?;

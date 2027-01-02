@@ -2,13 +2,19 @@ use std::collections::{HashMap, HashSet};
 use std::path::PathBuf;
 use std::sync::Arc;
 
-use clerse_protocol::{Call, ErrorCode, Node, NodeId, ProjectId, RpcError, View, ViewId, ViewItem};
+use base64::Engine;
+use base64::engine::general_purpose::STANDARD;
+use clerse_protocol::{
+    AttachmentInput, AttachmentKind, Call, ErrorCode, MachineId, Node, NodeId, ProjectId, RpcError,
+    UploadId, View, ViewId, ViewItem,
+};
 use futures::channel::mpsc::{UnboundedReceiver, UnboundedSender, unbounded};
 use serde_json::Value;
 
 use super::daemon::turn_from;
-use super::{Model, sentence};
+use super::{FarFile, FileAt, Model, sentence};
 use crate::viewer::docked::Shows;
+use crate::viewer::far::new_upload;
 use crate::viewer::on_disk::live_file;
 use crate::viewer::{is_docked, is_docked_on, item_call, path_up};
 
@@ -20,6 +26,28 @@ pub struct DockedTurns {
     cards_left: Vec<View>,
     to_do: UnboundedSender<ToDo>,
     pub work: Option<UnboundedReceiver<ToDo>>,
+    to_upload: UnboundedSender<ToUpload>,
+    pub uploads: Option<UnboundedReceiver<ToUpload>>,
+    uploaded_again: Vec<Call>,
+}
+
+#[derive(Debug)]
+pub struct ToUpload {
+    pub turn: u64,
+    pub machine: MachineId,
+    files: Vec<AttachmentInput>,
+}
+
+impl ToUpload {
+    pub fn files(self) -> impl Iterator<Item = Option<(UploadId, Arc<[u8]>)>> {
+        self.files.into_iter().map(|file| {
+            let bytes = match file.kind {
+                AttachmentKind::Image => STANDARD.decode(&file.data).ok()?,
+                _ => file.data.into_bytes(),
+            };
+            Some((file.upload?, bytes.into()))
+        })
+    }
 }
 
 #[derive(Debug)]
@@ -32,6 +60,7 @@ pub struct ToDo {
 #[derive(Debug)]
 pub enum Work {
     Read(PathBuf),
+    ReadFar(FarFile),
     StoreBeside(ProjectId, Arc<str>),
 }
 
@@ -42,6 +71,7 @@ struct Held {
     call: Call,
     behind: Vec<Call>,
     cards: Vec<(ViewId, Step)>,
+    uploads: bool,
 }
 
 #[derive(Debug, Clone)]
@@ -54,6 +84,7 @@ enum Step {
 impl Default for DockedTurns {
     fn default() -> Self {
         let (to_do, work) = unbounded();
+        let (to_upload, uploads) = unbounded();
         DockedTurns {
             held: vec![],
             released: vec![],
@@ -61,6 +92,9 @@ impl Default for DockedTurns {
             cards_left: vec![],
             to_do,
             work: Some(work),
+            to_upload,
+            uploads: Some(uploads),
+            uploaded_again: vec![],
         }
     }
 }
@@ -70,7 +104,7 @@ impl Model {
         calls.into_iter().flat_map(|c| self.hold(c)).collect()
     }
 
-    fn hold(&mut self, call: Call) -> Vec<Call> {
+    fn hold(&mut self, mut call: Call) -> Vec<Call> {
         let released = &mut self.docked_turns.released;
         if let Some(i) = released.iter().position(|c| *c == call) {
             return vec![released.remove(i)];
@@ -94,7 +128,8 @@ impl Model {
             true => self.docked_files_on(from),
             false => vec![],
         };
-        if cards.is_empty() {
+        let files = self.files_to_upload(&mut call);
+        if cards.is_empty() && files.is_none() {
             return vec![call];
         }
         self.docked_turns.last_id += 1;
@@ -105,10 +140,22 @@ impl Model {
             call,
             behind: vec![],
             cards: cards.iter().map(|(v, ..)| (*v, Step::Reads)).collect(),
+            uploads: files.is_some(),
         });
+        if let Some((machine, files)) = files {
+            let all = ToUpload {
+                turn,
+                machine,
+                files,
+            };
+            drop(self.docked_turns.to_upload.unbounded_send(all));
+        }
         let mut calls = vec![];
-        for (view, path, shows) in cards {
-            let what = Work::Read(path);
+        for (view, file, shows) in cards {
+            let what = match file {
+                FileAt::Here(path) => Work::Read(path),
+                FileAt::Far(file) => Work::ReadFar(file),
+            };
             let asked = shows == Shows::NothingYet
                 && (self.docked_turns.to_do)
                     .unbounded_send(ToDo { turn, view, what })
@@ -120,6 +167,52 @@ impl Model {
         self.hold_for_docked_files(calls)
     }
 
+    fn files_to_upload(&self, call: &mut Call) -> Option<(MachineId, Vec<AttachmentInput>)> {
+        let machine = self.far_machine()?.clone();
+        let Call::TurnSend { attachments, .. } = call else {
+            return None;
+        };
+        for file in &mut *attachments {
+            file.upload.get_or_insert_with(new_upload);
+        }
+        (!attachments.is_empty()).then(|| (machine, attachments.clone()))
+    }
+
+    pub fn files_uploaded(&mut self, turn: u64, done: Result<(), String>) -> Vec<Call> {
+        let Some(i) = self.docked_turns.held.iter().position(|h| h.id == turn) else {
+            return vec![];
+        };
+        match done {
+            Ok(()) => {
+                self.docked_turns.held[i].uploads = false;
+                self.goes_when_ready(i)
+            }
+            Err(why) => self.docked_card_not_stored(i, &why),
+        }
+    }
+
+    /// The daemon kept no upload of a message any more: they go once more, then the message.
+    pub(super) fn upload_again(
+        &mut self,
+        req: u64,
+        call: &Call,
+        said: &Result<Value, RpcError>,
+    ) -> Option<Vec<Call>> {
+        let again = &mut self.docked_turns.uploaded_again;
+        let was_again = again.iter().position(|c| c == call);
+        if let Some(i) = was_again {
+            again.remove(i);
+        }
+        let is_gone = matches!(said, Err(e) if e.code == ErrorCode::NoUpload);
+        if !is_gone || was_again.is_some() || turn_from(call).is_none() {
+            return None;
+        }
+        again.push(call.clone());
+        self.undo.goes_again(req);
+        self.turn_answered(call);
+        Some(self.hold(call.clone()))
+    }
+
     fn keeps_its_turn_at(&self, call: &Call) -> Option<NodeId> {
         match call {
             Call::ChatSetMode { node_id, .. } | Call::ChatClear { node_id } => Some(*node_id),
@@ -127,7 +220,7 @@ impl Model {
         }
     }
 
-    fn docked_files_on(&self, from: NodeId) -> Vec<(ViewId, PathBuf, Shows)> {
+    fn docked_files_on(&self, from: NodeId) -> Vec<(ViewId, FileAt, Shows)> {
         let Some(project) = self.any_node(from).map(|n| n.project_id) else {
             return vec![];
         };
@@ -209,9 +302,13 @@ impl Model {
     }
 
     fn docked_card_done(&mut self, i: usize, view: ViewId) -> Vec<Call> {
+        self.docked_turns.held[i].cards.retain(|(v, _)| *v != view);
+        self.goes_when_ready(i)
+    }
+
+    fn goes_when_ready(&mut self, i: usize) -> Vec<Call> {
         let turns = &mut self.docked_turns;
-        turns.held[i].cards.retain(|(v, _)| *v != view);
-        if !turns.held[i].cards.is_empty() {
+        if !turns.held[i].cards.is_empty() || turns.held[i].uploads {
             return vec![];
         }
         let Held { call, behind, .. } = turns.held.remove(i);
@@ -300,6 +397,7 @@ impl Model {
     }
 
     pub(super) fn docked_turns_lost(&mut self) {
+        self.docked_turns.uploaded_again.clear();
         for h in std::mem::take(&mut self.docked_turns.held) {
             for call in std::iter::once(h.call).chain(h.behind) {
                 self.lost_click(&call, false);
