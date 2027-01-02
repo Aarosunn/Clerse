@@ -41,6 +41,7 @@ mod sessions;
 mod settings;
 mod shape;
 mod shells;
+mod terminals;
 mod views;
 mod wipe;
 pub(crate) use accounts::{AccountRow, ModelList, ModelsSaid};
@@ -73,6 +74,7 @@ use schema::{MIGRATIONS, migrate_and, refuse_foreign, refuse_newer};
 pub(crate) use sessions::{Added, Opened, OurLabels, SessionEnd};
 use settings::mark_head_on;
 pub(crate) use shells::ShellEnd;
+pub(crate) use terminals::Card;
 use tokio::sync::Notify;
 pub(crate) use wipe::{CANVAS_LAYOUT, Leaves, MAX_SECTIONS, Moved};
 

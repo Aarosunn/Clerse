@@ -9,11 +9,6 @@ fn place() -> Value {
     json!({"run": RUN, "n": 88120})
 }
 
-async fn is_refused(c: &mut Client, asked: Value) {
-    let says = is_refused_as(c, asked.clone(), ErrorCode::BadRequest).await;
-    assert_eq!(says, "This daemon cannot do that yet.", "{asked}");
-}
-
 async fn is_refused_as(c: &mut Client, mut asked: Value, code: ErrorCode) -> String {
     asked["id"] = json!(3_921_740_012_345_678_u64);
     let answer = c.raw(&format!("{asked}\n")).await;
@@ -31,11 +26,28 @@ async fn is_refused_as(c: &mut Client, mut asked: Value, code: ErrorCode) -> Str
 async fn each_call_for_another_machine_is_refused_with_the_same_words() {
     let env = Env::new("allow").await;
     let mut c = env.client().await;
-    is_refused(
-        &mut c,
-        json!({"method": "terminal.list", "params": {"project_id": 1}}),
-    )
-    .await;
+    let (project, _) = c.setup(&env.proj()).await;
+    let mut stranger = env.stranger().await;
+    let mut words = vec![];
+    for (method, params) in [
+        ("events.resume", json!({})),
+        (
+            "events.resume",
+            json!({"project_id": project, "common": place(),
+                "projects": [{"project_id": project, "after": place()}]}),
+        ),
+        (
+            "picture.read",
+            json!({"view_id": 1, "from": 0, "most": 16384}),
+        ),
+        ("dir.list", json!({})),
+        ("upload.begin", json!({"upload": UPLOAD, "bytes": 2})),
+        ("terminal.list", json!({"project_id": project})),
+    ] {
+        let asked = json!({"method": method, "params": params});
+        words.push(is_refused_as(&mut stranger, asked, ErrorCode::NotAllowed).await);
+    }
+    assert!(words.iter().all(|w| *w == words[0]), "{words:?}");
 }
 
 async fn all_of(c: &mut Client, project: i64, root: i64) -> Vec<Value> {

@@ -419,7 +419,12 @@ async fn each_terminal_call_is_refused_with_the_same_words() {
         let line = tokio::time::timeout(LONG, client.lines.next_line()).await;
         let line = line.expect("in time").unwrap().expect("it is served");
         let said: Value = serde_json::from_str(&line).unwrap();
-        let no = json!({"code": "bad_request", "message": "This daemon cannot do that yet."});
+        let message = match method {
+            "terminal.list" | "terminal.open" => "no project 1",
+            "terminal.start" | "terminal.rename" | "terminal.close" => "no terminal 1",
+            _ => "no terminal has this shell",
+        };
+        let no = json!({"code": "not_found", "message": message});
         assert_eq!(said, json!({"id": 1, "error": no}), "{method}");
     }
 }
@@ -1221,4 +1226,53 @@ async fn an_id_is_not_spent_when_its_upload_was_not_there() {
         }
         assert!(matches!(take_up(&app, &ask), Claim::Said(_)), "{method}");
     }
+}
+
+#[tokio::test]
+async fn a_repeat_that_waited_still_finds_the_uploads_of_its_own_connection() {
+    let dir = tempfile::tempdir().unwrap();
+    let store = crate::data::store::Store::open(&dir.path().join("clerse.db")).unwrap();
+    let uploads = crate::features::uploads::Uploads::emptied(dir.path().join("uploads"));
+    let app = Arc::new(App {
+        uploads,
+        ..App::idle_for_test(store)
+    });
+    let (project, ..) = chat_in(&app);
+    let upload = "0123456789abcdef0123456789abcdef";
+    let params = json!({"project_id": project, "path": "a.md", "mark": "m", "upload": upload});
+    let once = json!({"since": app.stands_at()});
+    let line = json!({"id": 1, "method": "file.save", "params": params, "once": once}).to_string();
+    let ask = || Ask::new(serde_json::from_str(&line).unwrap(), &line);
+    let Claim::Mine(first) = take_up(&app, &ask()) else {
+        panic!("it is new");
+    };
+    let mut sub = Sub {
+        owner: app.uploads.owner(None),
+        ..Sub::default()
+    };
+    let (late, mut answers) = mpsc::unbounded_channel();
+    let claim = take_up(&app, &ask());
+    assert!(matches!(claim, Claim::AtWork(_)));
+    assert_eq!(carry_out(&app, ask(), claim, &mut sub, &late), None);
+
+    let upload = || serde_json::from_value(json!(upload)).unwrap();
+    let owner = || sub.owner.clone();
+    assert_eq!(app.uploads.begin(owner(), upload(), 2).unwrap(), 0);
+    assert_eq!(app.uploads.add(owner(), upload(), 0, "aGk=").unwrap(), 2);
+    let no = RpcError::new(ErrorCode::NoUpload, "no");
+    first.over(Response {
+        id: 1,
+        again: false,
+        outcome: Outcome::Error(no),
+    });
+    drop(first);
+    let mut answer = None;
+    while answer.is_none() {
+        let piece = tokio::time::timeout(LONG, answers.recv()).await;
+        answer = piece.expect("in time").unwrap()();
+    }
+    let Outcome::Error(e) = answer.unwrap().outcome else {
+        panic!("there is no such project folder");
+    };
+    assert_eq!(e.code, ErrorCode::NotFound, "{}", e.message);
 }
