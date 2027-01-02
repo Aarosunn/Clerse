@@ -28,11 +28,11 @@ impl TypedInFile {
 }
 
 #[derive(Debug, Clone)]
-pub(crate) struct Typed {
+pub struct Typed {
     project: ProjectId,
-    pub(crate) file: TypedInFile,
+    pub file: TypedInFile,
     is_being_saved: bool,
-    pub(crate) not_saved: Option<String>,
+    pub not_saved: Option<String>,
     said_in_status: Option<String>,
 }
 
@@ -49,17 +49,11 @@ impl Typed {
 }
 
 impl Model {
-    pub(crate) fn typed_in_file(&self, card: ViewId) -> Option<&Typed> {
+    pub fn typed_in_file(&self, card: ViewId) -> Option<&Typed> {
         self.typed_in_files.get(&card)
     }
 
-    pub(crate) fn type_in_file(
-        &mut self,
-        card: ViewId,
-        path: &Path,
-        base: &str,
-        text: &str,
-    ) -> Vec<Call> {
+    pub fn type_in_file(&mut self, card: ViewId, path: &Path, base: &str, text: &str) -> Vec<Call> {
         match self.typed_in_files.get_mut(&card) {
             Some(typed) if typed.file.path == path => {
                 typed.file.text = text.into();
@@ -87,7 +81,7 @@ impl Model {
         std::mem::take(&mut self.view_calls)
     }
 
-    pub(crate) fn files_and_notes(
+    pub fn files_and_notes(
         &self,
         edits: Vec<(ViewId, String)>,
     ) -> (Vec<ViewId>, Vec<(ViewId, String)>) {
@@ -96,7 +90,7 @@ impl Model {
         (files.into_iter().map(|(card, _)| card).collect(), notes)
     }
 
-    pub(crate) fn begin_save_unless_one_runs(&mut self, card: ViewId) -> Option<TypedInFile> {
+    pub fn begin_save_unless_one_runs(&mut self, card: ViewId) -> Option<TypedInFile> {
         let file = self.typed_in_files.get(&card)?.file.clone();
         let mut all = self.typed_in_files.values();
         if all.any(|t| t.is_being_saved && t.file.path == file.path) {
@@ -111,7 +105,7 @@ impl Model {
         typed.filter(|t| t.file.path == path)
     }
 
-    pub(crate) fn file_has(&mut self, card: ViewId, path: &Path, sent: String) {
+    pub fn file_has(&mut self, card: ViewId, path: &Path, sent: String) {
         let Some(typed) = self.typed_in(card, path) else {
             return;
         };
@@ -123,7 +117,7 @@ impl Model {
         typed.file.base = sent;
     }
 
-    pub(crate) fn file_not_saved(&mut self, card: ViewId, path: &Path, why: String) {
+    pub fn file_not_saved(&mut self, card: ViewId, path: &Path, why: String) {
         let Some(typed) = self.typed_in(card, path) else {
             return;
         };
@@ -145,7 +139,7 @@ impl Model {
         }
     }
 
-    pub(crate) fn say_what_no_card_shows(&mut self, card: ViewId, is_card_shown: bool) {
+    pub fn say_what_no_card_shows(&mut self, card: ViewId, is_card_shown: bool) {
         let Some(typed) = self.typed_in_files.get_mut(&card) else {
             return;
         };
@@ -161,12 +155,7 @@ impl Model {
         }
     }
 
-    pub(crate) fn same_lines_in_file(
-        &mut self,
-        card: ViewId,
-        path: &Path,
-        sent: &str,
-    ) -> Vec<Call> {
+    pub fn same_lines_in_file(&mut self, card: ViewId, path: &Path, sent: &str) -> Vec<Call> {
         let has_cards_of = self.project.filter(|_| self.views_read());
         let Some(typed) = self.typed_in(card, path) else {
             return vec![];
@@ -216,11 +205,11 @@ impl Model {
         });
     }
 
-    pub(crate) fn files_unsaved(&self) -> impl Iterator<Item = (ProjectId, What)> {
+    pub fn files_unsaved(&self) -> impl Iterator<Item = (ProjectId, What)> {
         (self.typed_in_files.values()).map(|t| (t.project, What::File(t.file.clone())))
     }
 
-    pub(crate) fn type_in_file_again(&mut self, file: TypedInFile) -> Vec<Call> {
+    pub fn type_in_file_again(&mut self, file: TypedInFile) -> Vec<Call> {
         let Some(project) = self.project else {
             return vec![];
         };

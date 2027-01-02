@@ -1328,7 +1328,7 @@ fn a_jump_to_another_workspace_shows_the_docked_branch_it_is_for(cx: &mut TestAp
         node: Some(26),
     };
     change(cx, &|m| {
-        m.projects.push(crate::state::tests::project(2, "b"));
+        m.projects.push(crate::test_support::project(2, "b"));
     });
     change(cx, &|m| drop(m.perform(there.clone())));
     change(cx, &|m| {

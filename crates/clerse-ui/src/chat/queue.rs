@@ -199,7 +199,7 @@ impl Queue {
         self.held.remove(&win)
     }
 
-    pub(crate) fn forget(&mut self, gone: impl Fn(WinId, &Held) -> bool) {
+    pub fn forget(&mut self, gone: impl Fn(WinId, &Held) -> bool) {
         self.held.retain(|win, held| !gone(*win, held));
     }
 

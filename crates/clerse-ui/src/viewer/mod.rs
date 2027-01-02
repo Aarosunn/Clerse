@@ -7,10 +7,10 @@ use clerse_protocol::{
 };
 
 mod bodies;
-pub(crate) mod copy_folder;
+pub mod copy_folder;
 pub mod docked;
 pub mod highlight;
-pub(crate) mod lines;
+pub mod lines;
 mod note;
 pub mod on_disk;
 pub mod panel;
@@ -605,7 +605,7 @@ pub fn state_call(view_id: ViewId, state: ViewState) -> Call {
     }
 }
 
-pub(crate) fn item_call(view_id: ViewId, item: ViewItem) -> Call {
+pub fn item_call(view_id: ViewId, item: ViewItem) -> Call {
     Call::ViewUpdate {
         view_id,
         state: None,

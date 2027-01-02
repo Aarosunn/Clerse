@@ -91,7 +91,7 @@ impl Model {
         }
     }
 
-    pub(crate) fn lacks_a_repo(&self, chat: Option<NodeId>) -> bool {
+    pub fn lacks_a_repo(&self, chat: Option<NodeId>) -> bool {
         let repos = self.repos_shown(chat);
         repos.is_some_and(|repos| repos.iter().any(|r| !r.there))
     }

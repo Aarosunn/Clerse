@@ -161,7 +161,7 @@ fn leaves(s: &SectionLayout) -> Vec<SectionTile> {
         .collect()
 }
 
-pub(super) fn has(s: &SectionLayout, t: SectionTile) -> bool {
+pub fn has(s: &SectionLayout, t: SectionTile) -> bool {
     s.col.leaves().contains(&&t) || s.tree.as_ref().is_some_and(|n| n.leaves().contains(&&t))
 }
 
@@ -827,8 +827,8 @@ pub fn moves(
 
 #[derive(Clone, Copy, Debug, PartialEq)]
 pub struct Shift {
-    pub(crate) home: f64,
-    pub(crate) by: f32,
+    pub home: f64,
+    pub by: f32,
 }
 
 impl Shift {
@@ -838,10 +838,10 @@ impl Shift {
 }
 
 #[derive(Clone, Debug, Default, PartialEq)]
-pub struct Slid(pub(crate) HashMap<NodeId, Shift>);
+pub struct Slid(pub HashMap<NodeId, Shift>);
 
 impl Slid {
-    pub(crate) fn own(&self, s: &SectionLayout) -> Option<Shift> {
+    pub fn own(&self, s: &SectionLayout) -> Option<Shift> {
         self.0.get(&s.root).filter(|to| to.home == s.x).copied()
     }
 

@@ -23,8 +23,8 @@ use crate::chat::text_pos::{ceil_boundary, next_boundary, prev_boundary};
 use crate::derive::{Lack, lacks, plain_line, short};
 use crate::hub::live::{self as menu_live, Action, Editing, Layer, MenuState};
 use crate::undo::{Entry, Listed, Placements, Surface, Token, Undo};
-pub(crate) use nav::ComesBy;
-pub(crate) use picked_mode::Wrote;
+pub use nav::ComesBy;
+pub use picked_mode::Wrote;
 
 pub type IdMap<K, V> = HashMap<K, V, rustc_hash::FxBuildHasher>;
 pub type IdSet<K> = HashSet<K, rustc_hash::FxBuildHasher>;
@@ -46,7 +46,7 @@ pub enum View {
 }
 
 #[derive(Debug, Clone, PartialEq, Eq)]
-pub(crate) enum Fetched {
+pub enum Fetched {
     Data(String),
     Gone,
     Refused,
@@ -338,7 +338,7 @@ pub struct Model {
     pub selected: Option<NodeId>,
     pub followed: Option<NodeId>,
     pub named: Option<ComesBy>,
-    pub(crate) wrote: Vec<Wrote>,
+    pub wrote: Vec<Wrote>,
     pub opened_by_user: bool,
     pub left: Option<NodeId>,
     pub mode: Mode,
@@ -372,7 +372,7 @@ pub struct Model {
     commands_asked: BTreeSet<(NodeId, AccountId)>,
     commands_rev: u64,
     heard: heard::Heard,
-    pub(crate) listed: Vec<Call>,
+    pub listed: Vec<Call>,
     lists_again: Vec<Call>,
     lists_failed: Vec<Call>,
     agents: crate::chat::agents::Book,
@@ -383,21 +383,21 @@ pub struct Model {
     outputs: outputs::Outputs,
     pub asides: Vec<Aside>,
     pub views: Vec<clerse_protocol::View>,
-    pub(crate) docked_files: crate::viewer::docked::DockedFiles,
-    pub(crate) docked_turns: docked_turns::DockedTurns,
+    pub docked_files: crate::viewer::docked::DockedFiles,
+    pub docked_turns: docked_turns::DockedTurns,
     unsaved: std::collections::BTreeMap<clerse_protocol::ViewId, notes::Unsaved>,
     cards_again: std::collections::BTreeMap<clerse_protocol::ViewId, u64>,
     other_texts: Vec<notes::Promised>,
     other_notes: Vec<unsent::Made>,
     typed_in_files: std::collections::BTreeMap<ViewId, files::Typed>,
-    pub(crate) view_calls: Vec<Call>,
+    pub view_calls: Vec<Call>,
     not_linked: HashMap<ProjectId, Vec<(String, String)>>,
     again: Vec<lost::Again>,
     lost_clicks: Vec<lost::LostClick>,
     /// Those that were not done, and whether that is sure.
     lost_said: Vec<(&'static str, bool)>,
     /// Refused names, for their fields; whether it was the one in the tab.
-    pub(crate) names_back: Vec<(NodeId, bool, String)>,
+    pub names_back: Vec<(NodeId, bool, String)>,
     /// Descriptions the daemon has not confirmed; whether each has to go again.
     abouts: std::collections::BTreeMap<NodeId, (String, bool)>,
     pub views_rev: u64,
@@ -415,13 +415,13 @@ pub struct Model {
     pub undo: Undo,
     pub local_steps: Vec<crate::undo::Local>,
     pub refused_asks: Vec<(NodeId, Option<unsent::Card>, String)>,
-    pub(crate) figure_asks: HashMap<AsideId, crate::figures::change::Ask>,
-    pub(crate) figure_answers: HashMap<AsideId, crate::figures::change::Change>,
+    pub figure_asks: HashMap<AsideId, crate::figures::change::Ask>,
+    pub figure_answers: HashMap<AsideId, crate::figures::change::Change>,
     pub(crate) figures_caught_up: HashSet<ProjectId>,
     lost_reasons: HashMap<String, Words>,
     sent_words: HashMap<String, Words>,
     lost_answers: HashMap<String, lost_answers::LostAnswer>,
-    pub(crate) set_aside: Vec<unsent::Unsent>,
+    pub set_aside: Vec<unsent::Unsent>,
     pub(crate) card_replaced: bool,
     pub clear_busy: Option<(NodeId, Said)>,
     cleared: Vec<NodeId>,
@@ -430,10 +430,10 @@ pub struct Model {
     files_answer: Option<(String, clerse_protocol::ProjectFiles)>,
     files_asked: Option<Call>,
     pub desc_armed: Option<NodeId>,
-    pub(crate) elsewhere: elsewhere::Elsewhere,
+    pub elsewhere: elsewhere::Elsewhere,
     pub(crate) describing: BTreeSet<NodeId>,
     pub attachments: Vec<AttachmentInput>,
-    pub(crate) fetched: Vec<(AttachmentId, Fetched)>,
+    pub fetched: Vec<(AttachmentId, Fetched)>,
     pub help: bool,
     pub connected: bool,
     pub loaded: bool,
@@ -450,8 +450,8 @@ pub struct Model {
     pub(crate) asks_out: Vec<TurnOut>,
     lost_sends: Vec<(TurnOut, Call)>,
     fixes: fixes::Fixes,
-    pub(crate) keys_to_box: bool,
-    pub(crate) coming: coming::AllComing,
+    pub keys_to_box: bool,
+    pub coming: coming::AllComing,
     pub(crate) canvas: canvas::Canvas,
     wipes: wipe::Wipes,
     erasing: erase::Erasing,
@@ -459,7 +459,7 @@ pub struct Model {
     copies: copies::Copies,
     copy_cards: copy_cards::CopyCards,
     shown_edits_out: Vec<(NodeId, String)>,
-    pub(crate) shown_edits_back: Vec<(NodeId, String)>,
+    pub shown_edits_back: Vec<(NodeId, String)>,
     cwd: String,
     pub home: Option<String>,
     pub daemon_paths: (String, String),
@@ -477,7 +477,7 @@ pub struct Model {
     pub timeout_secs: Option<u64>,
     select_after_load: Option<NodeId>,
     pub opened_at_chat: bool,
-    pub(crate) opened_on: start::OpenedOn,
+    pub opened_on: start::OpenedOn,
     menu_list_pending: bool,
     refused: Vec<Call>,
     pub(super) subscribed: Option<ProjectId>,
@@ -495,7 +495,7 @@ pub struct Model {
     folder_asks: BTreeMap<folder::AskedFolder, folder::FolderAsk>,
     folder_waits: Vec<clerse_protocol::Agent>,
     pub returned: Vec<(NodeId, Message)>,
-    pub(crate) went_on: Vec<(NodeId, Message)>,
+    pub went_on: Vec<(NodeId, Message)>,
     pub questions_wait: Option<bool>,
     pub figures: Option<bool>,
     pub agent_talk: Option<crate::chat::agents::AgentTalk>,
@@ -742,7 +742,7 @@ impl Model {
         self.notice(UNREAD.into());
     }
 
-    pub(crate) fn scope_status(&mut self, node: Option<NodeId>) {
+    pub fn scope_status(&mut self, node: Option<NodeId>) {
         self.status_node = node.map(|n| (n, self.status.clone()));
     }
 
@@ -1036,7 +1036,7 @@ impl TurnOut {
 }
 
 pub use answer::{Left, leaves_question};
-pub(crate) use chats::root_of;
+pub use chats::root_of;
 pub use no_daemon::{NoDaemon, Press};
 
 pub use clerse_protocol::is_task_tool;
@@ -1074,24 +1074,25 @@ mod about;
 mod agents;
 pub(crate) use agents::stops_alone_at;
 mod answer;
-pub(crate) mod away;
+pub mod away;
 pub use about::DESCRIPTION_MAX;
 pub(crate) mod canvas;
 mod chat_read;
 mod chats;
-pub(crate) use chats::ADD_VIEWS_WINDOW;
-pub(crate) mod coming;
+pub use chats::ADD_VIEWS_WINDOW;
+pub mod coming;
 mod copies;
-pub(crate) mod copy_cards;
+pub mod copy_cards;
 pub(crate) use copies::Worker;
 mod daemon;
-pub(crate) mod docked_turns;
-pub(crate) mod elsewhere;
-pub(crate) mod erase;
-pub(crate) mod files;
+pub mod docked_turns;
+pub mod elsewhere;
+pub mod erase;
+pub mod files;
 mod fixes;
 mod folder;
-pub(crate) use folder::{AskedFolder, FolderWait};
+pub use folder::AskedFolder;
+pub use folder::FolderWait;
 mod heard;
 mod inbox;
 mod keys;
@@ -1108,17 +1109,17 @@ mod remote;
 mod repos;
 pub(crate) use repos::folder_of;
 mod resume;
-pub(crate) mod schedules;
+pub mod schedules;
 mod send;
 pub(crate) use send::{Answered, inherited_options};
 pub mod shells;
 pub mod side_windows;
 mod start;
-pub(crate) use start::OpenedOn;
+pub use start::OpenedOn;
 mod stopping;
 pub use stopping::Stoppable;
 pub mod unsent;
-pub(crate) mod wipe;
+pub mod wipe;
 mod wiped_text;
 
 #[cfg(test)]

@@ -78,7 +78,7 @@ impl NoteSaves {
         self.edited.insert(key, (text, now));
     }
 
-    pub(crate) fn try_later(&mut self, key: ViewId, text: String, due_at: u64) {
+    pub fn try_later(&mut self, key: ViewId, text: String, due_at: u64) {
         let edited_at = due_at.saturating_sub(SAVE_AFTER_MS);
         self.edited.entry(key).or_insert((text, edited_at));
     }

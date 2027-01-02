@@ -63,7 +63,7 @@ pub fn select_window(scene: &mut Scene, id: WinId, saved: &mut HashMap<WinId, Co
     }
 }
 
-pub(crate) fn union(a: Rect, b: Rect) -> Rect {
+pub fn union(a: Rect, b: Rect) -> Rect {
     let (x, y) = (a.x.min(b.x), a.y.min(b.y));
     Rect {
         x,

@@ -113,7 +113,7 @@ impl Model {
         }
     }
 
-    pub(crate) fn answers_unsaved(&self) -> impl Iterator<Item = (NodeId, What)> {
+    pub fn answers_unsaved(&self) -> impl Iterator<Item = (NodeId, What)> {
         (self.lost_answers.iter()).map(|(id, lost)| (lost.asked.node_id, self.unsaved(id, lost)))
     }
 
@@ -172,7 +172,7 @@ impl Model {
         }
     }
 
-    pub(crate) fn answer_before(
+    pub fn answer_before(
         &mut self,
         id: String,
         lost: LostAnswer,

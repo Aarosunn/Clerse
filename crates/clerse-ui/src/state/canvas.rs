@@ -44,7 +44,7 @@ impl Canvas {
 }
 
 impl Model {
-    pub(crate) fn canvas_requests(&mut self) -> Vec<Call> {
+    pub fn canvas_requests(&mut self) -> Vec<Call> {
         self.look_over_opened_canvas();
         let Some(project_id) = self.project.filter(|_| self.listens()) else {
             return vec![];
@@ -110,7 +110,7 @@ impl Model {
         self.canvas.sent_in.remove(&by);
     }
 
-    pub(crate) fn take_sent_to_middle(&mut self) -> bool {
+    pub fn take_sent_to_middle(&mut self) -> bool {
         std::mem::take(&mut self.canvas.sent_to_middle)
     }
 
@@ -166,7 +166,7 @@ impl Model {
         self.closed_is_said();
     }
 
-    pub(crate) fn says_who_left(&self) -> bool {
+    pub fn says_who_left(&self) -> bool {
         !self.status.is_empty() && self.status == self.canvas.left
     }
 
@@ -174,7 +174,7 @@ impl Model {
         self.canvas.left.clear();
     }
 
-    pub(crate) fn status_lines(&self) -> String {
+    pub fn status_lines(&self) -> String {
         match &self.canvas.left {
             left if self.says_wiped() && !left.is_empty() => format!("{}\n{left}", self.status),
             _ => self.status.clone(),
@@ -198,7 +198,7 @@ impl Model {
         Some(&canvas.filter(|c| Some(c.project_id) == self.project)?.chats)
     }
 
-    pub(crate) fn numbered_chats(&self) -> Vec<(u8, NodeId)> {
+    pub fn numbered_chats(&self) -> Vec<(u8, NodeId)> {
         let stands = |id| self.index_of(id).is_some() && !self.is_off_canvas(id);
         let mut chats: Vec<(u8, NodeId)> = (self.placed_chats().unwrap_or_default().iter())
             .filter_map(|c| Some((c.number?, c.chat_id)))
@@ -208,11 +208,11 @@ impl Model {
         chats
     }
 
-    pub(crate) fn has_places(&self) -> bool {
+    pub fn has_places(&self) -> bool {
         (self.placed_chats()).is_some_and(|c| c.is_empty() || c.iter().any(|c| c.place.is_some()))
     }
 
-    pub(crate) fn place_of(&self, section: NodeId) -> Option<u8> {
+    pub fn place_of(&self, section: NodeId) -> Option<u8> {
         let chat = self.chat_of(section)?;
         self.placed_chats()?
             .iter()
@@ -220,7 +220,7 @@ impl Model {
             .place
     }
 
-    pub(crate) fn toggle_pin(&mut self, chat: NodeId) -> Vec<Call> {
+    pub fn toggle_pin(&mut self, chat: NodeId) -> Vec<Call> {
         let Some(was) = self.pinned(chat) else {
             return vec![];
         };
@@ -232,7 +232,7 @@ impl Model {
         self.act(label, vec![pin(was)], vec![pin(!was)])
     }
 
-    pub(crate) fn says_no_room(&self) -> bool {
+    pub fn says_no_room(&self) -> bool {
         !self.status.is_empty() && self.status == self.canvas.no_room
     }
 

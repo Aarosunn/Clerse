@@ -36,12 +36,12 @@ pub(crate) fn out(model: &Model) -> Out {
 }
 
 impl Model {
-    pub(crate) fn figure_text<'a>(&'a self, node: NodeId, block: &str, now: &'a str) -> &'a str {
+    pub fn figure_text<'a>(&'a self, node: NodeId, block: &str, now: &'a str) -> &'a str {
         let card = card_of(self, node, block);
         card.and_then(|v| v.item.text.as_deref()).unwrap_or(now)
     }
 
-    pub(crate) fn figure_out(&mut self, node: NodeId, block: &str, source: &str) -> Vec<Call> {
+    pub fn figure_out(&mut self, node: NodeId, block: &str, source: &str) -> Vec<Call> {
         if !self.connected {
             self.status = "not connected".into();
             return vec![];
@@ -96,7 +96,7 @@ impl Model {
         }
     }
 
-    pub(crate) fn figure_there(&self, node: NodeId, block: &str) -> Option<(i64, Call)> {
+    pub fn figure_there(&self, node: NodeId, block: &str) -> Option<(i64, Call)> {
         let v = card_of(self, node, block).filter(|v| v.state == ViewState::Open)?;
         let undo = [
             Call::ViewDelete { view_id: v.id },

@@ -16,11 +16,11 @@ const BOTH_CHANGED: &str = "nothing is merged: both sides changed ";
 pub(super) struct CopyCards(HashMap<String, CopyCard>);
 
 #[derive(Default)]
-pub(crate) struct CopyCard {
+pub struct CopyCard {
     pub(crate) shown: Option<Shown>,
     pub(crate) uncommitted: bool,
-    pub(crate) note: Option<Note>,
-    pub(crate) into: Option<String>,
+    pub note: Option<Note>,
+    pub into: Option<String>,
     merged: Option<Merged>,
     read: Reading,
     press: Press,
@@ -78,7 +78,7 @@ enum Reading {
 }
 
 #[derive(Debug, Clone, PartialEq)]
-pub(crate) enum Note {
+pub enum Note {
     Newer,
     Changed,
     UnknownIfCommitted,
@@ -375,17 +375,17 @@ impl Model {
         (self.views.iter()).filter_map(|v| Some((copy_shown_in(&v.item)?, v)))
     }
 
-    pub(crate) fn copy_card(&self, path: &str) -> Option<&CopyCard> {
+    pub fn copy_card(&self, path: &str) -> Option<&CopyCard> {
         self.copy_cards.0.get(path)
     }
 
-    pub(crate) fn open_copy_cards(&self) -> Vec<String> {
+    pub fn open_copy_cards(&self) -> Vec<String> {
         let open = |(_, v): &(&str, &View)| v.state == ViewState::Open;
         let cards = self.cards_of_copies().filter(open);
         cards.map(|(path, _)| path.to_owned()).collect()
     }
 
-    pub(crate) fn new_copy_card(&mut self, chat: NodeId, path: &str) -> Vec<Call> {
+    pub fn new_copy_card(&mut self, chat: NodeId, path: &str) -> Vec<Call> {
         let copy = self.copies().find(|copy| copy.path == path);
         let branch = copy.map(crate::derive::branch_of);
         let (Some(project_id), Some(branch), true) = (self.project, branch, self.connected) else {
@@ -399,7 +399,7 @@ impl Model {
         vec![create_call(project_id, chat, None, item)]
     }
 
-    pub(crate) fn copies_to_read(&mut self) -> Vec<Call> {
+    pub fn copies_to_read(&mut self) -> Vec<Call> {
         let Some(project_id) = self.project.filter(|_| self.connected) else {
             return vec![];
         };
@@ -461,7 +461,7 @@ impl Model {
         }
     }
 
-    pub(crate) fn copies_going_in(&mut self) -> Vec<String> {
+    pub fn copies_going_in(&mut self) -> Vec<String> {
         let mut going = vec![];
         for (path, card) in &mut self.copy_cards.0 {
             if let Press::Looked(view) = card.press {
@@ -472,7 +472,7 @@ impl Model {
         going
     }
 
-    pub(crate) fn merge_copy(&mut self, path: &str, into: Option<Option<String>>) -> Vec<Call> {
+    pub fn merge_copy(&mut self, path: &str, into: Option<Option<String>>) -> Vec<Call> {
         if let Some(into) = into {
             self.copy_goes_into(path, into);
         }
@@ -564,7 +564,7 @@ impl Model {
         true
     }
 
-    pub(crate) fn add_copy(&mut self, view: ViewId) -> Vec<Call> {
+    pub fn add_copy(&mut self, view: ViewId) -> Vec<Call> {
         let of_view = self.cards_of_copies().find(|(_, v)| v.id == view);
         let Some(path) = of_view.map(|(path, _)| path.to_owned()) else {
             return vec![];
@@ -582,7 +582,7 @@ impl Model {
         vec![Call::CopyDiff { project_id, path }]
     }
 
-    pub(crate) fn copy_goes_into(&mut self, path: &str, branch: Option<String>) -> bool {
+    pub fn copy_goes_into(&mut self, path: &str, branch: Option<String>) -> bool {
         let Some(card) = self.copy_cards.0.get_mut(path) else {
             return false;
         };

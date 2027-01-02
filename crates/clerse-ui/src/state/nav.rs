@@ -3,7 +3,7 @@ use crate::derive::written;
 use lost::Of;
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
-pub(crate) struct Line {
+pub struct Line {
     pub head: NodeId,
     pub tip: NodeId,
 }
@@ -15,7 +15,7 @@ pub enum ComesBy {
 }
 
 impl ComesBy {
-    pub(crate) fn node(self) -> NodeId {
+    pub fn node(self) -> NodeId {
         match self {
             ComesBy::Asked(id) | ComesBy::Card(id) => id,
         }
@@ -58,7 +58,7 @@ impl Model {
             .filter(|&id| self.index_of(id).is_some() && !self.is_off_canvas(id))
     }
 
-    pub(crate) fn open_node(&mut self, id: NodeId) -> Vec<Call> {
+    pub fn open_node(&mut self, id: NodeId) -> Vec<Call> {
         let from = self.live_selected();
         self.select_named(id);
         self.opened_by_user = true;
@@ -98,7 +98,7 @@ impl Model {
         };
     }
 
-    pub(crate) fn go_into(&mut self, id: NodeId) {
+    pub fn go_into(&mut self, id: NodeId) {
         self.select(Some(id));
         self.focus_composer_over_card();
     }
@@ -125,11 +125,11 @@ impl Model {
         }
     }
 
-    pub(crate) fn line_of(&self, id: NodeId) -> Option<Line> {
+    pub fn line_of(&self, id: NodeId) -> Option<Line> {
         self.line(id, true)
     }
 
-    pub(crate) fn own_line(&self, id: NodeId) -> Option<Line> {
+    pub fn own_line(&self, id: NodeId) -> Option<Line> {
         self.line(id, false)
     }
 

@@ -143,7 +143,7 @@ fn listed(names: &[&str]) -> String {
     }
 }
 
-pub(crate) fn gone_words(repos: &[clerse_protocol::Repo]) -> Option<String> {
+pub fn gone_words(repos: &[clerse_protocol::Repo]) -> Option<String> {
     let paths: Vec<&str> = repos.iter().map(|r| r.path.as_str()).collect();
     let names = folder_names(&paths);
     let gone = repos.iter().zip(&names).filter(|(r, _)| !r.there);

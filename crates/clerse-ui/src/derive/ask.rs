@@ -262,7 +262,7 @@ fn kept(req: &PermissionRequest) -> (Arc<[AskFile]>, Arc<[String]>) {
     })
 }
 
-pub(crate) fn rows_shown(files: &[AskFile], open: bool) -> impl Iterator<Item = usize> {
+pub fn rows_shown(files: &[AskFile], open: bool) -> impl Iterator<Item = usize> {
     let mut room = if open { usize::MAX } else { PREVIEW_ROWS };
     files.iter().map(move |f| {
         let shown = f.rows.len().min(room);

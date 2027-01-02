@@ -44,12 +44,12 @@ impl Model {
         self.copies.0.is_some()
     }
 
-    pub(crate) fn copies(&self) -> impl Iterator<Item = &FolderCopy> + Clone {
+    pub fn copies(&self) -> impl Iterator<Item = &FolderCopy> + Clone {
         let all = self.copies.0.iter().flat_map(|all| &all.copies);
         all.filter(|copy| !copy.gone)
     }
 
-    pub(crate) fn copies_request(&self) -> Option<Call> {
+    pub fn copies_request(&self) -> Option<Call> {
         let project_id = self.project.filter(|_| self.connected)?;
         Some(Call::CopyList { project_id })
     }
@@ -70,7 +70,7 @@ impl Model {
         }
     }
 
-    pub(crate) fn go_to_worker(&mut self, node: NodeId) -> Vec<Call> {
+    pub fn go_to_worker(&mut self, node: NodeId) -> Vec<Call> {
         let mut workers = self.copies().flat_map(|copy| &copy.chats);
         let of = workers.find(|chat| chat.node_id == node);
         let Some(project) = of.map(|chat| chat.project_id) else {

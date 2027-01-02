@@ -18,12 +18,12 @@ pub(crate) struct Inboxes {
 }
 
 #[derive(Debug, Default, Clone, PartialEq)]
-pub(crate) struct Inbox {
+pub struct Inbox {
     pub project: ProjectId,
     pub receives: Option<bool>,
     pub halted: Option<String>,
     pub waiting: Vec<Waiting>,
-    pub scheduled: Vec<Scheduled>,
+    pub(crate) scheduled: Vec<Scheduled>,
 }
 
 #[derive(Debug, Clone, PartialEq)]
@@ -35,7 +35,7 @@ pub(crate) struct Scheduled {
 }
 
 #[derive(Debug, Clone, PartialEq)]
-pub(crate) struct Waiting {
+pub struct Waiting {
     pub id: MessageId,
     pub chat: Option<NodeId>,
     pub says: String,
@@ -101,7 +101,7 @@ fn why(pause: Pause, inbox: &ChatInbox) -> String {
 }
 
 impl Model {
-    pub(crate) fn inbox(&self, head: NodeId) -> Option<&Inbox> {
+    pub fn inbox(&self, head: NodeId) -> Option<&Inbox> {
         self.inboxes.of.get(&head)
     }
 
@@ -124,13 +124,13 @@ impl Model {
         }
     }
 
-    pub(crate) fn inbox_request(&mut self, head: NodeId) -> Option<Call> {
+    pub fn inbox_request(&mut self, head: NodeId) -> Option<Call> {
         let known = self.inbox(head).is_some_and(|i| i.receives.is_some());
         let asks = !known && self.listens() && self.inboxes.asked.insert(head);
         asks.then_some(Call::MessageInbox { node_id: head })
     }
 
-    pub(crate) fn switch_receiving(&self, head: NodeId) -> Option<Call> {
+    pub fn switch_receiving(&self, head: NodeId) -> Option<Call> {
         let receives = self.inbox(head)?.receives?;
         Some(Call::MessageReceive {
             node_id: head,
@@ -209,7 +209,7 @@ impl Model {
         })
     }
 
-    pub(crate) fn sender(&self, chat: Option<NodeId>) -> Sender {
+    pub fn sender(&self, chat: Option<NodeId>) -> Sender {
         let Some(id) = chat else {
             return Sender::Gone;
         };
@@ -236,7 +236,7 @@ impl Model {
         }
     }
 
-    pub(crate) fn senders_request(&mut self) -> Vec<Call> {
+    pub fn senders_request(&mut self) -> Vec<Call> {
         if !self.listens() || self.nodes_of != self.project {
             return vec![];
         }

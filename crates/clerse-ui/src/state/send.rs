@@ -2,7 +2,7 @@ use super::daemon::turn_from;
 use super::*;
 use crate::chat::queue::{Held, Next, Until};
 
-pub(crate) struct Answered {
+pub struct Answered {
     pub account: AccountId,
     pub model: String,
     pub asked: TurnOptions,
@@ -16,7 +16,7 @@ impl Model {
         inherited_options(from, |id| self.index_of(id).map(|i| &self.nodes[i]))
     }
 
-    pub(crate) fn answered_last(&self, head: NodeId, tip: NodeId) -> Option<Answered> {
+    pub fn answered_last(&self, head: NodeId, tip: NodeId) -> Option<Answered> {
         let node = |id| self.index_of(id).map(|i| &self.nodes[i]);
         let (head, tip) = (node(head)?, node(tip)?);
         let cleared_to = head.content.window_session_epoch.unwrap_or(0);
@@ -42,7 +42,7 @@ impl Model {
         }
     }
 
-    pub(crate) fn say_already_attached(&mut self, name: &str) {
+    pub fn say_already_attached(&mut self, name: &str) {
         self.status = format!("{name} is already attached");
     }
 
@@ -163,7 +163,7 @@ impl Model {
         (node.role == Role::Assistant || node.status == NodeStatus::Draft).then_some(tip)
     }
 
-    pub(crate) fn waits_for(&self, at: NodeId) -> Option<(NodeId, Until)> {
+    pub fn waits_for(&self, at: NodeId) -> Option<(NodeId, Until)> {
         let tip = self.own_line(at)?.tip;
         let runs = (self.message(tip)).is_some_and(|n| n.status == NodeStatus::Streaming);
         if runs {
@@ -173,7 +173,7 @@ impl Model {
         (sent || self.turn_reads_cards(at)).then_some((tip, Until::SendIsAnswered))
     }
 
-    pub(crate) fn next_of(&self, held: &Held) -> Next {
+    pub fn next_of(&self, held: &Held) -> Next {
         if self.is_looked_up(held.node) {
             return Next::Wait;
         }
@@ -221,7 +221,7 @@ impl Model {
         n.and_then(|n| n.content.resend_of).unwrap_or(id)
     }
 
-    pub(crate) fn lasting(&self, id: NodeId) -> NodeId {
+    pub fn lasting(&self, id: NodeId) -> NodeId {
         let n = self.index_of(id).map(|i| &self.nodes[i]);
         let asked = n.filter(|n| n.role != Role::User).and_then(|n| n.parent_id);
         self.first_attempt(asked.unwrap_or(id))
@@ -287,7 +287,7 @@ impl Model {
         self.ask_again(id, Some(text.into()))
     }
 
-    pub(crate) fn is_sent_message(&self, id: NodeId) -> bool {
+    pub fn is_sent_message(&self, id: NodeId) -> bool {
         (self.nodes.iter())
             .any(|n| n.id == id && n.role == Role::User && n.status != NodeStatus::Draft)
     }
@@ -313,7 +313,7 @@ impl Model {
         self.go_to_new(call, text.unwrap_or_default())
     }
 
-    pub(crate) fn branch_at(&mut self, reply: NodeId, options: TurnOptions) -> Vec<Call> {
+    pub fn branch_at(&mut self, reply: NodeId, options: TurnOptions) -> Vec<Call> {
         let Some(project_id) = self.message(reply).map(|n| n.project_id) else {
             return vec![];
         };

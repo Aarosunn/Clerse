@@ -94,7 +94,7 @@ impl Model {
         texts.changed = true;
     }
 
-    pub(crate) fn learn_text_of_wiped(&mut self, found: &[Unsent]) {
+    pub fn learn_text_of_wiped(&mut self, found: &[Unsent]) {
         for u in found {
             let (Some(chat), Some(project), Some(node)) = (u.wiped, u.project, u.node) else {
                 continue;
@@ -111,7 +111,7 @@ impl Model {
         }
     }
 
-    pub(crate) fn mark_text_of_wiped(&mut self, all: &mut [Unsent]) {
+    pub fn mark_text_of_wiped(&mut self, all: &mut [Unsent]) {
         let mut texts = std::mem::take(&mut self.erasing.texts.of);
         for text in texts.values_mut() {
             text.is_kept = false;
@@ -131,11 +131,11 @@ impl Model {
         self.erasing.texts.of = texts;
     }
 
-    pub(crate) fn take_text_marks_changed(&mut self) -> bool {
+    pub fn take_text_marks_changed(&mut self) -> bool {
         std::mem::take(&mut self.erasing.texts.changed)
     }
 
-    pub(crate) fn wiped_text_request(&mut self, now_ms: u64, unix_ms: i64) -> Option<Call> {
+    pub fn wiped_text_request(&mut self, now_ms: u64, unix_ms: i64) -> Option<Call> {
         let texts = self.erasing.texts.of.values();
         let kept = texts.filter(|t| t.is_kept && t.stage != Stage::Back);
         let earliest = kept.map(|t| t.erase_at).min()?;

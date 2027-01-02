@@ -31,7 +31,7 @@ pub(crate) fn shell_word(s: &Shell) -> String {
     }
 }
 
-pub(crate) fn run_time(secs: i64) -> String {
+pub fn run_time(secs: i64) -> String {
     let secs = secs.max(0);
     match (secs / 3600, secs / 60 % 60, secs % 60) {
         (0, 0, s) => format!("{s}s"),
@@ -42,7 +42,7 @@ pub(crate) fn run_time(secs: i64) -> String {
 
 const ROUNDS_TO_A_MINUTE_MS: i64 = 59_950;
 
-pub(crate) fn tool_run_time(ms: i64) -> String {
+pub fn tool_run_time(ms: i64) -> String {
     if ms < ROUNDS_TO_A_MINUTE_MS {
         format!("{:.1}s", ms as f64 / 1000.)
     } else {

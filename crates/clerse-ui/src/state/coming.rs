@@ -4,7 +4,7 @@ use clerse_protocol::ViewId;
 const COMING_TAG: u64 = 1 << 56;
 
 #[derive(Debug, Clone)]
-pub(crate) struct Coming {
+pub struct Coming {
     pub line: u64,
     call: Call,
     pub from: Option<NodeId>,
@@ -16,7 +16,7 @@ pub(crate) struct Coming {
 }
 
 #[derive(Debug, Default)]
-pub(crate) struct AllComing {
+pub struct AllComing {
     waits: Vec<Coming>,
     typing: Option<u64>,
     pub settled: Vec<(Coming, Option<NodeId>)>,
@@ -24,24 +24,24 @@ pub(crate) struct AllComing {
 }
 
 impl AllComing {
-    pub(crate) fn typing(&self) -> Option<u64> {
+    pub fn typing(&self) -> Option<u64> {
         self.typing
     }
 
-    pub(crate) fn leave(&mut self) {
+    pub fn leave(&mut self) {
         self.typing = None;
     }
 
-    pub(crate) fn at(&self, line: u64) -> Option<&Coming> {
+    pub fn at(&self, line: u64) -> Option<&Coming> {
         let settled = self.settled.iter().map(|(c, _)| c);
         self.waits.iter().chain(settled).find(|c| c.line == line)
     }
 
-    pub(crate) fn all(&self) -> impl Iterator<Item = &Coming> {
+    pub fn all(&self) -> impl Iterator<Item = &Coming> {
         self.waits.iter()
     }
 
-    pub(crate) fn typing_mut(&mut self) -> Option<&mut Coming> {
+    pub fn typing_mut(&mut self) -> Option<&mut Coming> {
         let typing = self.typing?;
         self.waits.iter_mut().find(|c| c.line == typing)
     }
@@ -62,20 +62,17 @@ impl AllComing {
         }
     }
 
-    pub(crate) fn typed_note(&self) -> Option<ViewId> {
+    pub fn typed_note(&self) -> Option<ViewId> {
         let typing = self.typing?;
         self.waits.iter().find(|c| c.line == typing)?.note
     }
 
-    pub(crate) fn take_note(&mut self, view: ViewId) -> Option<Coming> {
+    pub fn take_note(&mut self, view: ViewId) -> Option<Coming> {
         let i = self.waits.iter().position(|c| c.note == Some(view))?;
         Some(self.waits.remove(i))
     }
 
-    pub(crate) fn take_left_notes(
-        &mut self,
-        views: &[clerse_protocol::View],
-    ) -> Vec<(ViewId, Coming)> {
+    pub fn take_left_notes(&mut self, views: &[clerse_protocol::View]) -> Vec<(ViewId, Coming)> {
         let typed = self.typed_note();
         let made: Vec<ViewId> = (self.waits.iter().filter_map(|c| c.note))
             .filter(|id| Some(*id) != typed && views.iter().any(|v| v.id == *id))
@@ -85,7 +82,7 @@ impl AllComing {
             .collect()
     }
 
-    pub(crate) fn typing_note(&self) -> bool {
+    pub fn typing_note(&self) -> bool {
         self.typing
             .and_then(|l| self.at(l))
             .is_some_and(Coming::is_note)
@@ -99,7 +96,7 @@ impl Coming {
 }
 
 impl Model {
-    pub(crate) fn go_to_new(&mut self, call: Call, text: String) -> Vec<Call> {
+    pub fn go_to_new(&mut self, call: Call, text: String) -> Vec<Call> {
         if !self.connected {
             self.status = "not connected".into();
             return vec![];
@@ -184,7 +181,7 @@ impl Model {
         true
     }
 
-    pub(crate) fn say_words_back(&mut self, of: Option<ProjectId>) {
+    pub fn say_words_back(&mut self, of: Option<ProjectId>) {
         let no_room = self.says_no_room();
         if no_room && of == self.project {
             return;

@@ -13,24 +13,24 @@ use crate::viewer::on_disk::live_file;
 use crate::viewer::{is_docked, is_docked_on, item_call, path_up};
 
 #[derive(Debug)]
-pub(crate) struct DockedTurns {
+pub struct DockedTurns {
     held: Vec<Held>,
     released: Vec<Call>,
     last_id: u64,
     cards_left: Vec<View>,
     to_do: UnboundedSender<ToDo>,
-    pub(crate) work: Option<UnboundedReceiver<ToDo>>,
+    pub work: Option<UnboundedReceiver<ToDo>>,
 }
 
 #[derive(Debug)]
-pub(crate) struct ToDo {
+pub struct ToDo {
     pub turn: u64,
     pub view: ViewId,
     pub what: Work,
 }
 
 #[derive(Debug)]
-pub(crate) enum Work {
+pub enum Work {
     Read(PathBuf),
     StoreBeside(ProjectId, Arc<str>),
 }
@@ -171,7 +171,7 @@ impl Model {
         }
     }
 
-    pub(crate) fn docked_file_read(&mut self, turn: u64, view: ViewId, shows: Shows) -> Vec<Call> {
+    pub fn docked_file_read(&mut self, turn: u64, view: ViewId, shows: Shows) -> Vec<Call> {
         let Some(i) = self.docked_turns.held.iter().position(|h| h.id == turn) else {
             return vec![];
         };
@@ -193,7 +193,7 @@ impl Model {
         vec![update]
     }
 
-    pub(crate) fn docked_file_late(&mut self, turn: u64, view: ViewId) -> Vec<Call> {
+    pub fn docked_file_late(&mut self, turn: u64, view: ViewId) -> Vec<Call> {
         let mut cards = self.views.iter().chain(&self.docked_turns.cards_left);
         let card = cards.find(|v| v.id == view);
         let last = card.and_then(|v| self.docked_text(v));
@@ -271,7 +271,7 @@ impl Model {
         }
     }
 
-    pub(crate) fn docked_card_stored_beside(
+    pub fn docked_card_stored_beside(
         &mut self,
         turn: u64,
         view: ViewId,

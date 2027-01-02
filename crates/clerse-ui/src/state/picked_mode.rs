@@ -25,7 +25,7 @@ pub(super) struct Picked {
 }
 
 #[derive(Debug, Clone, Copy)]
-pub(crate) struct Wrote {
+pub struct Wrote {
     pub node: NodeId,
     pub own: bool,
 }
@@ -166,7 +166,7 @@ impl Model {
         self.goes_out(node, !(again && self.is_of_a_chat(node)));
     }
 
-    pub(crate) fn goes_out(&mut self, node: NodeId, own: bool) {
+    pub fn goes_out(&mut self, node: NodeId, own: bool) {
         self.wrote.push(Wrote { node, own });
     }
 
@@ -207,7 +207,7 @@ impl Model {
         held.chain(self.docked_turns_kept())
     }
 
-    pub(crate) fn turn_waits(&self, node: NodeId) -> bool {
+    pub fn turn_waits(&self, node: NodeId) -> bool {
         let held = self.picked_mode.held.iter();
         let mut from = held.filter_map(|(_, call)| turn_from(call));
         from.any(|n| self.one_window(n, node))

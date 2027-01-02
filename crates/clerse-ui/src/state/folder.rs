@@ -13,7 +13,7 @@ use crate::canvas::scene::FolderCard;
 
 const ASKED: [Driver; 2] = [Driver::Claude, Driver::Antigravity];
 
-pub(crate) type AskedFolder = (Driver, String);
+pub type AskedFolder = (Driver, String);
 
 #[derive(Debug, Clone, PartialEq)]
 pub(super) struct FolderAsk {

@@ -923,7 +923,7 @@ fn place(
 #[cfg(test)]
 mod tests {
     use super::*;
-    use crate::state::tests::node;
+    use crate::test_support::node;
     use clerse_protocol::{NodeContent, Role};
 
     fn aside(id: i64, node: i64) -> Aside {

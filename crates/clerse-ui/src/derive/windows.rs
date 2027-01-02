@@ -282,7 +282,7 @@ pub(super) fn seen_and_cleared(
     t.nodes.iter().copied().partition(seen)
 }
 
-pub(crate) fn written(n: &Node) -> bool {
+pub fn written(n: &Node) -> bool {
     let c = &n.content;
     let by_clerse = c.written_by.is_some_and(|by| by.writer == Writer::Clerse);
     n.role == Role::User && c.shell_id.is_none() && !c.woken && !by_clerse

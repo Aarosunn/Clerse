@@ -43,7 +43,7 @@ fn changes(was: &[&str], now: &[&str]) -> Vec<Change> {
     found
 }
 
-pub(crate) fn unchanged(was: &[&str], now: &[&str]) -> Vec<(usize, usize)> {
+pub fn unchanged(was: &[&str], now: &[&str]) -> Vec<(usize, usize)> {
     let mut pairs = vec![];
     let mut from = (0, 0);
     for Change { old, new } in changes(was, now) {
@@ -169,7 +169,7 @@ pub(super) fn with_line_ends_of(raw: &str, text: &str) -> String {
         .collect()
 }
 
-pub(crate) fn place_after(at: usize, was: &str, now: &str) -> usize {
+pub fn place_after(at: usize, was: &str, now: &str) -> usize {
     let line = was[..at].matches(LINE_END).count();
     let column = at - was[..at].rfind(LINE_END).map_or(0, |end| end + 1);
     let (was, now) = (lines(was), lines(now));

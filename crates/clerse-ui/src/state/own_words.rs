@@ -36,17 +36,17 @@ pub struct OwnWords {
 }
 
 impl OwnWords {
-    pub(crate) fn on(&self, request: &str) -> bool {
+    pub fn on(&self, request: &str) -> bool {
         self.request == request
     }
 }
 
 impl Model {
-    pub(crate) fn requests_read(&self) -> bool {
+    pub fn requests_read(&self) -> bool {
         (self.listed.iter()).any(|c| matches!(c, Call::EventsSubscribe { .. }))
     }
 
-    pub(crate) fn own_words_unsent<'a>(
+    pub fn own_words_unsent<'a>(
         &'a self,
         open: Option<(&'a str, &'a str)>,
     ) -> impl Iterator<Item = (NodeId, What)> + 'a {
@@ -75,7 +75,7 @@ impl Model {
         })
     }
 
-    pub(crate) fn own_words_before(&mut self, words: OwnWords, field_open: bool) {
+    pub fn own_words_before(&mut self, words: OwnWords, field_open: bool) {
         let id = words.request;
         let (_, answers, ticked) = self.half_given(&id);
         let begun = field_open

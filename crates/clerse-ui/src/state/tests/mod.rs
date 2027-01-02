@@ -1,6 +1,8 @@
 use super::*;
-use clerse_protocol::{ErrorCode, NodeContent};
+use clerse_protocol::ErrorCode;
 use serde_json::json;
+
+pub(crate) use crate::test_support::{heads_branch, model, node, project};
 
 mod about;
 mod agents;
@@ -22,65 +24,9 @@ mod rules;
 mod start;
 mod stopping;
 
-pub(crate) fn node(id: NodeId, parent: Option<NodeId>, role: Role) -> Node {
-    Node {
-        id,
-        project_id: 1,
-        parent_id: parent,
-        role,
-        status: NodeStatus::Done,
-        content: NodeContent::default(),
-        account_id: 1,
-        claude_session_id: None,
-        created_at: 0,
-    }
-}
-
-pub(crate) fn heads_branch(mut n: Node) -> Node {
-    n.content.branch_head = true;
-    n
-}
-
-pub(crate) fn project(id: ProjectId, name: &str) -> Project {
-    Project {
-        id,
-        path: format!("/tmp/{name}"),
-        name: name.into(),
-        created_at: 0,
-        ..Default::default()
-    }
-}
-
 fn connect_again(m: &mut Model) {
     m.on_connected();
     m.on_response(&Call::ProjectList {}, Ok(json!([project(1, "a")])));
-}
-
-pub(crate) fn model() -> Model {
-    let mut m = Model::new("/home/me");
-    m.on_connected();
-    let calls = m.on_response(&Call::ProjectList {}, Ok(json!([project(1, "a")])));
-    assert_eq!(
-        calls,
-        vec![
-            Call::EventsSubscribe { project_id: 1 },
-            Call::CanvasChats { project_id: 1 },
-            Call::NodeList { project_id: 1 },
-            Call::AsideList { project_id: 1 },
-            Call::ViewList { project_id: 1 },
-            Call::CanvasGet { project_id: 1 },
-            Call::RepoList { project_id: 1 },
-            Call::CopyList { project_id: 1 },
-        ]
-    );
-    let nodes = vec![
-        node(4, Some(2), Role::User),
-        node(1, None, Role::User),
-        node(3, Some(2), Role::User),
-        node(2, Some(1), Role::Assistant),
-    ];
-    m.on_response(&Call::NodeList { project_id: 1 }, Ok(json!(nodes)));
-    m
 }
 
 pub(crate) fn aside(id: i64, node: Option<NodeId>, status: NodeStatus) -> Aside {

@@ -234,29 +234,7 @@ fn clean(line: &str) -> String {
 #[cfg(test)]
 pub(crate) mod tests {
     use super::*;
-
-    pub(crate) fn shell(id: ShellId, status: ShellStatus) -> Shell {
-        Shell {
-            id,
-            project_id: 1,
-            chat_id: 1,
-            parent_node_id: 2,
-            tool_call_id: format!("t{id}"),
-            command: format!("npm run s{id}"),
-            title: String::new(),
-            status,
-            exit_code: match status {
-                ShellStatus::Done => Some(0),
-                ShellStatus::Failed => Some(1),
-                _ => None,
-            },
-            started_at: 1_000,
-            ended_at: (status != ShellStatus::Running).then_some(6_000),
-            waited: false,
-            told: false,
-            quiet_since: None,
-        }
-    }
+    pub(crate) use crate::test_support::shell;
 
     fn piece(from: u64, text: &str) -> ShellOutput {
         ShellOutput {

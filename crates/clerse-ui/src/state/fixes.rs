@@ -101,12 +101,12 @@ impl Model {
         offers.then(|| self.fixes.of.get(&n.id).map_or(&[][..], Vec::as_slice))
     }
 
-    pub(crate) fn formula_fix(&self, node: NodeId, source: &str) -> Option<FormulaFix> {
+    pub fn formula_fix(&self, node: NodeId, source: &str) -> Option<FormulaFix> {
         let fixes = self.formula_fixes(self.any_node(node)?)?;
         Some(fix_of(fixes, source))
     }
 
-    pub(crate) fn ask_formula_fix(&mut self, node: NodeId, broken: &BrokenFormula) -> Vec<Call> {
+    pub fn ask_formula_fix(&mut self, node: NodeId, broken: &BrokenFormula) -> Vec<Call> {
         let fix = self.formula_fix(node, &broken.source);
         let (Some(FormulaFix::Offer | FormulaFix::Failed), Some(project)) = (fix, self.project)
         else {
@@ -177,7 +177,7 @@ impl Model {
         }
     }
 
-    pub(crate) fn read_formula_fixes(&mut self) {
+    pub fn read_formula_fixes(&mut self) {
         let asides = std::mem::take(&mut self.asides);
         let fixes = &mut self.fixes;
         fixes.of.clear();

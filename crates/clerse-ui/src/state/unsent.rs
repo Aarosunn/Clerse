@@ -165,7 +165,7 @@ pub enum Named {
 }
 
 impl Unsent {
-    pub(crate) fn on_card(&self) -> bool {
+    pub fn on_card(&self) -> bool {
         use Named::{Card, Step};
         matches!(
             self.what,
@@ -212,13 +212,13 @@ pub(super) fn says_from(call: &Call) -> Option<NodeId> {
 }
 
 impl Model {
-    pub(crate) fn made(&self, id: NodeId) -> Option<(Made, Made)> {
+    pub fn made(&self, id: NodeId) -> Option<(Made, Made)> {
         let node = self.any_node(id)?;
         let project = self.projects.iter().find(|p| p.id == node.project_id)?;
         Some((project.into(), node.into()))
     }
 
-    pub(crate) fn figure_card(&self, view: ViewId) -> Option<Card> {
+    pub fn figure_card(&self, view: ViewId) -> Option<Card> {
         let view = self.figure(view)?;
         let project = self.projects.iter().find(|p| p.id == view.project_id)?;
         Some(Card {
@@ -227,11 +227,11 @@ impl Model {
         })
     }
 
-    pub(crate) fn has(&self, m: Made) -> bool {
+    pub fn has(&self, m: Made) -> bool {
         (self.index_of(m.id)).is_some_and(|i| self.nodes[i].created_at == m.at)
     }
 
-    pub(crate) fn sent_unanswered<'a>(
+    pub fn sent_unanswered<'a>(
         &self,
         wire: impl Iterator<Item = (u64, &'a Call)>,
     ) -> Vec<(NodeId, What)> {
@@ -259,7 +259,7 @@ impl Model {
             .collect()
     }
 
-    pub(crate) fn newest_before(&self, line: NodeId) -> Option<NodeId> {
+    pub fn newest_before(&self, line: NodeId) -> Option<NodeId> {
         if (self.any_node(line)).is_some_and(|n| n.status == NodeStatus::Draft) {
             return Some(line - 1);
         }
@@ -267,7 +267,7 @@ impl Model {
         all.map(|n| n.id).max()
     }
 
-    pub(crate) fn spoken_since(&self, line: NodeId, newest: Option<NodeId>) -> bool {
+    pub fn spoken_since(&self, line: NodeId, newest: Option<NodeId>) -> bool {
         self.nodes.iter().any(|n| {
             n.role == Role::User
                 && n.status != NodeStatus::Draft
@@ -276,7 +276,7 @@ impl Model {
         })
     }
 
-    pub(crate) fn sent_since(
+    pub fn sent_since(
         &self,
         line: NodeId,
         text: &str,
@@ -298,7 +298,7 @@ impl Model {
         })
     }
 
-    pub(crate) fn sent_before(
+    pub fn sent_before(
         &mut self,
         call: Call,
         request: u64,
@@ -329,7 +329,7 @@ impl Model {
         }
     }
 
-    pub(crate) fn never_sent(&self) -> Vec<Call> {
+    pub fn never_sent(&self) -> Vec<Call> {
         let kept = self.turns_kept().chain(self.folder_kept()).cloned();
         let back = self.returned.iter().chain(&self.went_on);
         let returned = back.map(|(node_id, m)| Call::TurnSend {
@@ -342,7 +342,7 @@ impl Model {
         kept.chain(returned).collect()
     }
 
-    pub(crate) fn first_unsent(&self) -> Vec<(ProjectId, Message, TurnOptions)> {
+    pub fn first_unsent(&self) -> Vec<(ProjectId, Message, TurnOptions)> {
         (self.first_message.iter().chain(&self.first_returned))
             .map(|m| {
                 let message = Message {
@@ -354,7 +354,7 @@ impl Model {
             .collect()
     }
 
-    pub(crate) fn shown_edits_unsaved(&self) -> impl Iterator<Item = &(NodeId, String)> {
+    pub fn shown_edits_unsaved(&self) -> impl Iterator<Item = &(NodeId, String)> {
         self.shown_edits_out.iter().chain(&self.shown_edits_back)
     }
 }

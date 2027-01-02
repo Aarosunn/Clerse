@@ -16,7 +16,7 @@ const UNKNOWN: &str = "wiped, but it cannot be told whether it is erased for goo
 const ERASE: &str = "erase a chat";
 
 #[derive(Debug, Clone)]
-pub(crate) struct Parts {
+pub struct Parts {
     pub project: ProjectId,
     pub head: NodeId,
     pub sent: HashSet<String>,
@@ -83,15 +83,15 @@ fn owners_of_card(v: &clerse_protocol::View) -> OwnersOfCard {
 }
 
 impl Parts {
-    pub(crate) fn has(&self, node: NodeId) -> bool {
+    pub fn has(&self, node: NodeId) -> bool {
         self.made.contains_key(&node)
     }
 
-    pub(crate) fn has_window(&self, win: WinId) -> bool {
+    pub fn has_window(&self, win: WinId) -> bool {
         self.has(win as NodeId)
     }
 
-    pub(crate) fn has_text(&self, u: &unsent::Unsent) -> bool {
+    pub fn has_text(&self, u: &unsent::Unsent) -> bool {
         let same = |n: unsent::Made| {
             let made = self.made.get(&n.id);
             made.is_some_and(|at| at.is_none_or(|at| at == n.at))
@@ -595,16 +595,16 @@ impl Model {
         self.forget(parts);
     }
 
-    pub(crate) fn take_erased(&mut self) -> Vec<Parts> {
+    pub fn take_erased(&mut self) -> Vec<Parts> {
         std::mem::take(&mut self.erasing.to_forget)
     }
 
-    pub(crate) fn heir_is_known(&self, gone: &Parts) -> bool {
+    pub fn heir_is_known(&self, gone: &Parts) -> bool {
         let mut erased = self.erasing.erased.iter();
         erased.any(|e| gone.has(e.chat) && e.wipe.is_some())
     }
 
-    pub(crate) fn typed_stays(&mut self, gone: &Parts, why: &str) {
+    pub fn typed_stays(&mut self, gone: &Parts, why: &str) {
         let whole = gone.line(NOTHING_LEFT);
         let now = gone.line(&format!(
             "erased, but what was typed in it is still on the disk: {why}"
@@ -621,7 +621,7 @@ impl Model {
         }
     }
 
-    pub(crate) fn typed_is_gone(&mut self) {
+    pub fn typed_is_gone(&mut self) {
         let Some((said, whole)) = self.erasing.typed_stays.take() else {
             return;
         };
@@ -631,7 +631,7 @@ impl Model {
         }
     }
 
-    pub(crate) fn says_erased(&self) -> bool {
+    pub fn says_erased(&self) -> bool {
         self.erasing
             .said
             .iter()
@@ -651,7 +651,7 @@ impl Model {
         self.erasing.erased.iter().filter_map(|e| e.wipe.as_ref())
     }
 
-    pub(crate) fn is_looked_up(&self, chat: NodeId) -> bool {
+    pub fn is_looked_up(&self, chat: NodeId) -> bool {
         let mut checks = self.erasing.checks.iter();
         checks.any(|c| c.holds_the_window() && c.parts.has(chat))
     }

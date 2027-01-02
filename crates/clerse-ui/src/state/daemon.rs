@@ -547,7 +547,7 @@ impl Model {
         }
     }
 
-    pub(crate) fn open_project(&mut self, id: ProjectId) -> Vec<Call> {
+    pub fn open_project(&mut self, id: ProjectId) -> Vec<Call> {
         if self.project != Some(id) {
             self.leave_wipes();
             self.coming.leave();

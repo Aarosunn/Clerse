@@ -245,7 +245,7 @@ pub struct Derived {
 
 #[cfg(test)]
 #[derive(Debug, Default, Clone, Copy, PartialEq)]
-pub(crate) struct Work {
+pub struct Work {
     pub derives: usize,
     pub windows: usize,
     pub rows: usize,
@@ -256,7 +256,7 @@ pub(crate) struct Work {
 
 #[cfg(test)]
 thread_local! {
-    pub(crate) static WORK: std::cell::Cell<Work> = Default::default();
+    pub static WORK: std::cell::Cell<Work> = Default::default();
 }
 
 #[cfg(test)]
@@ -1113,36 +1113,38 @@ mod sides;
 mod tested;
 mod tool_rows;
 mod windows;
-pub(crate) use ask::*;
-pub(crate) use attachment::*;
+pub use ask::*;
+pub use attachment::*;
 use attempts::AttemptGroups;
 pub use attempts::FLIP_REFUSED;
-pub(crate) use command_parts::question_about;
+pub use command_parts::question_about;
 use command_rows::{asked_command, command_row, sweep_command_lines};
 pub use context::context_data;
-pub(crate) use docked::Stretch;
-pub(crate) use docked::branch_name;
+pub use docked::Stretch;
+pub use docked::branch_name;
 pub use docked::{Dock, can_dock, pull_out};
-pub(crate) use folder::{FOLDERS_LINE, folder_card, folder_title};
+pub(crate) use folder::folder_title;
+pub use folder::{FOLDERS_LINE, folder_card};
 pub use format::*;
-pub(crate) use items::*;
+pub use items::*;
 pub use items::{CUT_TIP, branch_point};
 #[cfg(test)]
-pub(crate) use kept::assert_whole;
+pub use kept::assert_whole;
 use kept::{Clock, Made};
 pub use kept::{Scope, Windows};
 pub use lacks::{Lack, lacks, not_with};
 use parse_cache::{parsed, sweep_parsed, written_by_you};
 use repos::RanIn;
-pub(crate) use repos::gone_words;
+pub use repos::gone_words;
 pub use shells::command_line;
-pub(crate) use shells::{run_time, shell_ran, shell_word, tool_run_time};
+pub use shells::{run_time, tool_run_time};
+pub(crate) use shells::{shell_ran, shell_word};
 pub use sides::Sides;
-pub(crate) use sides::agent_text;
+pub use sides::agent_text;
 use tested::{sweep_test_counts, test_counts};
-pub(crate) use tool_rows::*;
+pub use tool_rows::*;
 pub use windows::KeptThreads;
-pub(crate) use windows::written;
+pub use windows::written;
 pub(crate) use windows::*;
 
 #[cfg(test)]

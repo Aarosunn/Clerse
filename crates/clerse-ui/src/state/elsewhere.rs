@@ -3,7 +3,7 @@ use super::*;
 const ASKS_AGAIN_MS: u64 = 3_000;
 
 #[derive(Debug, Default)]
-pub(crate) struct Elsewhere {
+pub struct Elsewhere {
     line: Option<NodeId>,
     open: bool,
     sent_anyway: HashSet<NodeId>,
@@ -13,7 +13,7 @@ pub(crate) struct Elsewhere {
 }
 
 impl Elsewhere {
-    pub(crate) fn writes_to(&mut self, line: Option<NodeId>, now: u64) -> Option<Call> {
+    pub fn writes_to(&mut self, line: Option<NodeId>, now: u64) -> Option<Call> {
         if line == self.line {
             return None;
         }
@@ -22,17 +22,17 @@ impl Elsewhere {
         self.ask(now)
     }
 
-    pub(crate) fn typed(&mut self, some: bool, now: u64) -> Option<Call> {
+    pub fn typed(&mut self, some: bool, now: u64) -> Option<Call> {
         let starts = some && !self.has_text;
         self.has_text = some;
         starts.then(|| self.ask(now)).flatten()
     }
 
-    pub(crate) fn box_holds(&mut self, some: bool) {
+    pub fn box_holds(&mut self, some: bool) {
         self.has_text = some;
     }
 
-    pub(crate) fn ask(&mut self, now: u64) -> Option<Call> {
+    pub fn ask(&mut self, now: u64) -> Option<Call> {
         let node_id = self.line.filter(|&line| self.out.insert(line))?;
         self.asked_ms = now;
         Some(Call::SessionElsewhere { node_id })
@@ -57,7 +57,7 @@ impl Elsewhere {
         self.open && !self.line.is_some_and(|l| self.sent_anyway.contains(&l))
     }
 
-    pub(crate) fn send_anyway(&mut self) {
+    pub fn send_anyway(&mut self) {
         self.sent_anyway.extend(self.line.filter(|_| self.open));
     }
 
@@ -69,7 +69,7 @@ impl Elsewhere {
 }
 
 impl Model {
-    pub(crate) fn says_also_open(&self) -> bool {
+    pub fn says_also_open(&self) -> bool {
         let sends = self.resend.is_none() && self.desc_armed.is_none();
         sends && self.elsewhere.shown() && !self.says_no_room()
     }

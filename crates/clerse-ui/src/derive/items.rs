@@ -82,7 +82,7 @@ pub(crate) fn tip_line(line: &str) -> String {
     plain_text(&shown(line).chars().take(TIP_LINE_CHARS).collect::<String>())
 }
 
-pub(crate) fn agent_name(driver: Driver) -> &'static str {
+pub fn agent_name(driver: Driver) -> &'static str {
     match driver {
         Driver::Claude => "Claude",
         Driver::Codex => "Codex",
@@ -155,7 +155,7 @@ pub(crate) fn always_label(req: &PermissionRequest) -> (String, Option<String>) 
 
 /// How far the "always" of a request of Claude's reaches beside what its button says: the rule is for the
 /// whole tool, whatever this request is about. Another CLI's says it in its details (ADR 0029).
-pub(crate) fn always_covers(req: &PermissionRequest) -> Option<String> {
+pub fn always_covers(req: &PermissionRequest) -> Option<String> {
     let has_one = req.allow.takes(clerse_protocol::Decision::AllowAlways);
     if req.driver != Driver::Claude || !has_one {
         return None;
@@ -590,7 +590,7 @@ fn answer_from_input(input: &Value) -> Option<String> {
     (!said.is_empty()).then_some(said)
 }
 
-pub(crate) fn title_of(prompt: &str) -> String {
+pub fn title_of(prompt: &str) -> String {
     let line = as_typed(prompt.trim().lines().next().unwrap_or("").trim());
     let line = shown(&line);
     if line.chars().count() > 40 {
@@ -616,7 +616,7 @@ fn also_edited_by(
     })
 }
 
-pub(crate) const BRANCH_POINT_TIP: &str = "Show the message this branch forks";
+pub const BRANCH_POINT_TIP: &str = "Show the message this branch forks";
 
 pub const CUT_TIP: &str =
     "The message this branch forked from was cleared. The branch keeps its own session.";
@@ -636,7 +636,7 @@ fn edited_file(r: &ToolRow) -> Option<&String> {
     r.file.as_ref().filter(|_| r.state == ToolState::Done)
 }
 
-pub(crate) const CHANGED_BY_COMMANDS: &str = "Changed by commands";
+pub const CHANGED_BY_COMMANDS: &str = "Changed by commands";
 pub(crate) const MAYBE_CHANGED: &str = "Maybe changed by commands";
 const NAMES_SHOWN: usize = 3;
 

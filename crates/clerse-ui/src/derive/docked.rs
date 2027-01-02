@@ -11,7 +11,7 @@ pub struct Dock {
 }
 
 #[derive(Debug, Clone, PartialEq, Eq)]
-pub(crate) struct Stretch {
+pub struct Stretch {
     pub head: NodeId,
     pub nodes: Vec<usize>,
     pub cleared: Vec<usize>,
@@ -146,7 +146,7 @@ pub(crate) fn line(
     out
 }
 
-pub(crate) fn branch_name(head: &Node) -> String {
+pub fn branch_name(head: &Node) -> String {
     (head.content.title.clone()).unwrap_or_else(|| match title_of(&head.content.text) {
         t if t.is_empty() => "New branch".into(),
         t => t,
@@ -154,7 +154,7 @@ pub(crate) fn branch_name(head: &Node) -> String {
 }
 
 impl UiState {
-    pub(crate) fn reveal(&mut self, docks: &[Dock], line: NodeId) -> bool {
+    pub fn reveal(&mut self, docks: &[Dock], line: NodeId) -> bool {
         let before = self.dock_pick.clone();
         self.dock_pick
             .retain(|on, _| !docks.iter().any(|d| d.owner == line && d.on == *on));

@@ -100,13 +100,13 @@ impl Model {
         }
     }
 
-    pub(crate) fn note_text(&self, id: ViewId) -> Option<&str> {
+    pub fn note_text(&self, id: ViewId) -> Option<&str> {
         let v = self.views.iter().find(|v| v.id == id)?;
         let ours = self.unsaved.get(&id).filter(|u| u.at == v.created_at);
         ours.map(|u| u.text.as_str()).or(v.item.text.as_deref())
     }
 
-    pub(crate) fn wrote_over(&mut self, id: ViewId, base: &str, text: &str) -> Vec<Call> {
+    pub fn wrote_over(&mut self, id: ViewId, base: &str, text: &str) -> Vec<Call> {
         let other = (self.note_text(id))
             .filter(|t| *t != base && *t != text)
             .map(str::to_string);
@@ -463,16 +463,16 @@ impl Model {
         }
     }
 
-    pub(crate) fn views_read(&self) -> bool {
+    pub fn views_read(&self) -> bool {
         (self.project)
             .is_some_and(|project_id| self.listed.contains(&Call::ViewList { project_id }))
     }
 
-    pub(crate) fn card(&self, m: Made) -> Option<&View> {
+    pub fn card(&self, m: Made) -> Option<&View> {
         (self.views.iter()).find(|v| v.id == m.id && v.created_at == m.at)
     }
 
-    pub(crate) fn notes_unsaved(&self) -> impl Iterator<Item = (ProjectId, What)> {
+    pub fn notes_unsaved(&self) -> impl Iterator<Item = (ProjectId, What)> {
         self.unsaved.iter().map(|(&id, u)| {
             let what = What::Note {
                 view: Made { id, at: u.at },
@@ -483,7 +483,7 @@ impl Model {
         })
     }
 
-    pub(crate) fn other_texts_unsaved(&self) -> impl Iterator<Item = (ProjectId, What)> {
+    pub fn other_texts_unsaved(&self) -> impl Iterator<Item = (ProjectId, What)> {
         self.other_texts.iter().map(|p| {
             let mut text = p.text.clone();
             if let Some(asked) = &mut text.asked {
@@ -493,7 +493,7 @@ impl Model {
         })
     }
 
-    pub(crate) fn other_text_again(&mut self, mut text: OtherText) -> Vec<Call> {
+    pub fn other_text_again(&mut self, mut text: OtherText) -> Vec<Call> {
         if let Some(project) = self.project
             && (text.stands.is_empty() || self.chat_for(project, &text).is_some())
         {
@@ -513,7 +513,7 @@ impl Model {
         std::mem::take(&mut self.view_calls)
     }
 
-    pub(crate) fn note_again(&mut self, view: Made, text: String, known: Vec<u64>) -> Vec<Call> {
+    pub fn note_again(&mut self, view: Made, text: String, known: Vec<u64>) -> Vec<Call> {
         let Some(mut v) = self.card(view).cloned() else {
             return vec![];
         };

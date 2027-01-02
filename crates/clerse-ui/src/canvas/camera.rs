@@ -564,7 +564,7 @@ impl Glide {
 
 #[derive(Debug, Clone, Copy, Default, PartialEq)]
 pub struct KeyPan {
-    pub(crate) goal: Option<(f32, f32)>,
+    pub goal: Option<(f32, f32)>,
 }
 
 impl KeyPan {

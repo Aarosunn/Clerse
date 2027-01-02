@@ -408,7 +408,7 @@ impl Model {
         }
     }
 
-    pub(crate) fn names_unsaved<'a>(
+    pub fn names_unsaved<'a>(
         &self,
         wire: impl Iterator<Item = (u64, &'a Call)>,
     ) -> Vec<(Of, Value, Vec<Value>)> {
@@ -440,7 +440,7 @@ impl Model {
         typed.map(|(name, _)| name).collect()
     }
 
-    pub(crate) fn name_again(&mut self, of: Of, value: Value, known: Vec<Value>) -> Vec<Call> {
+    pub fn name_again(&mut self, of: Of, value: Value, known: Vec<Value>) -> Vec<Call> {
         if self.again.iter().any(|a| a.of == of) {
             return vec![];
         }

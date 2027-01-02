@@ -5,7 +5,7 @@ use clerse_protocol::{CanvasChats, ChatNodes};
 use serde::Deserialize;
 
 impl Model {
-    pub(crate) fn has_read_nodes_of(&self, project_id: ProjectId) -> bool {
+    pub fn has_read_nodes_of(&self, project_id: ProjectId) -> bool {
         self.nodes_of == Some(project_id) && self.listed.contains(&Call::NodeList { project_id })
     }
 

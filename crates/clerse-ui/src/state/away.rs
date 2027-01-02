@@ -2,9 +2,9 @@ use super::*;
 use clerse_protocol::ItemState;
 
 #[derive(Debug, Clone, PartialEq, Eq)]
-pub(crate) struct AwayChat {
-    pub(crate) chat: NodeId,
-    pub(crate) title: String,
+pub struct AwayChat {
+    pub chat: NodeId,
+    pub title: String,
     newest: NodeId,
 }
 
@@ -49,7 +49,7 @@ fn name_of(chat: &Node) -> String {
 }
 
 impl Model {
-    pub(crate) fn closed_here(&self) -> Vec<AwayChat> {
+    pub fn closed_here(&self) -> Vec<AwayChat> {
         chats_of(&self.nodes, |n| n.content.off_canvas)
     }
 }

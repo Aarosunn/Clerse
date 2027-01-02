@@ -6,7 +6,7 @@ pub fn count() -> Option<u64> {
 }
 
 #[cfg(test)]
-pub(crate) fn held<T>(f: impl FnOnce() -> T) -> (T, isize) {
+pub fn held<T>(f: impl FnOnce() -> T) -> (T, isize) {
     let before = counting::HERE.get().held;
     let out = f();
     (out, counting::HERE.get().held - before)

@@ -1,9 +1,9 @@
 use super::shells::open_with as open_shells;
 use super::side::{agent, open_answered, settle};
 use super::*;
-use crate::chat::shells::tests::shell;
 use crate::chat::side::side_win;
 use crate::state::side_windows::{SideKey, SideKind};
+use crate::test_support::shell;
 use clerse_protocol::{Agent, AgentStatus, Aside, Node, NodeStatus, ShellStatus};
 use gpui::Bounds;
 

@@ -7,7 +7,7 @@ fn named_in(file: &Path, label: &str) -> Option<PathBuf> {
     Some(file.parent()?.join(to))
 }
 
-pub(crate) fn branch_of_main_folder(copy: &Path) -> Option<Option<String>> {
+pub fn branch_of_main_folder(copy: &Path) -> Option<Option<String>> {
     let of_copy = named_in(&copy.join(".git"), "gitdir: ")?;
     let of_main = named_in(&of_copy.join("commondir"), "")?;
     let head = read_to_string(of_main.join("HEAD")).ok()?;

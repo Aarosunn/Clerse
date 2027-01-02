@@ -12,6 +12,8 @@ mod popups;
 pub mod state;
 pub mod terminal;
 pub mod terminal_text;
+#[cfg(test)]
+pub mod test_support;
 pub mod undo;
 pub mod viewer;
 mod views;

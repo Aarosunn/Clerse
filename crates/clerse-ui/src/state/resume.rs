@@ -46,7 +46,7 @@ impl Opening {
 }
 
 impl Model {
-    pub(crate) fn sessions_request(&mut self) -> Option<Call> {
+    pub fn sessions_request(&mut self) -> Option<Call> {
         let project_id = self.project.filter(|_| self.listens())?;
         let on_its_way = self.resume.asked.replace(project_id) == Some(project_id);
         (!on_its_way).then_some(Call::SessionList { project_id })
@@ -63,11 +63,11 @@ impl Model {
         }
     }
 
-    pub(crate) fn take_sessions(&mut self) -> Option<Result<Vec<Session>, String>> {
+    pub fn take_sessions(&mut self) -> Option<Result<Vec<Session>, String>> {
         self.resume.listed.take()
     }
 
-    pub(crate) fn open_session(
+    pub fn open_session(
         &mut self,
         account_id: AccountId,
         session_id: String,
@@ -173,7 +173,7 @@ impl Model {
         self.resume.words_back = true;
     }
 
-    pub(crate) fn take_session_words_back(&mut self) -> bool {
+    pub fn take_session_words_back(&mut self) -> bool {
         std::mem::take(&mut self.resume.words_back)
     }
 }

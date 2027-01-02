@@ -54,10 +54,10 @@ pub(super) fn folder_note(driver: Driver, waits: FolderWait, has_home: bool) -> 
     }
 }
 
-pub(crate) const FOLDERS_LINE: &str = "Hooks, MCP servers, permission rules (allow, ask, deny), \
+pub const FOLDERS_LINE: &str = "Hooks, MCP servers, permission rules (allow, ask, deny), \
     variables, skills and commands a folder brings along. Counts from the next message on.";
 
-pub(crate) fn folder_card(path: &str, home: Option<&str>, f: &FolderSettings) -> FolderCard {
+pub fn folder_card(path: &str, home: Option<&str>, f: &FolderSettings) -> FolderCard {
     use FolderItemKind::*;
     let of = |kind: FolderItemKind| f.found.iter().filter(move |i| i.kind == kind);
     let part = |what: &str, i: &FolderItem| FolderPart {

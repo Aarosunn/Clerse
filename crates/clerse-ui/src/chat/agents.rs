@@ -165,35 +165,7 @@ impl Book {
 #[cfg(test)]
 pub(crate) mod tests {
     use super::*;
-
-    pub(crate) fn agent(id: &str, status: AgentStatus, started_at: i64) -> Agent {
-        Agent {
-            id: id.as_bytes()[0].into(),
-            project_id: 1,
-            chat_id: 1,
-            parent_node_id: 2,
-            parent_agent_id: None,
-            tool_call_id: id.into(),
-            child_node_id: None,
-            reply_node_id: None,
-            description: format!("task {id}"),
-            agent_type: None,
-            model: Some("claude-haiku".into()),
-            account_id: None,
-            effort: None,
-            status,
-            stuck: None,
-            asks_folder: false,
-            asks_about: None,
-            tool_call_count: 0,
-            recent_tools: vec![],
-            steps: vec![],
-            answer: None,
-            started_at,
-            ended_at: None,
-            quiet_since: None,
-        }
-    }
+    pub(crate) use crate::test_support::agent;
 
     fn book() -> Book {
         let mut b = Book::default();

@@ -220,7 +220,7 @@ pub struct Arrival<'a> {
     pub at_once: bool,
 }
 
-pub(super) fn lerp(a: Rect, b: Rect, e: f32) -> Rect {
+pub fn lerp(a: Rect, b: Rect, e: f32) -> Rect {
     let l = |x: f32, y: f32| x + (y - x) * e;
     Rect {
         x: l(a.x, b.x),

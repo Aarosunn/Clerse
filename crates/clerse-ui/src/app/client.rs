@@ -388,7 +388,7 @@ fn first_id() -> u64 {
 
 const STORE_TRIES: usize = 3;
 
-pub(crate) fn store_text_on_its_own_connection(
+pub fn store_text_on_its_own_connection(
     socket: &Path,
     project_id: ProjectId,
     view_id: ViewId,
@@ -673,7 +673,7 @@ fn in_own_session(command: &mut Command) -> &mut Command {
 }
 
 #[cfg(test)]
-pub(crate) fn pair() -> (Connection, UnixStream) {
+pub fn pair() -> (Connection, UnixStream) {
     let (mine, daemon) = UnixStream::pair().unwrap();
     let link = Link {
         socket: PathBuf::new(),

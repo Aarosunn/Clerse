@@ -10,7 +10,7 @@ pub(super) enum Opening {
 }
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Default)]
-pub(crate) enum OpenedOn {
+pub enum OpenedOn {
     #[default]
     Picked,
     Newest,
@@ -29,7 +29,7 @@ impl Model {
         }
     }
 
-    pub(crate) fn select_window(&mut self, head: NodeId) -> bool {
+    pub fn select_window(&mut self, head: NodeId) -> bool {
         let shown: Vec<NodeId> = self.shown().iter().map(|&i| self.nodes[i].id).collect();
         let tip = self.own_line(head).map(|l| l.tip);
         let to = (tip.into_iter().chain([head])).find(|id| shown.contains(id));

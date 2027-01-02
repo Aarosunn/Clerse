@@ -95,12 +95,12 @@ fn longest_ticks(text: &str) -> usize {
     runs.max().unwrap_or(0)
 }
 
-pub(crate) struct Question {
+pub struct Question {
     pub text: String,
     pub asks_until: usize,
 }
 
-pub(crate) fn question_about(named: &str, command: &str) -> Question {
+pub fn question_about(named: &str, command: &str) -> Question {
     let asks = format!("What does {named} do in this command?");
     let fence = "`".repeat((longest_ticks(command) + 1).max(3));
     let command = command.trim_matches('\n');

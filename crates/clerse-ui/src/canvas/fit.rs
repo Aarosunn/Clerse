@@ -6,17 +6,17 @@ use clerse_protocol::NodeId;
 use clerse_theme::tokens::{FRAME_THICKNESS, FRAME_TOP, RAIL_WIDTH};
 
 #[derive(Debug, Clone, Copy)]
-pub(crate) enum FitZoom {
+pub enum FitZoom {
     ShowsAll,
     KeepsReadable,
     StartsChat,
 }
 
 #[derive(Debug, Clone, Copy)]
-pub(crate) struct SectionFit {
-    pub(crate) chat: NodeId,
-    pub(crate) frame: Rect,
-    pub(crate) zoom: FitZoom,
+pub struct SectionFit {
+    pub chat: NodeId,
+    pub frame: Rect,
+    pub zoom: FitZoom,
 }
 
 pub const DESIGN_W: f32 = 1600.;

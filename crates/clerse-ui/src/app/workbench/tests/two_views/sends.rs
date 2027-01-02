@@ -1,6 +1,6 @@
 use super::super::schedules::{missed, once};
 use super::*;
-use crate::chat::shells::tests::shell;
+use crate::test_support::shell;
 use clerse_protocol::{Schedule, ShellStatus};
 use clerse_theme::components::LaterHit;
 

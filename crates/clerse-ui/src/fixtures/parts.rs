@@ -162,7 +162,7 @@ pub(crate) fn dl(number: Option<u32>, text: &str, kind: DiffKind) -> DiffLine {
     }
 }
 
-pub(crate) fn perm_card() -> Item {
+pub fn perm_card() -> Item {
     Item::Permission(request(
         "Claude wants to run",
         "cargo clippy -p clerse-daemon -- -D warnings",
@@ -359,7 +359,7 @@ pub(crate) fn thread(items: Vec<Item>, composer: Composer) -> Body {
     }
 }
 
-pub(crate) fn diff(path: &str, rows: Vec<DiffLine>, hunks: usize) -> Body {
+pub fn diff(path: &str, rows: Vec<DiffLine>, hunks: usize) -> Body {
     let count = |kind| rows.iter().filter(|r| r.kind == kind).count();
     Body::Unified {
         path: path.into(),
@@ -372,7 +372,7 @@ pub(crate) fn diff(path: &str, rows: Vec<DiffLine>, hunks: usize) -> Body {
     }
 }
 
-pub(crate) fn tool(verb: &str, target: &str, stat: Option<&str>) -> Item {
+pub fn tool(verb: &str, target: &str, stat: Option<&str>) -> Item {
     Item::Tool(tool_row(verb, target, stat))
 }
 

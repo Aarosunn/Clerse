@@ -1,8 +1,8 @@
 use super::side::{agent, open_answered, open_list, settle};
 use super::*;
 use crate::app::switcher;
-use crate::chat::shells::tests::shell;
 use crate::state::side_windows::{SideKey, SideKind};
+use crate::test_support::shell;
 use clerse_protocol::{Agent, AgentStatus, Node, NodeStatus, ShellStatus, Writer, WrittenBy};
 use clerse_theme::components::SectionState;
 

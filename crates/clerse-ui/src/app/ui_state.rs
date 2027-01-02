@@ -327,7 +327,7 @@ impl Controls {
         (!cues.is_empty()).then(|| cues.join(" \u{b7} "))
     }
 
-    pub(crate) fn weigh_cache(&mut self, win: WinId, last: Option<&Answered>) {
+    pub fn weigh_cache(&mut self, win: WinId, last: Option<&Answered>) {
         let lost = last.is_none_or(|l| self.loses_cache(win, l));
         self.set_cache_reset(win, lost);
     }

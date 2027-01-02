@@ -254,7 +254,7 @@ fn failure_of<'a>(model: &'a Model, a: &Agent) -> Option<&'a str> {
     reply.content.error.as_deref().filter(|_| failed)
 }
 
-pub(crate) fn agent_text(model: &Model, id: SideId, item: usize) -> Option<String> {
+pub fn agent_text(model: &Model, id: SideId, item: usize) -> Option<String> {
     let a = agent(model, id)?;
     let text = match item {
         0 => asked_of(model, a),

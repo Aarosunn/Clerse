@@ -12,7 +12,7 @@ const CHANGE: &str = "change a figure";
 const TRIES: u8 = 3;
 
 #[derive(Debug, PartialEq)]
-pub(crate) enum Change {
+pub enum Change {
     To(String),
     Same,
     CannotBeDrawn,
@@ -20,7 +20,7 @@ pub(crate) enum Change {
 }
 
 #[derive(Debug, Default)]
-pub(crate) struct Ask {
+pub struct Ask {
     tries: u8,
     step: u64,
     to: Option<String>,
@@ -69,12 +69,12 @@ pub(crate) fn has_been(item: &ViewItem, text: &str) -> bool {
 }
 
 impl Model {
-    pub(crate) fn figure(&self, view: ViewId) -> Option<&View> {
+    pub fn figure(&self, view: ViewId) -> Option<&View> {
         let mut views = self.views.iter();
         views.find(|v| v.id == view && v.item.kind == ViewKind::Figure)
     }
 
-    pub(crate) fn figure_asks_from(&self, v: &View) -> Option<NodeId> {
+    pub fn figure_asks_from(&self, v: &View) -> Option<NodeId> {
         let from = [v.item.node_id, v.node_id, v.linked_id];
         (from.into_iter().flatten()).find(|n| self.index_of(*n).is_some())
     }
@@ -84,12 +84,12 @@ impl Model {
         node.is_some_and(|n| self.lacks(n, Lack::Asides).is_none())
     }
 
-    pub(crate) fn figure_is_asked(&self, view: ViewId) -> bool {
+    pub fn figure_is_asked(&self, view: ViewId) -> bool {
         let runs = |a: &Aside| a.view_id == Some(view) && a.status == NodeStatus::Streaming;
         self.asks_out.iter().any(|o| o.view == Some(view)) || self.asides.iter().any(runs)
     }
 
-    pub(crate) fn figure_changes(&self, view: ViewId) -> bool {
+    pub fn figure_changes(&self, view: ViewId) -> bool {
         let due = |a: &Aside| a.view_id == Some(view) && self.figure_asks.contains_key(&a.id);
         self.asides.iter().any(due)
     }
@@ -190,7 +190,7 @@ impl Model {
         self.figures_caught_up.insert(project_id);
     }
 
-    pub(crate) fn figures_answered(&mut self) -> Vec<Call> {
+    pub fn figures_answered(&mut self) -> Vec<Call> {
         if !self.connected {
             return vec![];
         }
@@ -271,7 +271,7 @@ impl Model {
         calls
     }
 
-    pub(crate) fn figure_before(&mut self, view: ViewId) -> Vec<Call> {
+    pub fn figure_before(&mut self, view: ViewId) -> Vec<Call> {
         if !self.connected {
             self.status = "not connected".into();
             return vec![];

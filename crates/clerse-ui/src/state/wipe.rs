@@ -69,7 +69,7 @@ struct Go {
 }
 
 #[derive(Debug)]
-pub(crate) struct Refused {
+pub struct Refused {
     pub asker: Option<WinId>,
     pub said: Vec<Said>,
     pub in_status: String,
@@ -98,7 +98,7 @@ struct Rename {
 }
 
 #[derive(Debug, Clone, Copy)]
-pub(crate) struct Renamed {
+pub struct Renamed {
     pub project: ProjectId,
     pub from: NodeId,
     pub to: NodeId,
@@ -249,7 +249,7 @@ pub(crate) fn renumber_section(section: &mut SectionLayout, from: NodeId, to: No
 }
 
 impl Model {
-    pub(crate) fn wipes_request(&mut self) -> Option<Call> {
+    pub fn wipes_request(&mut self) -> Option<Call> {
         let asks = self.listens() && !std::mem::replace(&mut self.wipes.asked, true);
         asks.then_some(Call::WipeList {})
     }
@@ -264,7 +264,7 @@ impl Model {
         }
     }
 
-    pub(crate) fn wipe(&mut self, win: NodeId, now: bool) -> Vec<Call> {
+    pub fn wipe(&mut self, win: NodeId, now: bool) -> Vec<Call> {
         let head = self.own_line(win).map(|l| l.head);
         let Some(node_id) = head.filter(|head| !self.wipe_waits(*head)) else {
             if head.is_some_and(|head| self.is_looked_up(head)) {
@@ -284,7 +284,7 @@ impl Model {
         calls
     }
 
-    pub(crate) fn other_chats(&self, typed_in: &[NodeId]) -> OtherChats {
+    pub fn other_chats(&self, typed_in: &[NodeId]) -> OtherChats {
         let map = crate::derive::KeptThreads::of(&self.threads, &self.nodes);
         let own = typed_in.iter().filter_map(|id| self.own_line(*id));
         let own: Vec<NodeId> = own.map(|l| l.head).collect();
@@ -337,7 +337,7 @@ impl Model {
         }
     }
 
-    pub(crate) fn wipe_others(&mut self, asker: Option<WinId>, chats: &[NodeId]) -> Vec<Call> {
+    pub fn wipe_others(&mut self, asker: Option<WinId>, chats: &[NodeId]) -> Vec<Call> {
         let mut chats: Vec<NodeId> = chats.to_vec();
         chats.retain(|chat| !self.wipe_waits(*chat));
         chats.sort_by_key(|chat| std::cmp::Reverse(self.windows_above(*chat)));
@@ -476,7 +476,7 @@ impl Model {
         });
     }
 
-    pub(crate) fn take_others_refused(&mut self) -> Vec<Refused> {
+    pub fn take_others_refused(&mut self) -> Vec<Refused> {
         std::mem::take(&mut self.wipes.others_refused)
     }
 
@@ -486,7 +486,7 @@ impl Model {
         self.scope_status(scope);
     }
 
-    pub(crate) fn is_empty_chat(&self, line: NodeId) -> bool {
+    pub fn is_empty_chat(&self, line: NodeId) -> bool {
         let tip = self.own_line(line).and_then(|l| self.any_node(l.tip));
         tip.is_some_and(|n| n.status == NodeStatus::Draft)
     }
@@ -537,14 +537,14 @@ impl Model {
             || (gos.iter().flat_map(|g| &g.left)).any(|t| t.chat == head)
     }
 
-    pub(crate) fn window_is_wiped(&self, node: NodeId) -> bool {
+    pub fn window_is_wiped(&self, node: NodeId) -> bool {
         let Wipes { out, open, .. } = &self.wipes;
         let any = !out.is_empty() || !open.is_empty() || self.erases_or_did();
         let waits = || (self.own_line(node)).is_some_and(|l| self.wipe_waits(l.head));
         any && (self.is_looked_up(node) || waits())
     }
 
-    pub(crate) fn wipe_is_read(&self) -> bool {
+    pub fn wipe_is_read(&self) -> bool {
         self.wipes.open.is_empty()
     }
 
@@ -556,7 +556,7 @@ impl Model {
             || (self.wipes.gos.iter()).any(|g| Some(g.project) == self.project)
     }
 
-    pub(crate) fn take_wipe_refused(&mut self) -> Option<(NodeId, Said)> {
+    pub fn take_wipe_refused(&mut self) -> Option<(NodeId, Said)> {
         self.wipes.refused.take()
     }
 
@@ -565,7 +565,7 @@ impl Model {
         all.find(|work| self.still_works(chat, *work))
     }
 
-    pub(crate) fn still_works(&self, chat: NodeId, work: Work) -> bool {
+    pub fn still_works(&self, chat: NodeId, work: Work) -> bool {
         let here = |reply| self.one_window(reply, chat);
         match work {
             Work::Reply => self.waits_for(chat).is_some(),
@@ -832,7 +832,7 @@ impl Model {
         Some(waiting.iter().map(|w| w.chat).collect())
     }
 
-    pub(crate) fn may_come_back(&self, project: ProjectId, node: NodeId) -> bool {
+    pub fn may_come_back(&self, project: ProjectId, node: NodeId) -> bool {
         let of = |w: &Wipe| w.project == project && (w.chat..w.heir).contains(&node);
         (self.wipes.waiting.as_ref()).is_none_or(|all| all.iter().any(of))
     }
@@ -964,7 +964,7 @@ impl Model {
         Some(of.numbers())
     }
 
-    pub(crate) fn says_wiped(&self) -> bool {
+    pub fn says_wiped(&self) -> bool {
         !self.status.is_empty() && self.status == self.wipes.said
     }
 
@@ -1080,16 +1080,16 @@ impl Model {
         }
     }
 
-    pub(crate) fn wiped_windows(&self) -> impl Iterator<Item = NodeId> {
+    pub fn wiped_windows(&self) -> impl Iterator<Item = NodeId> {
         let wiped = self.wipes.renamed.iter().filter(|r| !r.undone);
         wiped.map(|r| r.from).chain(self.wipes.gone.iter().copied())
     }
 
-    pub(crate) fn take_gone(&mut self) -> Vec<NodeId> {
+    pub fn take_gone(&mut self) -> Vec<NodeId> {
         std::mem::take(&mut self.wipes.gone)
     }
 
-    pub(crate) fn take_renamed(&mut self) -> Vec<Renamed> {
+    pub fn take_renamed(&mut self) -> Vec<Renamed> {
         std::mem::take(&mut self.wipes.renamed)
     }
 

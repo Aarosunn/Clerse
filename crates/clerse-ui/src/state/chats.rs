@@ -6,7 +6,7 @@ use clerse_protocol::SectionLayout;
 
 pub(crate) const NOW_A_CHAT: &str = "it is a chat of its own now";
 
-pub(crate) const ADD_VIEWS_WINDOW: &str = "add a Views window";
+pub const ADD_VIEWS_WINDOW: &str = "add a Views window";
 const DESCRIBING: &str = "description: Enter saves, Esc cancels";
 
 impl Model {
@@ -122,7 +122,7 @@ impl Model {
         self.heads_chat(*node_id)
     }
 
-    pub(crate) fn says_now_a_chat(&self) -> bool {
+    pub fn says_now_a_chat(&self) -> bool {
         self.status.ends_with(NOW_A_CHAT)
     }
 
@@ -780,7 +780,7 @@ impl Model {
         }
     }
 
-    pub(crate) fn show_views(&mut self, calls: &[Call]) {
+    pub fn show_views(&mut self, calls: &[Call]) {
         for c in calls {
             let Call::ViewUpdate {
                 view_id,
@@ -1000,7 +1000,7 @@ impl Model {
         self.select_newest_shown(roots[at as usize]);
     }
 
-    pub(crate) fn select_newest_shown(&mut self, root: NodeId) {
+    pub fn select_newest_shown(&mut self, root: NodeId) {
         let shown = (self.nodes_of_chat(root)).filter(|n| !self.hidden.contains(&n.id));
         let newest = shown.map(|n| n.id).max();
         let in_line = newest.and_then(|n| self.line_of(n)).map(|line| line.tip);
@@ -1158,7 +1158,7 @@ impl Model {
         }
     }
 
-    pub(crate) fn root_of(&self, id: NodeId) -> Option<NodeId> {
+    pub fn root_of(&self, id: NodeId) -> Option<NodeId> {
         let nodes = &self.nodes;
         let mut at = self.index_of(id)?;
         while let Some(up) = nodes[at].toward_chat() {
@@ -1185,11 +1185,11 @@ impl Model {
         self.status.clear();
     }
 
-    pub(crate) fn box_sign(&self) -> Option<&'static str> {
+    pub fn box_sign(&self) -> Option<&'static str> {
         self.desc_armed.map(|_| DESCRIBING)
     }
 
-    pub(crate) fn typing_brings_sign_back(&mut self) -> bool {
+    pub fn typing_brings_sign_back(&mut self) -> bool {
         let covered = self.desc_armed.is_some()
             && self.connected
             && !self.status.is_empty()
@@ -1201,7 +1201,7 @@ impl Model {
         covered
     }
 
-    pub(crate) fn leave_description(&mut self) {
+    pub fn leave_description(&mut self) {
         if self.desc_armed.take().is_none() {
             return;
         }
@@ -1210,6 +1210,6 @@ impl Model {
     }
 }
 
-pub(crate) fn root_of(model: &Model, id: NodeId) -> NodeId {
+pub fn root_of(model: &Model, id: NodeId) -> NodeId {
     model.root_of(id).unwrap_or(id)
 }

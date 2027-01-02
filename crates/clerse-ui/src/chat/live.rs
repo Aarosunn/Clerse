@@ -166,14 +166,14 @@ impl Live {
         self.ask(calls);
     }
 
-    pub(crate) fn ask_elsewhere(&mut self, ask: impl FnOnce(&mut Elsewhere, u64) -> Option<Call>) {
+    pub fn ask_elsewhere(&mut self, ask: impl FnOnce(&mut Elsewhere, u64) -> Option<Call>) {
         let now = self.now_ms();
         if let Some(call) = ask(&mut self.model.elsewhere, now) {
             self.ask(vec![call]);
         }
     }
 
-    pub(crate) fn last_reply(
+    pub fn last_reply(
         &self,
         line: crate::canvas::scene::WinId,
         is: impl Fn(NodeStatus) -> bool,
@@ -187,11 +187,11 @@ impl Live {
             .max()
     }
 
-    pub(crate) fn shows(&self, win: WinId, node: NodeId) -> bool {
+    pub fn shows(&self, win: WinId, node: NodeId) -> bool {
         self.win_of_node.get(&node) == Some(&win) && !self.model.hidden.contains(&node)
     }
 
-    pub(crate) fn picked_or_newest(&self, win: WinId) -> Option<NodeId> {
+    pub fn picked_or_newest(&self, win: WinId) -> Option<NodeId> {
         let shown = |id: &NodeId| self.shows(win, *id);
         let newest = || self.model.nodes.iter().map(|n| n.id).filter(shown).max();
         (self.model.selected.filter(shown))
@@ -354,7 +354,7 @@ impl Live {
         self.on_incoming_at(msg, unix_ms());
     }
 
-    pub(crate) fn on_incoming_at(&mut self, msg: Incoming, now_ms: i64) {
+    pub fn on_incoming_at(&mut self, msg: Incoming, now_ms: i64) {
         let mut touched = None;
         match msg {
             Incoming::Msg(m) => match *m {
@@ -456,7 +456,7 @@ impl Live {
     }
 }
 
-pub(crate) fn answer_touches(call: &Call) -> Option<Vec<NodeId>> {
+pub fn answer_touches(call: &Call) -> Option<Vec<NodeId>> {
     match call {
         Call::ChatGetMode { node_id }
         | Call::ChatGetRemoteControl { node_id }
@@ -468,7 +468,7 @@ pub(crate) fn answer_touches(call: &Call) -> Option<Vec<NodeId>> {
 }
 
 impl Live {
-    pub(crate) fn light(&mut self, on: LitOn) {
+    pub fn light(&mut self, on: LitOn) {
         let over = (self.model.selected).and_then(|n| self.win_of_node.get(&n).copied());
         self.ui.lit = Some(Lit { on, over });
         self.dirty = true;
@@ -509,7 +509,7 @@ impl Live {
     }
 }
 
-pub(crate) struct CardToShow {
+pub struct CardToShow {
     pub view: ViewId,
     pub is_here: bool,
     pub is_open: bool,
@@ -517,21 +517,21 @@ pub(crate) struct CardToShow {
 }
 
 impl Live {
-    pub(crate) fn editable(&self, node: NodeId, mode: EditMode) -> Option<String> {
+    pub fn editable(&self, node: NodeId, mode: EditMode) -> Option<String> {
         match mode {
             EditMode::Ask => self.model.message(node).map(|n| n.content.text.clone()),
             EditMode::ReplyEdit => self.reply_text(node),
         }
     }
 
-    pub(crate) fn reply_text(&self, node: NodeId) -> Option<String> {
+    pub fn reply_text(&self, node: NodeId) -> Option<String> {
         let n = (self.model.message(node))
             .filter(|n| n.role == Role::Assistant)
             .filter(|n| n.status != NodeStatus::Streaming)?;
         Some(reply_text(n, &self.ui.reply_show_orig))
     }
 
-    pub(crate) fn unfold_asked(&mut self) {
+    pub fn unfold_asked(&mut self) {
         if self.ui.folded_chats.is_empty() {
             return;
         }
@@ -551,7 +551,7 @@ impl Live {
         }
     }
 
-    pub(crate) fn hand_over_new_chat_box(&mut self) {
+    pub fn hand_over_new_chat_box(&mut self) {
         let (Some(project), Some(saved)) = (self.model.project, self.model.saved_layout()) else {
             return;
         };
@@ -574,7 +574,7 @@ impl Live {
         }
     }
 
-    pub(crate) fn place_new_chat(&mut self, new: &Drawn, all: &[Drawn]) -> Option<Rect> {
+    pub fn place_new_chat(&mut self, new: &Drawn, all: &[Drawn]) -> Option<Rect> {
         let saved = &self.model.layout.as_ref()?.sections;
         if new.way.is_some() || saved.iter().any(|s| s.root == new.layout.root) {
             return None;
@@ -590,7 +590,7 @@ impl Live {
         Some(frame)
     }
 
-    pub(crate) fn card_to_show(&self, from: WinId, path: &str) -> Option<CardToShow> {
+    pub fn card_to_show(&self, from: WinId, path: &str) -> Option<CardToShow> {
         let here = self.section_of(from as NodeId);
         let cards = self.model.cards_of_copies().filter(|(of, _)| *of == path);
         let on_canvas = cards.filter_map(|(_, v)| {
@@ -604,7 +604,7 @@ impl Live {
         on_canvas.max_by_key(|card| (card.is_here, card.is_open))
     }
 
-    pub(crate) fn ask_for_copies(&mut self) {
+    pub fn ask_for_copies(&mut self) {
         if !self.model.open_copy_cards().is_empty() {
             self.model.look_at_copies_again();
             let mut calls = self.model.copies_to_read();
@@ -615,7 +615,7 @@ impl Live {
     }
 }
 
-pub(crate) fn reply_text(n: &Node, show_orig: &BTreeSet<NodeId>) -> String {
+pub fn reply_text(n: &Node, show_orig: &BTreeSet<NodeId>) -> String {
     match n.content.display_text.as_deref() {
         Some(e) if !e.is_empty() && !show_orig.contains(&n.id) => e.to_string(),
         _ => n.content.text.clone(),

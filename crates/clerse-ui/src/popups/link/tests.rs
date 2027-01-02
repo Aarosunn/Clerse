@@ -1,7 +1,7 @@
 use super::*;
 use crate::canvas::drag::MOVE_SLOP;
 use crate::state::Model;
-use crate::state::tests::node;
+use crate::test_support::node;
 use clerse_protocol::{Aside, Call, NodeContent, NodeStatus, Project, Role};
 use gpui::{
     Bounds, Entity, Modifiers, MouseButton, ScrollDelta, ScrollEvent, TestAppContext,

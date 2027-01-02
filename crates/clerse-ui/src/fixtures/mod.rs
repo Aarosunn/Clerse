@@ -445,7 +445,7 @@ use derived::*;
 pub mod figures;
 pub mod menu;
 mod parts;
-pub(crate) use parts::*;
+pub use parts::*;
 mod perf;
 pub mod sections;
 use sections::*;

@@ -110,7 +110,7 @@ struct Asked {
 }
 
 #[derive(Debug, Clone, PartialEq)]
-pub(crate) enum Told {
+pub enum Told {
     Set {
         new: Schedule,
         edited: bool,
@@ -123,7 +123,7 @@ pub(crate) enum Told {
 }
 
 #[derive(Debug, Default, Clone, Copy, PartialEq, Eq)]
-pub(crate) struct RemovalId(u64);
+pub struct RemovalId(u64);
 
 #[derive(Debug)]
 struct Removed {
@@ -156,7 +156,7 @@ impl Removed {
 }
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
-pub(crate) enum Stand {
+pub enum Stand {
     Set,
     Missed,
     Waits,
@@ -164,21 +164,21 @@ pub(crate) enum Stand {
 }
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
-pub(crate) enum WordsSet<'a> {
+pub enum WordsSet<'a> {
     Unknown,
     Are(&'a str),
     Gone,
 }
 
 #[derive(Debug, Clone, PartialEq)]
-pub(crate) struct Row {
+pub struct Row {
     pub of: Schedule,
     pub stand: Stand,
     pub in_box: bool,
 }
 
 impl Model {
-    pub(crate) fn moment(&self) -> Moment {
+    pub fn moment(&self) -> Moment {
         Moment {
             ms: (self.clock)(),
             tz: self.tz.0.clone(),
@@ -186,7 +186,7 @@ impl Model {
         }
     }
 
-    pub(crate) fn limit_reset(&self, account: AccountId) -> Option<Reset> {
+    pub fn limit_reset(&self, account: AccountId) -> Option<Reset> {
         let usage = self.usage.iter().find(|u| u.account_id == account)?;
         let full = usage.windows.iter().filter(|w| w.used >= 1.);
         let resets: Vec<Option<_>> = full.map(|w| Some((w.resets_at?, w.id.as_str()))).collect();
@@ -217,7 +217,7 @@ impl Model {
             .map(|(_, w)| w)
     }
 
-    pub(crate) fn schedule_rows(&self, chat: NodeId) -> Vec<Row> {
+    pub fn schedule_rows(&self, chat: NodeId) -> Vec<Row> {
         let of = &self.schedules;
         let removed = |id| of.removed.iter().any(|r| r.row.of.id == id);
         let listed = of.list.iter().filter(|s| s.node_id == chat);
@@ -265,11 +265,11 @@ impl Model {
         }
     }
 
-    pub(crate) fn is_setting_time(&self) -> bool {
+    pub fn is_setting_time(&self) -> bool {
         self.schedules.asked.is_some()
     }
 
-    pub(crate) fn take_told(&mut self) -> Vec<Told> {
+    pub fn take_told(&mut self) -> Vec<Told> {
         std::mem::take(&mut self.schedules.told)
     }
 
@@ -281,7 +281,7 @@ impl Model {
         });
     }
 
-    pub(crate) fn words_set(&self, made: Made) -> WordsSet<'_> {
+    pub fn words_set(&self, made: Made) -> WordsSet<'_> {
         let waits = self.waiting_of(made.id).map(|w| &*w.text);
         let listed = self.schedule(made.id).filter(|s| Made::from(*s) == made);
         match listed.map(|s| &*s.text).or(waits) {
@@ -291,7 +291,7 @@ impl Model {
         }
     }
 
-    pub(crate) fn set_time(
+    pub fn set_time(
         &mut self,
         chat: NodeId,
         text: String,
@@ -379,7 +379,7 @@ impl Model {
         }
     }
 
-    pub(crate) fn remove_schedule(
+    pub fn remove_schedule(
         &mut self,
         chat: NodeId,
         id: ScheduleId,
@@ -416,7 +416,7 @@ impl Model {
         Some((removal, calls))
     }
 
-    pub(crate) fn undo_removal(&mut self, id: ScheduleId) -> Vec<Call> {
+    pub fn undo_removal(&mut self, id: ScheduleId) -> Vec<Call> {
         let removed = &mut self.schedules.removed;
         let Some(i) = removed.iter().position(|r| r.row.of.id == id && !r.over) else {
             return vec![];
@@ -484,7 +484,7 @@ impl Model {
         vec![]
     }
 
-    pub(crate) fn removal_over(&mut self, removal: RemovalId) -> Vec<Call> {
+    pub fn removal_over(&mut self, removal: RemovalId) -> Vec<Call> {
         let over = |r: &Removed| r.id == removal && r.undo == Undo::No;
         let Some(i) = self.schedules.removed.iter().position(over) else {
             return vec![];
@@ -505,7 +505,7 @@ impl Model {
         vec![delete]
     }
 
-    pub(crate) fn send_schedule(&mut self, chat: NodeId, id: ScheduleId) -> Vec<Call> {
+    pub fn send_schedule(&mut self, chat: NodeId, id: ScheduleId) -> Vec<Call> {
         let rows = self.schedule_rows(chat);
         let Some(row) = rows.iter().find(|r| r.of.id == id) else {
             return vec![];
@@ -674,12 +674,12 @@ impl Model {
         }
     }
 
-    pub(crate) fn sent_request(&mut self, head: NodeId) -> Option<Call> {
+    pub fn sent_request(&mut self, head: NodeId) -> Option<Call> {
         let asks = self.listens() && self.schedules.sent_asked.insert(head);
         asks.then_some(Call::MessageSent { node_id: head })
     }
 
-    pub(crate) fn went_out_at(&self, node: NodeId) -> Option<i64> {
+    pub fn went_out_at(&self, node: NodeId) -> Option<i64> {
         self.schedules.sent.get(&node)?;
         let reply = |n: &&Node| n.parent_id == Some(node) && n.role == Role::Assistant;
         let first = self.nodes.iter().filter(reply).map(|n| n.created_at).min();

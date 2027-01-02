@@ -272,7 +272,7 @@ fn line_counts(t: &ToolCall) -> (usize, usize) {
     (size.added, size.removed)
 }
 
-pub(crate) fn counts_of(edits: &[&ToolCall]) -> (usize, usize) {
+pub fn counts_of(edits: &[&ToolCall]) -> (usize, usize) {
     (edits.iter().map(|t| line_counts(t))).fold((0, 0), |(a, d), (x, y)| (a + x, d + y))
 }
 

@@ -327,7 +327,7 @@ impl Making<'_> {
 }
 
 #[cfg(test)]
-pub(crate) fn assert_whole(d: &Derived, model: &Model, ui: &UiState, now_ms: i64) {
+pub fn assert_whole(d: &Derived, model: &Model, ui: &UiState, now_ms: i64) {
     let work = WORK.get();
     crate::app::allocs::uncounted(|| {
         let ui = UiState {

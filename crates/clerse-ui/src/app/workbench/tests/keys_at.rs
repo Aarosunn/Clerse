@@ -124,7 +124,7 @@ fn a_free_note_takes_the_colour_from_the_chat(cx: &mut TestAppContext) {
 
 #[gpui::test]
 fn a_shell_window_and_the_box_pass_the_colour(cx: &mut TestAppContext) {
-    let shells = vec![crate::chat::shells::tests::shell(3, ShellStatus::Running)];
+    let shells = vec![crate::test_support::shell(3, ShellStatus::Running)];
     let (wb, cx) = super::shells::open_with(shells, cx);
     cx.update(|w, _| w.activate_window());
     let key = SideKey {

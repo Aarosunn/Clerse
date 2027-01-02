@@ -13,7 +13,7 @@ fn unnumbered(text: &str, kind: DiffKind) -> impl Iterator<Item = DiffLine> {
     })
 }
 
-pub(crate) fn unified(old: &str, new: &str) -> Vec<DiffLine> {
+pub fn unified(old: &str, new: &str) -> Vec<DiffLine> {
     unnumbered(old, DiffKind::Removed)
         .chain(unnumbered(new, DiffKind::Added))
         .collect()
@@ -309,7 +309,7 @@ pub(crate) fn attach_kind(tool: ToolKind) -> Option<WinKind> {
     }
 }
 
-pub(crate) fn str_of(v: &Value, key: &str) -> String {
+pub fn str_of(v: &Value, key: &str) -> String {
     v.get(key).and_then(Value::as_str).unwrap_or("").to_string()
 }
 
