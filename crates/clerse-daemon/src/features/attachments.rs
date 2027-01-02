@@ -43,6 +43,7 @@ pub(crate) fn input_of(stored: Attachment) -> AttachmentInput {
         name: stored.attachment.name,
         media_type: stored.attachment.media_type,
         data: stored.data,
+        upload: None,
     }
 }
 
@@ -158,6 +159,7 @@ mod tests {
             name: name.into(),
             media_type: None,
             data: data.into(),
+            upload: None,
         })
     }
 
@@ -169,6 +171,7 @@ mod tests {
                 name: "a".into(),
                 media_type: None,
                 data: data.into(),
+                upload: None,
             };
             new_attachment(input, None).size
         };

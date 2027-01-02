@@ -164,6 +164,7 @@ mod tests {
             name: "a".into(),
             media_type: None,
             data: "see @/x/file".into(),
+            upload: None,
         }];
         let texts = |of: &[&str]| -> Value {
             let blocks = of.iter().map(|text| json!({"type": "text", "text": text}));
@@ -182,6 +183,7 @@ mod tests {
             name: "i".into(),
             media_type: Some("image/png".into()),
             data: "aGk=".into(),
+            upload: None,
         };
         let unsaid = PromptText::own("");
         let with = |atts: &[AttachmentInput]| user_content(&unsaid, atts);

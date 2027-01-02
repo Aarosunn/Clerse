@@ -97,6 +97,7 @@ mod tests {
             name: "a/../b".into(),
             media_type,
             data: data.into(),
+            upload: None,
         }
     }
 

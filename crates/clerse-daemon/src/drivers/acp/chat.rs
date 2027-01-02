@@ -268,8 +268,7 @@ impl AcpSession {
                     false => EndReason::CliError,
                 };
                 let log = e.for_log(NAME);
-                eprintln!("clerse-daemon: warn: {log}");
-                self.fail(reason, why.clone());
+                self.fail(reason, why.clone(), log.clone());
                 self.end(reason, why, Some(log));
             }
             Done::Answered(Some(warning)) => self.warn(warning),
@@ -314,11 +313,12 @@ impl AcpSession {
         });
     }
 
-    fn fail(&mut self, reason: EndReason, message: String) {
+    fn fail(&mut self, reason: EndReason, message: String, log: String) {
         let end = End::Failed {
             reason,
             api_status: None,
             message: message.clone(),
+            log: Some(log),
         };
         self.finish(end, message);
     }
@@ -523,8 +523,7 @@ impl AcpSession {
         let why = format!("{NAME} went into its mode {mode:?}, which was not picked: stopped");
         let log = format!("{NAME} went into a mode that was not picked");
         if self.phase != Phase::Idle {
-            eprintln!("clerse-daemon: warn: {log}");
-            self.fail(EndReason::CliError, why.clone());
+            self.fail(EndReason::CliError, why.clone(), log.clone());
         }
         self.end(EndReason::CliError, why, Some(log));
     }
@@ -570,22 +569,23 @@ impl AcpSession {
             }
             translate::TurnEnd::Interrupted => End::Interrupted,
             translate::TurnEnd::Failed(failure) => {
-                text = match (failure.kind, failure.message) {
-                    (FailureKind::SignedOut, _) => signed_out(&self.app, &self.cli),
-                    (_, Why::Theirs(text)) if !text.is_empty() => text,
+                let log;
+                (text, log) = match (failure.kind, failure.message) {
+                    (FailureKind::SignedOut, _) => (signed_out(&self.app, &self.cli), None),
+                    (_, Why::Theirs(text)) if !text.is_empty() => (text, None),
                     (_, message) => {
                         let why = match message {
                             Why::Ours(why) => why,
                             Why::Theirs(_) => "Antigravity failed and did not say why",
                         };
-                        eprintln!("clerse-daemon: warn: {why}");
-                        why.into()
+                        (why.into(), Some(why.into()))
                     }
                 };
                 End::Failed {
                     reason: failure.kind.end_reason(),
                     api_status: None,
                     message: text.clone(),
+                    log,
                 }
             }
         };
@@ -889,6 +889,7 @@ fn from_the_app(about: &str, says: String) -> String {
         name: format!("Not from the user, but from the app: {about}"),
         media_type: None,
         data: says,
+        upload: None,
     })
 }
 

@@ -45,6 +45,7 @@ fn as_attachment(item: &ViewItem) -> AttachmentInput {
         name: item.title.clone(),
         media_type: None,
         data: as_block(item.text.as_deref().unwrap_or_default()),
+        upload: None,
     }
 }
 

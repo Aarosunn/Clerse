@@ -529,6 +529,13 @@ fn failed_because(end: &TurnEnd) -> &str {
     }
 }
 
+fn log_of(end: &TurnEnd) -> Option<&str> {
+    match &end.end {
+        End::Failed { log, .. } => log.as_deref(),
+        other => panic!("{other:?}"),
+    }
+}
+
 #[test]
 fn only_the_mode_of_a_chat_gives_more_than_reading() {
     let chat = |mode| access(&Purpose::Chat { mode });
@@ -1363,6 +1370,7 @@ fn a_message_is_its_images_and_one_text() {
         name: name.into(),
         media_type: (kind == AttachmentKind::Image).then(|| "image/png".into()),
         data: data.into(),
+        upload: None,
     };
     let prompt = Prompt {
         text: PromptText::own("look"),
@@ -1398,6 +1406,7 @@ fn a_message_of_only_an_image_has_no_text() {
         name: "i".into(),
         media_type: Some("image/png".into()),
         data: "aGk=".into(),
+        upload: None,
     };
     let prompt = Prompt {
         text: PromptText::own(""),
@@ -1415,9 +1424,9 @@ async fn a_signed_out_codex_says_which_command_helps() {
         message: Why::Theirs("401".into()),
     };
     let chat = chat(Limits::default()).await;
-    let said = failure_text(&chat.session.app, &chat.setup.cli, &failure);
+    let (said, log) = text_and_log(&chat.session.app, &chat.setup.cli, &failure);
     let line = "Codex is signed out. Run `env -u CODEX_HOME codex login` in a terminal";
-    assert_eq!(said, line);
+    assert_eq!((&said[..], log), (line, None));
 }
 
 #[tokio::test]
@@ -1572,9 +1581,10 @@ async fn a_message_that_codex_refused_is_logged_without_its_words() {
         .serves("turn/start", refuses("Quittenbaum"))
         .await;
     crate::log::take_said();
-    assert!(failed_because(&chat.ends().await).contains("Quittenbaum"));
-    let line = "clerse-daemon: warn: Codex refused turn/start (-32001)";
-    assert_eq!(crate::log::take_said(), [line]);
+    let end = chat.ends().await;
+    assert!(failed_because(&end).contains("Quittenbaum"));
+    assert_eq!(log_of(&end), Some("Codex refused turn/start (-32001)"));
+    assert_eq!(crate::log::take_said(), [""; 0]);
 }
 
 #[tokio::test]
@@ -1587,20 +1597,19 @@ async fn a_message_that_codex_did_not_confirm_is_logged() {
     chat.send("Quittenbaum").unwrap();
     assert_eq!(chat.codex.sent().await["method"], "turn/start");
     crate::log::take_said();
-    failed_because(&chat.ends().await);
-    let line =
-        "clerse-daemon: warn: Codex did not confirm the message in time; it may still run it";
-    assert_eq!(crate::log::take_said(), [line]);
+    let end = chat.ends().await;
+    let why = "Codex did not confirm the message in time; it may still run it";
+    assert_eq!(log_of(&end), Some(why));
+    assert_eq!(crate::log::take_said(), [""; 0]);
 }
 
 #[tokio::test]
 async fn a_codex_that_fails_without_a_reason_is_logged() {
     let silent = "Codex failed and did not say why";
-    let warned = ["clerse-daemon: warn: Codex failed and did not say why"];
-    for (error, shown, said) in [
-        (Value::Null, silent, &warned[..]),
-        (json!({ "message": "" }), silent, &warned),
-        (json!({ "message": "Quittenbaum" }), "Quittenbaum", &[]),
+    for (error, shown, log) in [
+        (Value::Null, silent, Some(silent)),
+        (json!({ "message": "" }), silent, Some(silent)),
+        (json!({ "message": "Quittenbaum" }), "Quittenbaum", None),
     ] {
         let mut chat = chat(Limits::default()).await;
         chat.runs("x").await;
@@ -1608,8 +1617,9 @@ async fn a_codex_that_fails_without_a_reason_is_logged() {
         end["turn"]["error"] = error;
         crate::log::take_said();
         chat.codex.tells("turn/completed", "t", end).await;
-        assert_eq!(failed_because(&chat.ends().await), shown);
-        assert_eq!(crate::log::take_said(), said);
+        let end = chat.ends().await;
+        assert_eq!((failed_because(&end), log_of(&end)), (shown, log));
+        assert_eq!(crate::log::take_said(), [""; 0]);
     }
 }
 
@@ -1617,8 +1627,7 @@ async fn a_codex_that_fails_without_a_reason_is_logged() {
 async fn changed_rights_are_logged_without_what_codex_sent() {
     let mut settings = settings_of(Access::Auto);
     settings["cwd"] = json!("/Quittenbaum");
-    let in_a_turn = ["clerse-daemon: warn: Codex changed this chat's rights"];
-    for (runs, said) in [(true, &in_a_turn[..]), (false, &[])] {
+    for runs in [true, false] {
         let mut chat = chat(Limits::default()).await;
         if runs {
             chat.runs("x").await;
@@ -1626,13 +1635,15 @@ async fn changed_rights_are_logged_without_what_codex_sent() {
         crate::log::take_said();
         chat.now_has("t", settings.clone()).await;
         if runs {
-            assert!(failed_because(&chat.ends().await).contains("Quittenbaum"));
+            let end = chat.ends().await;
+            assert!(failed_because(&end).contains("Quittenbaum"));
+            assert_eq!(log_of(&end), Some("Codex changed this chat's rights"));
         }
         let gone = timeout(SOON, chat.session.next()).await.expect("an end");
         let gone = gone.unwrap_err();
         assert!(gone.message.contains("Quittenbaum"), "{gone:?}");
         assert_eq!(gone.for_log(), "CliError: Codex changed this chat's rights");
-        assert_eq!(crate::log::take_said(), said);
+        assert_eq!(crate::log::take_said(), [""; 0]);
     }
 }
 
@@ -1766,6 +1777,7 @@ async fn what_cannot_be_handed_to_codex_is_logged_without_its_details() {
         name: "Quittenbaum".into(),
         media_type: Some("image/png".into()),
         data: "?".into(),
+        upload: None,
     };
     for (attachments, why) in [
         (vec![image], "an image could not be handed to Codex"),
@@ -1779,9 +1791,8 @@ async fn what_cannot_be_handed_to_codex_is_logged_without_its_details() {
         };
         crate::log::take_said();
         chat.session.send(&prompt, &chat.setup).unwrap();
-        failed_because(&chat.ends().await);
-        let line = format!("clerse-daemon: warn: {why}");
-        assert_eq!(crate::log::take_said(), [line]);
+        assert_eq!(log_of(&chat.ends().await), Some(why));
+        assert_eq!(crate::log::take_said(), [""; 0]);
     }
 }
 

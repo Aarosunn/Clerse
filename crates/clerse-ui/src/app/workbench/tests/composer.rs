@@ -1501,6 +1501,7 @@ fn a_draft_stays_in_the_workspace_it_was_typed_in(cx: &mut TestAppContext) {
         name: "a.txt".into(),
         media_type: None,
         data: "x".into(),
+        upload: None,
     };
     let picked = clerse_protocol::TurnOptions {
         account_id: Some(2),

@@ -125,13 +125,14 @@ async fn bad_input_is_rejected() {
 
     let junk = c.raw("this is not json\n").await;
     assert!(
-        matches!(junk, Response { id: 0, outcome: Outcome::Error(e) } if e.code == ErrorCode::BadRequest)
+        matches!(junk, Response { id: 0, again: false, outcome: Outcome::Error(e) } if e.code == ErrorCode::BadRequest)
     );
     let unknown = c.raw("{\"id\":42,\"method\":\"nope\"}\n").await;
     assert!(matches!(
         unknown,
         Response {
             id: 42,
+            again: false,
             outcome: Outcome::Error(_)
         }
     ));

@@ -201,7 +201,7 @@ pub fn click(st: &mut MenuState, live: &Live, c: Click) -> Option<Action> {
             }
             None
         }
-        Click::StopShell(shell_id) => Some(Action::Send(Call::ShellStop { shell_id })),
+        Click::StopShell(shell_id) => Some(Action::Send(Box::new(Call::ShellStop { shell_id }))),
         Click::Row(i) => row(st, live, i),
         Click::Key(b) => {
             let waiting_btn = b != KeyBtn::Enter;

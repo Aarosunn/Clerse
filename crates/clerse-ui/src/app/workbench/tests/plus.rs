@@ -183,6 +183,7 @@ fn loose_card(wb: &Entity<Workbench>, cx: &mut VisualTestContext, of: NodeId, x:
             media_type: None,
             data: None,
             versions: vec![],
+            data_bytes: None,
         },
     );
     view.node_id = Some(of);

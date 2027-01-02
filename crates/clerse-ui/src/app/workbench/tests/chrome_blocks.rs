@@ -426,6 +426,7 @@ fn a_file_dropped_on_chrome_is_attached_once(cx: &mut TestAppContext) {
                     name: "notes.txt".into(),
                     media_type: None,
                     data: "A note".into(),
+                    upload: None
                 }],
                 "{place:?}"
             );

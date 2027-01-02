@@ -129,6 +129,7 @@ fn an_empty_chat_shows_why_nothing_can_wait(cx: &mut TestAppContext) {
             name: "notes.txt".into(),
             media_type: None,
             data: "aGk=".into(),
+            upload: None,
         };
         on_model(&wb, cx, |m| m.attach(file));
         press(cx, "later-clock");

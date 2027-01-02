@@ -33,6 +33,39 @@ These variables only reach a daemon that the window starts. If one is already ru
 
 `dev/scripts/real/` runs the real CLI and spends quota. Read [`CLAUDE.md`](../CLAUDE.md) (Hard rules) first.
 
+## Packages from outside
+
+GitHub runs `dev/scripts/ci/new-packages.py` for each job, as the part `packages`. It compares the job with the `dock` it was merged into. At home it is `just packages`, which needs the network and [`cargo-deny`](https://github.com/EmbarkStudios/cargo-deny), in the version that `dev/scripts/ci/tools.sh` names.
+
+| What | A job that brings it | Was there before |
+|---|---|---|
+| a known fault, or a version taken back | stops | only told; before a release (`ci/ready-*`) it stops, unless `deny.toml` names it with its reason |
+| a package nobody maintains | told | told, unless `deny.toml` names it |
+| a source other than crates.io, a licence not in `deny.toml` | stops | stops |
+| a version less than 14 days old | stops | |
+| a new package in a core crate | stops without the owner's yes | |
+| a new package in another crate | stops without a line that says why | |
+
+So a fault that becomes known today turns no job red that has nothing to do with it. If the advisories, crates.io or the base cannot be reached, the check fails after three tries.
+
+- **A new package** is one that a crate newly names in its `Cargo.toml`, also when `Cargo.lock` has it already. What a package brings along needs no yes and no line, but the rest of the table counts for it. A crate that did not exist before may take over, without a yes or a line, what a core crate already used, but not ship what core used only in its tests.
+- **Core** is every crate but those in `NOT_CORE` in the script: the crates for formulas, Gen UI and terminals, and two for development (see [SPRIGS.md](spec/SPRIGS.md)). A new crate is core until the owner puts it there. The copies in `crates/vendor/` are not core.
+- **The line that says why** goes in the `Cargo.toml` of the crate:
+
+  ```toml
+  [package.metadata.why]
+  some-package = "reads the pictures"
+  ```
+- **A fix of a fault may be younger than 14 days.** The top `Cargo.toml` names the fault and the reason. It counts only if this job really removes a version with that fault; a package that the fix needs gets a line of its own with the same fault:
+
+  ```toml
+  [workspace.metadata.young]
+  "some-package@1.2.3" = "RUSTSEC-2027-0001: a message could stop the app"
+  ```
+- **The owner's yes** is a line in `OWNER_SAID_YES` in the script. No job may change that file without him, so nobody gives the yes to himself. It also lets through a young version or one with a known fault.
+
+Each exception that is used is told in the run. Not covered: what `dev/scripts/test/gpui.sh` adds for gpui's own tests, for cargo picks those versions anew.
+
 ## Which Linux systems
 
 A program starts only where glibc is at least as new as the one it needs, and where its libraries are. The oldest system we aim at is Ubuntu 22.04, with glibc 2.35. After a release build:
@@ -167,12 +200,14 @@ line.delay(Duration::from_millis(200));       // there and back; also bandwidth(
 let out = machine.ssh(line.at()).arg("ls").output();
 line.swallow();                               // nothing arrives, nobody is told; carry_on() ends it
 line.cut();                                   // ends the open connections; new ones go through
+line.cut_at_random(Way::Back, 0..50_000);     // or cut_after(way, bytes)
 ```
 
 - **The machine** is an `sshd` in `bwrap`, on a free port of 127.0.0.1, with keys of its own and the user `far`. Its home is in memory. Of this computer it has `/usr` and the network, no other file and no process, so a path of one side means nothing on the other. It ends with the value, or with the test's process: `src/init.sh` is process 1 there and waits for its input to close, and with process 1 the kernel ends all others.
 - **Its daemon** replays `dev/fixtures/claude/<name>.ndjson` and listens on `SOCKET`, the key beside it, both paths of the far machine. Its log is `/tmp/daemon.log` there. The first test that asks builds the daemon, in a folder `clerse-far/` of its own in cargo's target folder, so that no program another test runs is replaced. That took three minutes and 900 MB in January 2027; later only what changed is built.
 - **`machine.ssh(..)`** reads neither `~/.ssh` nor an agent nor the system's settings. Add options first, then the command.
-- **The line** is a proxy without root. What is set holds for open connections too; the bandwidth is that of each connection and each way. What was swallowed arrives after `carry_on()`, as TCP would send it again.
+- **The line** is a proxy without root. What is set holds for open connections too; the bandwidth is that of each connection and each way. What was swallowed arrives after `carry_on()`, as TCP would send it again. `cut_after` counts over all connections; the receiver gets exactly that many bytes and then the end, also while it still sends; everything else is shut at once. A cut closes with a reset, because a sender that waits for room would learn of a normal close only seconds later. A connection the line has not accepted yet is not cut.
+- **Random cuts** are numbers of bytes, so they come again when the same is sent. Each is printed with its seed: run the test again with `CLERSE_FAR_SEED=<seed>`, or begin with `Line::seeded`.
 - **Needed:** Linux, `bwrap`, `ssh` and `sshd`. When one is missing the test fails and names it.
 
 ## Repository layout

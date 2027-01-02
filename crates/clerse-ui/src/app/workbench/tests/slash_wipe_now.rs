@@ -144,6 +144,7 @@ fn file(name: &str) -> AttachmentInput {
         name: name.into(),
         media_type: None,
         data: format!("what stands in {name}"),
+        upload: None,
     }
 }
 

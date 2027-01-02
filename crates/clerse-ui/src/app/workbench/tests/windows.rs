@@ -383,6 +383,7 @@ pub(super) fn answer_updates(wb: &Entity<Workbench>, cx: &mut VisualTestContext,
                 place,
                 tile,
                 item,
+                seen: _,
             } = c
             else {
                 continue;

@@ -349,7 +349,7 @@ pub enum Action {
         project: ProjectId,
         node: Option<NodeId>,
     },
-    Send(Call),
+    Send(Box<Call>),
     Do {
         label: String,
         undo: Vec<Call>,
