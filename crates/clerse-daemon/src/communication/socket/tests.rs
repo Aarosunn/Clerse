@@ -418,7 +418,12 @@ async fn each_terminal_call_is_refused_with_the_same_words() {
         let line = tokio::time::timeout(LONG, client.lines.next_line()).await;
         let line = line.expect("in time").unwrap().expect("it is served");
         let said: Value = serde_json::from_str(&line).unwrap();
-        let no = json!({"code": "bad_request", "message": "This daemon cannot do that yet."});
+        let message = match method {
+            "terminal.list" | "terminal.open" => "no project 1",
+            "terminal.start" | "terminal.rename" | "terminal.close" => "no terminal 1",
+            _ => "no terminal has this shell",
+        };
+        let no = json!({"code": "not_found", "message": message});
         assert_eq!(said, json!({"id": 1, "error": no}), "{method}");
     }
 }

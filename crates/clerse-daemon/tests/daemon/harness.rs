@@ -299,7 +299,11 @@ impl Client {
             .expect("daemon answered in time")
             .unwrap()
             .expect("connection open");
-        serde_json::from_str(&line).unwrap_or_else(|e| panic!("bad server line {line}: {e}"))
+        serde_json::from_str(&line).unwrap_or_else(|e| {
+            let may_show_a_terminal = line.contains("\"pieces\"");
+            assert!(!may_show_a_terminal, "a bad answer of terminal.read");
+            panic!("bad server line {line}: {e}")
+        })
     }
 
     pub(crate) async fn raw(&mut self, line: &str) -> Response {
