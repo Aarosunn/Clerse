@@ -1,7 +1,7 @@
 use super::*;
-use clerse_math::doc::as_typed;
 use clerse_protocol::{Account, AccountId, Driver};
 use clerse_theme::components::AgentLook;
+use clerse_theme::sprig::plain_words;
 use std::borrow::Cow;
 
 pub(super) fn grouped(n: usize) -> String {
@@ -141,7 +141,7 @@ fn asks_for_description(text: &str) -> bool {
 pub fn working_on(messages: &[&str]) -> Option<String> {
     let said: Vec<Cow<str>> = messages
         .iter()
-        .map(|m| as_typed(m))
+        .map(|m| plain_words(m))
         .filter(|m| !m.trim().is_empty() && !asks_for_description(m))
         .collect();
     let first = said.first()?;
@@ -154,7 +154,7 @@ pub fn working_on(messages: &[&str]) -> Option<String> {
 }
 
 pub(super) fn is_first_message(stored: &str, first: &str) -> bool {
-    let first = as_typed(first);
+    let first = plain_words(first);
     let first = first.split_whitespace().collect::<Vec<_>>().join(" ");
     match stored.strip_suffix('\u{2026}') {
         Some(cut) => !cut.is_empty() && first.starts_with(cut),

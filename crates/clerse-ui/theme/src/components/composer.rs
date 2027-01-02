@@ -601,7 +601,7 @@ pub const QUEUE_EDIT_TIP: &str = "Edit (\u{2191} in an empty box)";
 pub const QUEUE_REMOVE_TIP: &str = "Remove";
 
 fn paragraphs(text: &str) -> Vec<SharedString> {
-    let text = clerse_math::doc::as_typed(text);
+    let text = crate::sprig::plain_words(text);
     let lines: Vec<&str> = text.lines().map(str::trim).collect();
     let paragraphs = lines.split(|l| l.is_empty()).filter(|p| !p.is_empty());
     paragraphs.map(|p| p.join(" ").into()).collect()

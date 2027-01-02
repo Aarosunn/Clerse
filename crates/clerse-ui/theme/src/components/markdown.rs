@@ -3,6 +3,7 @@ use super::new_parts::{Light, NextLight};
 use super::reply_formula::{FixButton, FormulaButtons, ReplyFormula, fix_of};
 use super::*;
 use crate::icons::{Icon, icon};
+use crate::sprig::{self, Piece, PieceLook};
 use gpui::{
     AnyElement, App, ElementId, InteractiveElement, IntoElement, MouseButton, ParentElement,
     Pixels, RenderOnce, SharedString, StatefulInteractiveElement, Styled, StyledText, TextAlign,
@@ -90,6 +91,7 @@ pub enum Block {
     Rule,
     Table(Box<Table>),
     Formula(String),
+    Sprig(Piece),
 }
 
 #[derive(Clone, Debug, Default, PartialEq, Eq, Hash)]
@@ -113,7 +115,9 @@ pub fn block_text(b: &Block) -> String {
     match b {
         Block::FileHead(v) | Block::Paragraph(v) | Block::Heading { inlines: v, .. } => words(v),
         Block::List { items, .. } => (items.first()).map_or(String::new(), |i| first(&i.blocks)),
-        Block::CodeBlock { text, .. } | Block::Formula(text) => text.clone(),
+        Block::CodeBlock { text, .. }
+        | Block::Formula(text)
+        | Block::Sprig(Piece { source: text, .. }) => text.clone(),
         Block::Quote(inner) => first(inner),
         Block::Rule => String::new(),
         Block::Table(t) => {
@@ -148,7 +152,9 @@ pub fn block_bytes(b: &Block) -> usize {
             inlines_bytes(v)
         }
         Block::List { items, .. } => items.iter().map(|i| text_bytes(&i.blocks)).sum(),
-        Block::CodeBlock { text, .. } | Block::Formula(text) => text.len(),
+        Block::CodeBlock { text, .. }
+        | Block::Formula(text)
+        | Block::Sprig(Piece { source: text, .. }) => text.len(),
         Block::Quote(inner) => text_bytes(inner),
         Block::Rule => 0,
         Block::Table(t) => {
@@ -838,6 +844,35 @@ fn block_of(b: &Block, cx: Ctx, fade: Option<Fade>, first: bool, path: &str) -> 
             };
             lit(formula, cx, 0.)
         }
+        Block::Sprig(piece) => {
+            let drawn = DrawnPiece {
+                sprig: piece.sprig,
+                look: PieceLook {
+                    id: path.to_string().into(),
+                    source: piece.source.clone().into(),
+                    size: cx.size,
+                    color: cx.color,
+                    agent: cx.agent,
+                },
+                or_code: code_block(None, &piece.source, cx, path, None),
+            };
+            lit(drawn, cx, 0.)
+        }
+    }
+}
+
+#[derive(IntoElement)]
+struct DrawnPiece {
+    sprig: &'static str,
+    look: PieceLook,
+    or_code: AnyElement,
+}
+
+impl RenderOnce for DrawnPiece {
+    fn render(self, window: &mut Window, cx: &mut App) -> impl IntoElement {
+        let half = (sprig::on().iter()).find(|half| half.text.about.name == self.sprig);
+        let drawn = half.and_then(|half| (half.draw)(&self.look, window, cx));
+        drawn.unwrap_or(self.or_code)
     }
 }
 
